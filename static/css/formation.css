@@ -311,7 +311,10 @@ body::after{content:"";position:fixed;right:0;bottom:0;z-index:-1;pointer-events
 .accueil label{display:flex;flex-direction:column;gap:5px;font-size:.88rem;font-weight:700;color:var(--navy)}
 .accueil input[type="email"],.accueil input[type="text"]{background:var(--card);color:var(--fg);border:1px solid var(--line-strong);border-radius:7px;padding:10px 12px;font-size:1rem;font-weight:400;min-width:0}
 .accueil input[type="email"]:focus,.accueil input[type="text"]:focus,.mc select:focus,.mc input:focus{border-color:var(--blue)}
-.accueil .rgpd{font-size:.88rem;color:var(--muted);border-top:1px solid var(--line);margin-top:22px;padding-top:14px}
+.accueil form .erreur{margin:0;min-height:0}
+.accueil form .erreur:empty{display:none}  /* pas de ligne vide sous le bouton tant qu'il n'y a pas d'erreur */
+.accueil .aide{margin:0;font-size:.85rem;color:var(--muted)}
+.accueil .rgpd{font-size:.88rem;color:var(--muted);border-top:1px solid var(--line);margin-top:20px;padding-top:14px}
 .accueil .rgpd h2{font-size:1.05rem;margin-bottom:6px}
 .etroit{display:none}
 .wrap > .etroit{margin:14px 0 0}
@@ -353,3 +356,5 @@ body::after{content:"";position:fixed;right:0;bottom:0;z-index:-1;pointer-events
 }
 
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+/* Titre d'ecran focalise par programme (annonce aux lecteurs d'ecran) : jamais de cadre */
+h2[tabindex="-1"]:focus,h2[tabindex="-1"]:focus-visible{outline:none;box-shadow:none}
