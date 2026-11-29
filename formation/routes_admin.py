@@ -30,7 +30,10 @@ _PARIS = ZoneInfo("Europe/Paris")
 STATUTS = ("non_commence", "en_cours", "terminee", "interrompue")
 PURGE_RAPPEL = date(2027, 1, 23)
 EXPORT_COLONNES = (["forms_id", "nom", "prenom", "email", "statut", "debut", "duree_s"]
-                   + store.EPREUVES + ["global", "amenagement", "reprises", "drapeaux", "valide_d_office"])
+                   + store.EPREUVES + ["global", "amenagement", "reprises", "drapeaux", "valide_d_office",
+                                      "decision", "creneau"])
+FILTRES_DECISION = store.DECISIONS + ("aucune", "dispense")
+STATUTS_CLOS = ("terminee", "interrompue")
 _ADRESSE = re.compile(r"[^@\s,;<>\"]+@[^@\s,;<>\"]+\.[^@\s,;<>\"]+")
 
 
@@ -166,7 +169,10 @@ def _lignes(db, fictifs=False):
                  "mobile_douteux": c.get("mobile_douteux") is True, "dispense": c.get("dispense") is True,
                  "statut": "non_commence", "debut": None, "duree_s": None, "coef": None,
                  "scores": {e: None for e in store.EPREUVES}, "global": None, "reprises": 0,
-                 "drapeaux": [], "dernier_envoi": envois.get(cid)}
+                 "drapeaux": [], "dernier_envoi": envois.get(cid),
+                 "decision": c.get("decision") if c.get("decision") in store.DECISIONS else None,
+                 "decision_le": c.get("decision_le"), "creneau": c.get("creneau"),
+                 "creneau_libelle": store.libelle_creneau(reg, c.get("creneau")) if c.get("creneau") else None}
         if t is not None:
             debut, fin = _utc(t.get("debut")), _utc(t.get("fin"))
             ligne.update({
@@ -185,10 +191,19 @@ def api_candidats():
     statut = (request.args.get("statut") or "").strip()
     if statut and statut not in STATUTS:
         return jsonify({"ok": False, "error": "statut_inconnu"}), 400
+    decision = (request.args.get("decision") or "").strip()
+    if decision and decision not in FILTRES_DECISION:
+        return jsonify({"ok": False, "error": "decision_inconnue"}), 400
     q = (request.args.get("q") or "").strip().lower()
     lignes = _lignes(store.get_db(), fictifs=request.args.get("fictifs") == "1")
     if statut:
         lignes = [l for l in lignes if l["statut"] == statut]
+    if decision == "dispense":
+        lignes = [l for l in lignes if l["dispense"]]
+    elif decision == "aucune":
+        lignes = [l for l in lignes if not l["dispense"] and l["decision"] is None]
+    elif decision:
+        lignes = [l for l in lignes if l["decision"] == decision]
     if q:
         lignes = [l for l in lignes if q in " ".join(
             [l["nom"], l["prenom"], l["email"], str(l["forms_id"] or "")]).lower()]
@@ -226,8 +241,10 @@ def api_tentative(candidat_id):
                                {"type": 1, "statut": 1, "cree_le": 1, "envoye_le": 1, "erreur": 1})
     cand = {k: c.get(k) for k in ("forms_id", "nom", "prenom", "email", "amenagement", "fictif",
                                   "forms_repondu_le", "importe_le", "tel", "tel_saisi",
-                                  "mobile_douteux", "mobile_corrige", "dispense", "dispense_le")}
+                                  "mobile_douteux", "mobile_corrige", "dispense", "dispense_le",
+                                  "decision", "decision_le", "creneau")}
     cand["id"] = candidat_id
+    cand["creneau_libelle"] = store.libelle_creneau(reg, c.get("creneau")) if c.get("creneau") else None
     return jsonify({
         "ok": True, "candidat": _serial(cand),
         "tentative": _tentative_admin(t, reg["ponderations"]) if t else None,
@@ -235,7 +252,7 @@ def api_tentative(candidat_id):
         "historique": [_tentative_admin(h, reg["ponderations"]) for h in hist],
         "journal": _serial(list(journal)), "envois": _serial(list(envois)),
         "blocage": acces.etat_blocage(db, c.get("email"), _maintenant()),
-        "corrige": _corrige(), "epreuves": store.EPREUVES})
+        "corrige": _corrige(), "epreuves": store.EPREUVES, "creneaux": _creneaux_etat(db, reg)})
 
 
 @formation_admin_bp.post("/api/formation/admin/candidat/<candidat_id>/amenagement")
@@ -323,6 +340,98 @@ def api_dispense(candidat_id):
     return jsonify({"ok": True, "dispense": actif})
 
 
+# --- Decisions apres le test ---------------------------------------------------------
+
+def _attribues(db):
+    """{creneau_id: nombre de candidats convoques sur ce creneau} (fictifs compris : une
+    place prise par un fictif de recette se voit)."""
+    out = {}
+    for c in db["candidats"].find({"campagne": store.CAMPAGNE, "decision": "convoque",
+                                   "creneau": {"$ne": None}}, {"creneau": 1}):
+        out[c["creneau"]] = out.get(c["creneau"], 0) + 1
+    return out
+
+
+def _creneaux_etat(db, reg):
+    """Creneaux des reglages avec leur nombre de candidats attribues."""
+    n = _attribues(db)
+    return [{"id": c.get("id"), "libelle": c.get("libelle"), "places": c.get("places"),
+             "attribues": n.get(c.get("id"), 0)} for c in reg.get("creneaux") or []]
+
+
+@formation_admin_bp.post("/api/formation/admin/candidat/<candidat_id>/decision")
+@_role_required("admin")
+def api_decision(candidat_id):
+    """Decision du DOA : liste initiale (convoque, sur un creneau), complementaire,
+    non retenu, ou null. Le creneau n'a de sens que pour convoque."""
+    data = _json()
+    decision = data.get("decision")
+    if decision is not None and decision not in store.DECISIONS:
+        return jsonify({"ok": False, "error": "decision_invalide"}), 400
+    db = store.get_db()
+    oid = _oid(candidat_id)
+    c = db["candidats"].find_one({"_id": oid, "campagne": store.CAMPAGNE}) if oid else None
+    if c is None:
+        return jsonify({"ok": False, "error": "candidat_introuvable"}), 404
+    if c.get("dispense") is True:
+        return jsonify({"ok": False, "error": "dispense"}), 400
+    reg = store.reglages(db)
+    creneau = data.get("creneau") if decision == "convoque" else None
+    if creneau is not None and store.libelle_creneau(reg, creneau) is None:
+        return jsonify({"ok": False, "error": "creneau_inconnu"}), 400
+    db["candidats"].update_one({"_id": oid}, {"$set": {
+        "decision": decision, "creneau": creneau,
+        "decision_le": _maintenant() if decision else None}})
+    store.journal(db, "decision", _auteur(), candidat_id=candidat_id,
+                  avant={"decision": c.get("decision"), "creneau": c.get("creneau")},
+                  apres={"decision": decision, "creneau": creneau})
+    depassement = False
+    if creneau:
+        places = next((x.get("places") for x in reg["creneaux"] if x.get("id") == creneau), None)
+        depassement = isinstance(places, int) and _attribues(db).get(creneau, 0) > places
+    return jsonify({"ok": True, "decision": decision, "creneau": creneau, "depassement": depassement})
+
+
+@formation_admin_bp.post("/api/formation/admin/decisions/seuils")
+@_role_required("admin")
+def api_decisions_seuils():
+    """Decision en lot par score global : >= initiale -> convoque, >= complementaire ->
+    complementaire, sinon non retenu. Seulement les vrais candidats, non dispenses, sans
+    decision, dont la tentative est close. appliquer false : apercu sans ecriture."""
+    data = _json()
+    ini, comp, appliquer = data.get("initiale"), data.get("complementaire"), data.get("appliquer")
+    if not (_nombre(ini) and _nombre(comp) and 0 <= comp <= ini <= 100):
+        return jsonify({"ok": False, "error": "seuils_invalides"}), 400
+    if not isinstance(appliquer, bool):
+        return jsonify({"ok": False, "error": "appliquer_invalide"}), 400
+    db = store.get_db()
+    groupes = {d: [] for d in store.DECISIONS}
+    sans_test = 0
+    for l in _lignes(db):
+        if l["dispense"] or l["decision"] is not None:
+            continue
+        if l["statut"] not in STATUTS_CLOS or l["global"] is None:
+            sans_test += 1
+            continue
+        g = l["global"]
+        d = "convoque" if g >= ini else "complementaire" if g >= comp else "non_retenu"
+        groupes[d].append(l["id"])
+    out = {d: len(ids) for d, ids in groupes.items()}
+    if appliquer:
+        now = _maintenant()
+        for d, ids in groupes.items():
+            if ids:
+                # sans decision au moment de l'ecriture (une decision posee entre-temps reste)
+                r = db["candidats"].update_many(
+                    {"_id": {"$in": [ObjectId(i) for i in ids]}, "decision": None,
+                     "dispense": {"$ne": True}},
+                    {"$set": {"decision": d, "creneau": None, "decision_le": now}})
+                out[d] = r.modified_count
+        store.journal(db, "decisions_seuils", _auteur(),
+                      seuils={"initiale": ini, "complementaire": comp}, **out)
+    return jsonify(dict(out, ok=True, appliquer=appliquer, sans_test=sans_test))
+
+
 @formation_admin_bp.post("/api/formation/admin/candidat/<candidat_id>/reinitialiser")
 @_role_required("admin")
 def api_reinitialiser(candidat_id):
@@ -395,7 +504,8 @@ def _ligne_export(l):
     return ([l["forms_id"], l["nom"], l["prenom"], l["email"], l["statut"], debut, l["duree_s"]]
             + [l["scores"][e] for e in store.EPREUVES]
             + [l["global"], "oui" if l["amenagement"] else "non", l["reprises"],
-               ", ".join(l["drapeaux"]), "oui" if l.get("dispense") else "non"])
+               ", ".join(l["drapeaux"]), "oui" if l.get("dispense") else "non",
+               l.get("decision"), l.get("creneau_libelle")])
 
 
 def _sans_formule(v):
@@ -456,7 +566,33 @@ def api_export_xlsx():
 # --- Reglages ---------------------------------------------------------------------
 
 _CHAMPS_REGLAGES = ("ouverture", "fermeture", "coef_amenagement", "ponderations", "reply_to",
-                    "contact_rgpd", "expediteur_nom", "debit_envoi_s")
+                    "contact_rgpd", "expediteur_nom", "debit_envoi_s", "creneaux")
+_ID_CRENEAU = re.compile(r"[a-z0-9]{1,12}")
+
+
+def _valider_creneaux(v):
+    """Liste [{id?, libelle, places}] -> liste normalisee (id genere s'il manque), ou None."""
+    import secrets
+    if not isinstance(v, list) or len(v) > 200:
+        return None
+    out, vus = [], set()
+    for x in v:
+        if not isinstance(x, dict):
+            return None
+        cid, lib, places = x.get("id"), x.get("libelle"), x.get("places")
+        if cid in (None, ""):
+            cid = "c" + secrets.token_hex(3)
+            while cid in vus:
+                cid = "c" + secrets.token_hex(3)
+        if not isinstance(cid, str) or not _ID_CRENEAU.fullmatch(cid) or cid in vus:
+            return None
+        if not isinstance(lib, str) or not lib.strip() or len(lib) > 120 or re.search(r"[\r\n{}]", lib):
+            return None
+        if isinstance(places, bool) or not isinstance(places, int) or not 1 <= places <= 10000:
+            return None
+        vus.add(cid)
+        out.append({"id": cid, "libelle": lib.strip(), "places": places})
+    return out
 
 
 def _date_reglage(v):
@@ -516,6 +652,11 @@ def _valider_reglages(data, actuels):
         if not _nombre(v) or not 0.5 <= v <= 60:
             return None, "debit_invalide"
         out["debit_envoi_s"] = float(v)
+    if "creneaux" in data:
+        cr = _valider_creneaux(data["creneaux"])
+        if cr is None:
+            return None, "creneaux_invalides"
+        out["creneaux"] = cr
     return out, None
 
 
@@ -529,9 +670,11 @@ def _reglages_json(reg):
 @formation_admin_bp.get("/api/formation/admin/reglages")
 @_role_required("admin")
 def api_reglages():
-    reg = store.reglages(store.get_db())
+    db = store.get_db()
+    reg = store.reglages(db)
+    gabarits = dict(reg["gabarits_decision"], invitation=reg["gabarit"])
     return jsonify({"ok": True, "reglages": _reglages_json(reg), "gabarit": reg["gabarit"],
-                    "purge": _purge()})
+                    "gabarits": gabarits, "creneaux": _creneaux_etat(db, reg), "purge": _purge()})
 
 
 @formation_admin_bp.put("/api/formation/admin/reglages")
@@ -541,8 +684,12 @@ def api_reglages_put():
     champs, err = _valider_reglages(_json(), store.reglages(db))
     if err:
         return jsonify({"ok": False, "error": err}), 400
+    if "creneaux" in champs:
+        gardes = {c["id"] for c in champs["creneaux"]}
+        if any(cid not in gardes for cid in _attribues(db)):
+            return jsonify({"ok": False, "error": "creneau_utilise"}), 400
     reg = store.maj_reglages(db, champs, _auteur())
-    return jsonify({"ok": True, "reglages": _reglages_json(reg)})
+    return jsonify({"ok": True, "reglages": _reglages_json(reg), "creneaux": _creneaux_etat(db, reg)})
 
 
 # --- Import -------------------------------------------------------------------------
@@ -574,7 +721,8 @@ def api_campagne_essai():
     from formation import mailer, store
     from pcorg_summary_mail import SmtpError
     try:
-        mailer.envoyer_essai(store.get_db(), _json().get("adresse"), _auteur())
+        d = _json()
+        mailer.envoyer_essai(store.get_db(), d.get("adresse"), _auteur(), typ=d.get("type") or "invitation")
     except ValueError as exc:
         return jsonify({"ok": False, "error": str(exc)}), 400
     except SmtpError as exc:
@@ -586,11 +734,23 @@ def api_campagne_essai():
 @_role_required("admin")
 def api_campagne_compter():
     from formation import mailer, store
+    db = store.get_db()
+    cible = _json().get("cible")
     try:
-        n = mailer.compter(store.get_db(), _json().get("cible"))
+        n = mailer.compter(db, cible)
     except ValueError as exc:
         return jsonify({"ok": False, "error": str(exc)}), 400
-    return jsonify({"ok": True, "n": n})
+    out = {"ok": True, "n": n}
+    if cible == "convocation":
+        out["sans_creneau"] = mailer.convoques_sans_creneau(db)
+    return jsonify(out)
+
+
+@formation_admin_bp.get("/api/formation/admin/campagne/effectifs")
+@_role_required("admin")
+def api_campagne_effectifs():
+    from formation import mailer
+    return jsonify({"ok": True, "effectifs": mailer.effectifs(store.get_db())})
 
 
 @formation_admin_bp.post("/api/formation/admin/campagne/lancer")
@@ -653,12 +813,21 @@ def api_campagne_etat():
 @_role_required("admin")
 def api_gabarit():
     from formation import store
+    from formation import mailer
     data = _json()
-    objet, corps = data.get("objet"), data.get("corps")
+    objet, corps, typ = data.get("objet"), data.get("corps"), data.get("type") or "invitation"
+    if typ not in mailer.TYPES_GABARIT:
+        return jsonify({"ok": False, "error": "type_inconnu"}), 400
     if not isinstance(objet, str) or not isinstance(corps, str) or not objet.strip() or not corps.strip():
         return jsonify({"ok": False, "error": "gabarit_invalide"}), 400
-    reg = store.maj_reglages(store.get_db(), {"gabarit": {"objet": objet, "corps": corps}}, _auteur())
-    return jsonify({"ok": True, "gabarit": reg["gabarit"]})
+    db = store.get_db()
+    if typ == "invitation":
+        reg = store.maj_reglages(db, {"gabarit": {"objet": objet, "corps": corps}}, _auteur())
+        return jsonify({"ok": True, "type": typ, "gabarit": reg["gabarit"]})
+    gd = dict(store.reglages(db)["gabarits_decision"])
+    gd[typ] = {"objet": objet, "corps": corps}
+    reg = store.maj_reglages(db, {"gabarits_decision": gd}, _auteur())
+    return jsonify({"ok": True, "type": typ, "gabarit": reg["gabarits_decision"][typ]})
 
 
 @formation_admin_bp.post("/api/formation/admin/gabarit/apercu")
@@ -670,6 +839,9 @@ def api_gabarit_apercu():
     objet, corps = data.get("objet"), data.get("corps")
     if not isinstance(objet, str) or not isinstance(corps, str):
         return jsonify({"ok": False, "error": "gabarit_invalide"}), 400
-    o, texte, html = mailer.rendre({"objet": objet, "corps": corps}, {"prenom": "Camille"},
-                                   store.reglages(store.get_db()))
+    if (data.get("type") or "invitation") not in mailer.TYPES_GABARIT:
+        return jsonify({"ok": False, "error": "type_inconnu"}), 400
+    reg = store.reglages(store.get_db())
+    o, texte, html = mailer.rendre({"objet": objet, "corps": corps}, mailer.CANDIDAT_EXEMPLE, reg,
+                                   creneau=mailer.creneau_exemple(reg))
     return jsonify({"ok": True, "objet": o, "texte": texte, "html": html})

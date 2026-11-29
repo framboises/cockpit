@@ -27,7 +27,13 @@ _PARIS = ZoneInfo("Europe/Paris")
 _JOURS = ["lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi", "dimanche"]
 _MOIS = ["janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août",
          "septembre", "octobre", "novembre", "décembre"]
-CIBLES = ("non_invites", "relance_non_commences")
+# Cible -> type d'e-mail. Les trois dernieres suivent la decision du DOA apres le test.
+TYPE_CIBLE = {"non_invites": "invitation", "relance_non_commences": "relance",
+              "convocation": "convocation", "complementaire": "complementaire", "refus": "refus"}
+CIBLES = tuple(TYPE_CIBLE)
+TYPES_GABARIT = ("invitation",) + store.TYPES_DECISION
+CRENEAU_EXEMPLE = "samedi 12 décembre 2026 à 9 h 00"
+A_COMPLETER = "[à compléter]"
 
 
 def _lien():
@@ -55,18 +61,38 @@ def _html_texte(texte):
             'color:#1a1a1a">%s</div>' % "\n".join(paragraphes))
 
 
-def rendre(gabarit, candidat, reglages):
-    """(objet, texte, html) pour un candidat."""
+def gabarit_du_type(reglages, typ):
+    """Gabarit {objet, corps} d'un type d'e-mail (la relance reprend celui de l'invitation)."""
+    if typ in ("invitation", "relance"):
+        return reglages["gabarit"]
+    if typ in store.TYPES_DECISION:
+        return reglages["gabarits_decision"][typ]
+    raise ValueError("type_inconnu")
+
+
+def creneau_exemple(reglages):
+    """Libelle de l'apercu et de l'essai : le premier creneau des reglages, sinon un exemple."""
+    for c in reglages.get("creneaux") or []:
+        if c.get("libelle"):
+            return c["libelle"]
+    return CRENEAU_EXEMPLE
+
+
+def rendre(gabarit, candidat, reglages, creneau=None):
+    """(objet, texte, html) pour un candidat ; `creneau` : libelle du creneau de selection."""
     g = gabarit or store.GABARIT_DEFAUT
     valeurs = {
         "prenom": (candidat.get("prenom") or "").strip(),
+        "nom": (candidat.get("nom") or "").strip(),
+        "creneau": creneau or "",
         "lien": _lien(),
         "date_limite": _date_limite(reglages["fermeture"]),
         "contact": reglages.get("reply_to") or "",
     }
 
     def sub(modele):
-        return re.sub(r"\{(prenom|lien|date_limite|contact)\}", lambda m: valeurs[m.group(1)], modele)
+        return re.sub(r"\{(prenom|nom|creneau|lien|date_limite|contact)\}",
+                      lambda m: valeurs[m.group(1)], modele)
 
     objet = sub(g.get("objet", "")).replace("\n", " ").strip()
     texte = sub(g.get("corps", ""))
@@ -94,17 +120,29 @@ def _smtp(message, destinataires):
     smtp_envoyer(message, destinataires)
 
 
-def envoyer_essai(db, adresse, auteur):
+CANDIDAT_EXEMPLE = {"prenom": "Camille", "nom": "Martin"}
+
+
+def envoyer_essai(db, adresse, auteur, typ="invitation"):
+    """Message « [ESSAI] » du gabarit ENREGISTRE du type, candidat d'exemple."""
+    if typ not in TYPES_GABARIT:
+        raise ValueError("type_inconnu")
     adresse = (adresse or "").strip()
     if not _ADRESSE.fullmatch(adresse):
         raise ValueError("adresse_invalide")
     reg = store.reglages(db)
-    objet, texte, html = rendre(reg["gabarit"], {"prenom": "Camille"}, reg)
+    objet, texte, html = rendre(gabarit_du_type(reg, typ), CANDIDAT_EXEMPLE, reg,
+                                creneau=creneau_exemple(reg))
     _smtp(_message("[ESSAI] " + objet, texte, html, adresse, reg), [adresse])
-    store.journal(db, "campagne_essai", auteur, adresse=adresse)
+    store.journal(db, "campagne_essai", auteur, adresse=adresse, type=typ)
 
 
 _ADRESSE = re.compile(r"[^@\s,;<>]+@[^@\s,;<>]+\.[^@\s,;<>]+")
+
+
+def _creneau_valide(reg, c):
+    """Libelle du creneau attribue au candidat convoque, ou None."""
+    return store.libelle_creneau(reg, c.get("creneau")) if c.get("creneau") else None
 
 
 def _candidats_cibles(db, cible):
@@ -112,13 +150,23 @@ def _candidats_cibles(db, cible):
     if cible not in CIBLES:
         raise ValueError("cible_inconnue")
     envois = db["envois"]
+    typ = TYPE_CIBLE[cible]
+    reg = store.reglages(db) if typ == "convocation" else None
+    filtre = {"campagne": store.CAMPAGNE, "fictif": {"$ne": True}}
+    if typ in store.TYPES_DECISION:
+        filtre["decision"] = store.DECISION_DU_TYPE[typ]
     out = []
-    for c in db["candidats"].find({"campagne": store.CAMPAGNE, "fictif": {"$ne": True}}):
+    for c in db["candidats"].find(filtre):
         if c.get("dispense") is True:
             continue  # valide d'office : direct en formation, jamais invite au test
         cid = str(c["_id"])
         base = {"campagne": store.CAMPAGNE, "candidat_id": cid}
-        if cible == "non_invites":
+        if typ in store.TYPES_DECISION:
+            if typ == "convocation" and not _creneau_valide(reg, c):
+                continue  # convoque sans creneau : compte a part (convoques_sans_creneau)
+            if envois.find_one(dict(base, type=typ), {"_id": 1}):
+                continue  # jamais deux e-mails du meme type
+        elif cible == "non_invites":
             if envois.find_one(dict(base, type="invitation"), {"_id": 1}):
                 continue
         else:
@@ -136,6 +184,22 @@ def compter(db, cible):
     return len(_candidats_cibles(db, cible))
 
 
+def convoques_sans_creneau(db):
+    """Convoques (liste initiale) sans creneau valide : jamais inclus dans la convocation."""
+    reg = store.reglages(db)
+    return sum(1 for c in db["candidats"].find(
+        {"campagne": store.CAMPAGNE, "fictif": {"$ne": True}, "decision": "convoque",
+         "dispense": {"$ne": True}}, {"creneau": 1})
+        if not _creneau_valide(reg, c))
+
+
+def effectifs(db):
+    """Effectif de chaque cible, plus les convoques sans creneau."""
+    out = {cible: compter(db, cible) for cible in CIBLES}
+    out["convoques_sans_creneau"] = convoques_sans_creneau(db)
+    return out
+
+
 def planifier(db, cible, auteur, now, confirmation_n=None):
     """Retourne {planifies, invalides}. Leve ValueError reply_to_vide, contact_rgpd_vide
     (spec 12), ou confirmation_differente (args : n recalcule) si confirmation_n ne
@@ -145,7 +209,12 @@ def planifier(db, cible, auteur, now, confirmation_n=None):
         v = reg.get(k)
         if not isinstance(v, str) or not v.strip():
             raise ValueError(k + "_vide")
-    typ = "invitation" if cible == "non_invites" else "relance"
+    typ = TYPE_CIBLE.get(cible)
+    if typ is None:
+        raise ValueError("cible_inconnue")
+    g = gabarit_du_type(reg, typ)
+    if A_COMPLETER in (g.get("objet") or "") or A_COMPLETER in (g.get("corps") or ""):
+        raise ValueError("gabarit_a_completer")
     liste = _candidats_cibles(db, cible)
     if confirmation_n is not None and (isinstance(confirmation_n, bool) or confirmation_n != len(liste)):
         raise ValueError("confirmation_differente", len(liste))
@@ -234,7 +303,19 @@ class FilEnvoi:
                 _fixer_arret(db, True, "systeme", "campagne_arret_reply_to")
                 self._stop.set()
                 return True
-            objet, texte, html = rendre(reg["gabarit"], cand, reg)
+            typ = e.get("type") or "invitation"
+            creneau = None
+            if typ in store.TYPES_DECISION:
+                creneau = _creneau_valide(reg, cand)
+                # Decision changee depuis la mise en file : rien ne part, l'envoi est
+                # retire (ce type pourra repartir si la decision revient).
+                if (cand.get("dispense") is True or cand.get("decision") != store.DECISION_DU_TYPE[typ]
+                        or (typ == "convocation" and not creneau)):
+                    db["envois"].delete_one({"_id": e["_id"], "statut": "en_cours"})
+                    store.journal(db, "envoi_annule", "systeme", candidat_id=e["candidat_id"], type=typ,
+                                  decision=cand.get("decision"))
+                    return True
+            objet, texte, html = rendre(gabarit_du_type(reg, typ), cand, reg, creneau=creneau)
             adresse = e["email"]
             self._envoyer(_message(objet, texte, html, adresse, reg), [adresse])
         except Exception as exc:

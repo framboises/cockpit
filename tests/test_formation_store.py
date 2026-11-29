@@ -76,3 +76,39 @@ def test_index_tentative_interrompue_compte(db):
     t.insert_one({"campagne": store.CAMPAGNE, "candidat_id": "c2", "statut": "interrompue"})
     with pytest.raises(DuplicateKeyError):
         t.insert_one({"campagne": store.CAMPAGNE, "candidat_id": "c2", "statut": "en_cours"})
+
+
+def test_index_envois_des_decisions(db):
+    """Jamais deux e-mails du meme type a un candidat (convocation, complementaire, refus)."""
+    e = db["envois"]
+    base = {"campagne": store.CAMPAGNE, "candidat_id": "c1"}
+    for typ in ("convocation", "complementaire", "refus"):
+        e.insert_one(dict(base, type=typ))
+        with pytest.raises(DuplicateKeyError):
+            e.insert_one(dict(base, type=typ))
+    # types differents : autorises (complementaire passe ensuite en liste initiale)
+    assert e.count_documents(base) == 3
+
+
+def test_gabarits_de_decision_par_defaut(db):
+    r = store.reglages(db)
+    assert r["creneaux"] == []
+    g = r["gabarits_decision"]
+    assert set(g) == {"convocation", "complementaire", "refus"}
+    assert g["convocation"]["objet"] == "PC Organisation : votre convocation à la sélection du {creneau}"
+    assert "[à compléter]" in g["convocation"]["corps"] and "{creneau}" in g["convocation"]["corps"]
+    assert g["complementaire"]["objet"] == "PC Organisation : vous êtes sur la liste complémentaire"
+    assert g["refus"]["objet"] == "PC Organisation : votre candidature"
+    signature = "Ludovic Arnault\nDirecteur des opérations adjoint\nAutomobile Club de l'Ouest"
+    assert store.GABARIT_DEFAUT["corps"].endswith(signature)
+    for typ in g:
+        assert g[typ]["corps"].startswith("Bonjour {prenom},\n\n")
+        assert g[typ]["corps"].endswith("\n\n" + signature)
+        for q in (chr(0x2018), chr(0x2019), chr(0x201C), chr(0x201D)):
+            assert q not in g[typ]["corps"] and q not in g[typ]["objet"]
+    # un type enregistre seul ne fait pas disparaitre les autres
+    db["reglages"].update_one({"_id": store.CAMPAGNE}, {"$set": {
+        "gabarits_decision": {"refus": {"objet": "O", "corps": "C"}}}}, upsert=True)
+    g = store.reglages(db)["gabarits_decision"]
+    assert g["refus"] == {"objet": "O", "corps": "C"}
+    assert g["convocation"] == store.GABARITS_DECISION_DEFAUT["convocation"]

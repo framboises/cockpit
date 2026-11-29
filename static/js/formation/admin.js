@@ -38,8 +38,21 @@
     contact_rgpd_invalide: "Contact RGPD : adresse invalide.",
     expediteur_invalide: "Nom d'expéditeur invalide (100 caractères, une ligne).",
     debit_invalide: "Délai entre deux e-mails : 0,5 s minimum, 60 s maximum.",
-    csrf: "Session expirée : rechargez la page."
+    csrf: "Session expirée : rechargez la page.",
+    emails_vides: "Collez au moins une adresse e-mail.",
+    decision_invalide: "Décision invalide.",
+    creneau_inconnu: "Créneau inconnu : rechargez la page.",
+    dispense: "Candidat validé d'office : il ne reçoit pas de décision.",
+    seuils_invalides: "Seuils entre 0 et 100, le seuil complémentaire au plus égal à celui de la liste initiale.",
+    creneaux_invalides: "Créneaux : libellé obligatoire (une ligne, 120 caractères), places entières de 1 à 10000.",
+    creneau_utilise: "Un créneau attribué à un candidat ne peut pas être supprimé : changez d'abord le créneau de ses candidats.",
+    gabarit_a_completer: "Le gabarit contient encore « [à compléter] » : complétez-le et enregistrez avant d'envoyer.",
+    type_inconnu: "Type d'e-mail inconnu."
   };
+  var DECISIONS = {convoque: "Liste initiale", complementaire: "Liste complémentaire", non_retenu: "Non retenu"};
+  var ORDRE_DECISION = ["dispense", "convoque", "complementaire", "non_retenu"];
+  var TYPES_EMAIL = {invitation: "Invitation au test", convocation: "Convocation",
+                     complementaire: "Liste complémentaire", refus: "Refus"};
 
   // --- Outils -----------------------------------------------------------------
 
@@ -119,6 +132,17 @@
   function pill(statut) {
     return el("span", {"class": "fa-pill fa-st-" + statut, text: STATUTS[statut] || statut});
   }
+
+  // Decision d'un candidat (ligne ou fiche) : « Validé d'office » prime
+  function cleDecision(l) { return l.dispense ? "dispense" : (l.decision || null); }
+
+  function etiquetteDecision(l) {
+    var k = cleDecision(l);
+    if (!k) return null;
+    return el("span", {"class": "fa-dec fa-dec-" + k, text: k === "dispense" ? "Validé d'office" : DECISIONS[k]});
+  }
+
+  function pluriel(n, mot) { return n + " " + mot + (n > 1 ? "s" : ""); }
 
   // --- Fenetre modale -----------------------------------------------------------
 
@@ -202,6 +226,8 @@
   ].concat(EPREUVES.map(function (e) { return {cle: "s_" + e, titre: COURTS[e], num: true, ep: e}; }))
    .concat([
     {cle: "global", titre: "Global", num: true},
+    {cle: "decision", titre: "Décision"},
+    {cle: "creneau", titre: "Créneau"},
     {cle: "amenagement", titre: "Amén."},
     {cle: "reprises", titre: "Repr.", num: true},
     {cle: "drapeaux", titre: "Drapeaux"},
@@ -213,6 +239,8 @@
     if (cle === "drapeaux") return l.drapeaux.length;
     if (cle === "dernier_envoi") return l.dernier_envoi ? l.dernier_envoi.date : null;
     if (cle === "statut") return Object.keys(STATUTS).indexOf(l.statut);
+    if (cle === "decision") { var k = cleDecision(l); return k ? ORDRE_DECISION.indexOf(k) : null; }
+    if (cle === "creneau") return l.creneau_libelle || (l.decision === "convoque" && !l.dispense ? "~" : null);
     return l[cle];
   }
 
@@ -252,6 +280,11 @@
       case "debut": return el("td", {text: fmtDate(l.debut)});
       case "duree_s": return el("td", {"class": "fa-num", text: fmtDuree(l.duree_s)});
       case "global": return el("td", {"class": "fa-num", text: fmtNum(l.global)});
+      case "decision": return el("td", null, [etiquetteDecision(l)]);
+      case "creneau":
+        if (l.creneau_libelle) return el("td", {text: l.creneau_libelle});
+        return el("td", null, [l.decision === "convoque" && !l.dispense
+          ? el("span", {"class": "fa-tag fa-tag-alerte", text: "sans créneau"}) : null]);
       case "amenagement": return el("td", {text: l.amenagement ? "oui" + (l.coef && l.coef !== 1 ? " (x" + fmtNum(l.coef) + ")" : "") : ""});
       case "reprises": return el("td", {"class": "fa-num", text: l.reprises ? String(l.reprises) : ""});
       case "drapeaux":
@@ -283,6 +316,7 @@
   function chargerCandidats() {
     var p = new URLSearchParams();
     if ($("fa-f-statut").value) p.set("statut", $("fa-f-statut").value);
+    if ($("fa-f-decision").value) p.set("decision", $("fa-f-decision").value);
     if ($("fa-f-q").value.trim()) p.set("q", $("fa-f-q").value.trim());
     if ($("fa-f-fictifs").checked) p.set("fictifs", "1");
     var n = ++requeteCandidats;
@@ -576,6 +610,24 @@
       corps.appendChild(el("label", {"class": "fa-switch"}, [chk, "Temps aménagé"]));
       corps.appendChild(note);
 
+      // Validation d'office (dispense du test)
+      var chkD = el("input", {type: "checkbox", id: "fa-d-disp"});
+      chkD.checked = !!c.dispense;
+      chkD.addEventListener("change", function () {
+        chkD.disabled = true;
+        api("POST", "/candidat/" + encodeURIComponent(id) + "/dispense", {actif: chkD.checked}).then(function (r) {
+          chkD.disabled = false;
+          if (!r.ok) { chkD.checked = !chkD.checked; toast("error", message(r)); return; }
+          toast("success", r.dispense ? "Validé d'office : direct en formation, exclu de la campagne."
+            : "Validation d'office retirée.");
+          chargerCandidats();
+          ouvrirDetail(id);
+        });
+      });
+      corps.appendChild(el("label", {"class": "fa-switch"}, [chkD, "Validé d'office (dispense du test, direct en formation)"]));
+
+      corps.appendChild(blocDecision(id, c, d.creneaux || [], d.global));
+
       // Reinitialisation
       if (t) {
         corps.appendChild(el("div", {"class": "fa-actions-d"}, [
@@ -602,10 +654,155 @@
           var det = j.details || {};
           var txt = j.action === "amenagement" ? "aménagement " + (det.apres ? "activé" : "retiré")
             : j.action === "reinitialisation" ? "réinitialisation : " + det.motif
-            : j.action === "deblocage" ? "déblocage de l'identification (" + det.supprimes + " échecs supprimés)" : j.action;
+            : j.action === "deblocage" ? "déblocage de l'identification (" + det.supprimes + " échecs supprimés)"
+            : j.action === "dispense" ? (det.apres ? "validé d'office" : "validation d'office retirée")
+            : j.action === "decision" ? "décision : " + ((det.apres || {}).decision ? DECISIONS[det.apres.decision] : "aucune") +
+              ((det.apres || {}).creneau ? " (" + (((d.creneaux || []).filter(function (x) { return x.id === det.apres.creneau; })[0] || {}).libelle || "créneau " + det.apres.creneau) + ")" : "")
+            : j.action === "mobile_corrige" ? "mobile corrigé (" + det.tel4 + ")"
+            : j.action === "envoi_annule" ? "e-mail « " + (TYPES_EMAIL[det.type] || det.type) + " » retiré de la file (décision changée)"
+            : j.action;
           return el("li", {text: fmtDate(j.t) + " - " + j.auteur + " - " + txt});
         })));
       }
+    });
+  }
+
+  // Decision du DOA dans la fiche : liste initiale (avec creneau), complementaire, non retenu
+  function blocDecision(id, c, creneaux, global) {
+    var box = el("div", {"class": "fa-bloc-d"}, [el("h3", {text: "Décision après le test" +
+      (global === null || global === undefined ? "" : " (score global " + fmtNum(global) + " / 100)")})]);
+    if (c.dispense) {
+      box.appendChild(el("p", {"class": "fa-muted", text: "Validé d'office : direct en formation, pas de décision ni d'e-mail de la campagne."}));
+      return box;
+    }
+    var boutons = [];
+    function envoyer(decision, creneau) {
+      boutons.forEach(function (b) { b.disabled = true; });
+      api("POST", "/candidat/" + encodeURIComponent(id) + "/decision", {decision: decision, creneau: creneau}).then(function (r) {
+        if (!r.ok) { boutons.forEach(function (b) { b.disabled = false; }); toast("error", message(r)); return; }
+        toast(r.depassement ? "warning" : "success", r.depassement
+          ? "Décision enregistrée. Attention : ce créneau dépasse son nombre de places."
+          : "Décision enregistrée : " + (r.decision ? DECISIONS[r.decision] : "aucune") + ".");
+        chargerCandidats();
+        ouvrirDetail(id);
+      });
+    }
+    var choix = el("div", {"class": "fa-choix", role: "group", "aria-label": "Décision"});
+    [[null, "Aucune"], ["convoque", DECISIONS.convoque], ["complementaire", DECISIONS.complementaire],
+     ["non_retenu", DECISIONS.non_retenu]].forEach(function (o) {
+      var actif = (c.decision || null) === o[0];
+      var b = el("button", {type: "button", "class": actif ? "is-on" : null, "aria-pressed": actif ? "true" : "false",
+        text: o[1], onclick: function () { if (!actif) envoyer(o[0], o[0] === "convoque" ? (c.creneau || null) : null); }});
+      boutons.push(b);
+      choix.appendChild(b);
+    });
+    box.appendChild(choix);
+    if (c.decision === "convoque") {
+      var sel = el("select", {"aria-label": "Créneau de sélection"}, [el("option", {value: "", text: "Choisir un créneau..."})]);
+      creneaux.forEach(function (cr) {
+        var plein = cr.attribues >= cr.places && cr.id !== c.creneau;
+        sel.appendChild(el("option", {value: cr.id, text: cr.libelle + " (" + cr.attribues + " / " + cr.places + ")" +
+          (plein ? " · complet" : "")}));
+      });
+      sel.value = c.creneau || "";
+      sel.addEventListener("change", function () { sel.disabled = true; envoyer("convoque", sel.value || null); });
+      boutons.push(sel);
+      box.appendChild(el("label", {"class": "fa-field"}, ["Créneau de sélection", sel]));
+      var cur = creneaux.filter(function (cr) { return cr.id === c.creneau; })[0];
+      if (!creneaux.length) {
+        box.appendChild(el("p", {"class": "fa-plein", text: "Aucun créneau : créez-les dans l'onglet Réglages."}));
+      } else if (!c.creneau) {
+        box.appendChild(el("p", {"class": "fa-plein", text: "Sans créneau, la convocation ne partira pas."}));
+      } else if (cur && cur.attribues > cur.places) {
+        box.appendChild(el("p", {"class": "fa-plein", text: "Créneau au-delà de ses places : " + cur.attribues + " / " + cur.places + "."}));
+      }
+    }
+    if (c.decision_le) box.appendChild(el("p", {"class": "fa-muted", text: "Décidé le " + fmtDate(c.decision_le) + "."}));
+    return box;
+  }
+
+  // --- Validation d'office en lot, decision par score ----------------------------------------
+
+  function validerDOffice() {
+    var texte = $("fa-disp-emails").value;
+    if (!texte.trim()) { toast("warning", ERREURS.emails_vides); return; }
+    var b = $("fa-disp-go");
+    b.disabled = true;
+    api("POST", "/candidats/dispense", {emails: texte}).then(function (r) {
+      b.disabled = false;
+      if (!r.ok) { toast("error", message(r)); return; }
+      var z = vider($("fa-disp-res"));
+      z.appendChild(el("div", {"class": "fa-rapport"}, [
+        el("div", {"class": "fa-kpis"}, [kpi(r.valides.length, "validés d'office"), kpi(r.deja.length, "déjà validés"),
+          kpi(r.inconnus.length, "inconnus de la base", r.inconnus.length > 0)]),
+        listeRapport("Validés d'office", r.valides, function (e) { return e; }),
+        listeRapport("Déjà validés", r.deja, function (e) { return e; }),
+        listeRapport("Adresses inconnues de la base (ou candidats fictifs)", r.inconnus, function (e) { return e; })]));
+      if (r.valides.length) $("fa-disp-emails").value = "";
+      toast("success", pluriel(r.valides.length, "candidat") + " validé(s) d'office.");
+      chargerCandidats();
+    });
+  }
+
+  var apercuSeuilsFait = null;
+
+  function seuilsSaisis() {
+    return {initiale: Number($("fa-s-initiale").value), complementaire: Number($("fa-s-comp").value)};
+  }
+
+  function seuilsValides(s) {
+    return $("fa-s-initiale").value !== "" && $("fa-s-comp").value !== "" &&
+      isFinite(s.initiale) && isFinite(s.complementaire) && s.complementaire >= 0 &&
+      s.initiale <= 100 && s.complementaire <= s.initiale;
+  }
+
+  function afficherSeuils(r, s, applique) {
+    var z = vider($("fa-s-res"));
+    z.appendChild(el("div", {"class": "fa-kpis"}, [
+      kpi(r.convoque, DECISIONS.convoque + " (>= " + fmtNum(s.initiale) + ")"),
+      kpi(r.complementaire, DECISIONS.complementaire + " (>= " + fmtNum(s.complementaire) + ")"),
+      kpi(r.non_retenu, DECISIONS.non_retenu),
+      kpi(r.sans_test, "sans test clos (à décider à la main)")]));
+    z.appendChild(el("p", {"class": "fa-muted", text: applique
+      ? "Décisions écrites. Attribuez ensuite un créneau à chaque candidat de la liste initiale (fiche du candidat)."
+      : "Aperçu seulement : rien n'est écrit."}));
+  }
+
+  function apercuSeuils() {
+    var s = seuilsSaisis();
+    if (!seuilsValides(s)) { toast("warning", ERREURS.seuils_invalides); return; }
+    api("POST", "/decisions/seuils", {initiale: s.initiale, complementaire: s.complementaire, appliquer: false}).then(function (r) {
+      if (!r.ok) { toast("error", message(r)); return; }
+      apercuSeuilsFait = {initiale: s.initiale, complementaire: s.complementaire, n: r};
+      afficherSeuils(r, s, false);
+      $("fa-s-appliquer").disabled = !(r.convoque + r.complementaire + r.non_retenu);
+    });
+  }
+
+  function appliquerSeuils() {
+    var s = seuilsSaisis(), a = apercuSeuilsFait;
+    if (!a || a.initiale !== s.initiale || a.complementaire !== s.complementaire) {
+      toast("warning", "Faites d'abord l'aperçu de ces seuils.");
+      $("fa-s-appliquer").disabled = true;
+      return;
+    }
+    var n = a.n;
+    var contenu = el("div", null, [
+      el("p", {text: "Décisions écrites pour les seuls candidats sans décision dont le test est clos :"}),
+      el("ul", null, [el("li", {text: pluriel(n.convoque, "candidat") + " en liste initiale"}),
+        el("li", {text: pluriel(n.complementaire, "candidat") + " en liste complémentaire"}),
+        el("li", {text: pluriel(n.non_retenu, "candidat") + " non retenu" + (n.non_retenu > 1 ? "s" : "")})]),
+      el("p", {"class": "fa-muted", text: "Aucun e-mail ne part ici. Chaque décision se corrige ensuite dans la fiche du candidat."})]);
+    modale("Appliquer les décisions par score", contenu, "Appliquer").then(function (ok) {
+      if (!ok) return;
+      $("fa-s-appliquer").disabled = true;
+      api("POST", "/decisions/seuils", {initiale: s.initiale, complementaire: s.complementaire, appliquer: true}).then(function (r) {
+        apercuSeuilsFait = null;
+        if (!r.ok) { toast("error", message(r)); return; }
+        afficherSeuils(r, s, true);
+        toast("success", (r.convoque + r.complementaire + r.non_retenu) + " décision(s) enregistrée(s).");
+        chargerCandidats();
+      });
     });
   }
 
@@ -642,8 +839,21 @@
               [el("b", {text: v === null || v === undefined ? "-" : String(v)}), el("span", {text: libelle})]);
   }
 
-  var gabaritCharge = false;
+  // Gabarits enregistres par type d'e-mail (invitation, convocation, complementaire, refus)
+  var gabarits = null;
+  var typeCourant = "invitation";
   var gabaritEnregistre = {objet: "", corps: ""};
+  var VARIABLES = {
+    invitation: ["{prenom}", "{nom}", "{lien}", "{date_limite}", "{contact}"],
+    convocation: ["{prenom}", "{nom}", "{creneau}", "{contact}"],
+    complementaire: ["{prenom}", "{nom}", "{contact}"],
+    refus: ["{prenom}", "{nom}", "{contact}"]
+  };
+  var CIBLES_FIXES = {
+    convocation: "Cible : liste initiale avec un créneau attribué, pas encore convoqués.",
+    complementaire: "Cible : liste complémentaire pas encore prévenue.",
+    refus: "Cible : non retenus pas encore prévenus."
+  };
 
   function gabaritModifie() {
     var g = gabaritSaisi();
@@ -651,27 +861,92 @@
   }
 
   function majBoutonEssai() {
-    var modifie = gabaritCharge && gabaritModifie();
+    var modifie = gabarits !== null && gabaritModifie();
     $("fa-essai").disabled = modifie;
     $("fa-essai").title = modifie ? "Enregistrez le gabarit : l'essai envoie le gabarit enregistré, pas le texte modifié." : "";
   }
+
+  function cibleCourante() { return typeCourant === "invitation" ? $("fa-cible").value : typeCourant; }
+
+  function reinitCompte() {
+    compte = null;
+    $("fa-lancer").disabled = true;
+    $("fa-compte-cible").textContent = "Comptez d'abord les destinataires. Les candidats fictifs ne reçoivent jamais rien.";
+  }
+
+  function afficherType() {
+    var g = (gabarits || {})[typeCourant] || {objet: "", corps: ""};
+    $("fa-g-type").value = typeCourant;
+    $("fa-g-objet").value = g.objet || "";
+    $("fa-g-corps").value = g.corps || "";
+    gabaritEnregistre = {objet: $("fa-g-objet").value, corps: $("fa-g-corps").value};
+    var v = vider($("fa-g-variables"));
+    v.appendChild(document.createTextNode("Variables : "));
+    VARIABLES[typeCourant].forEach(function (x) { v.appendChild(el("code", {text: x})); v.appendChild(document.createTextNode(" ")); });
+    v.appendChild(document.createTextNode(typeCourant === "invitation"
+      ? ". Texte brut ; la version HTML est produite automatiquement (paragraphes, liens)."
+      : ". Remplacez chaque « [à compléter] » : l'envoi est refusé tant qu'il en reste un."));
+    var fixe = $("fa-cible-fixe");
+    $("fa-cible").hidden = typeCourant !== "invitation";
+    fixe.hidden = typeCourant === "invitation";
+    fixe.textContent = CIBLES_FIXES[typeCourant] || "";
+    document.querySelectorAll("#fa-effectifs .fa-kpi").forEach(function (k) {
+      k.classList.toggle("is-on", k.getAttribute("data-type") === typeCourant);
+    });
+    reinitCompte();
+    majBoutonEssai();
+    apercu();
+  }
+
   function chargerGabarit() {
-    if (gabaritCharge) return;
+    chargerEffectifs();
+    if (gabarits) return;
     api("GET", "/reglages").then(function (d) {
       if (!d.ok) return;
-      gabaritCharge = true;
-      $("fa-g-objet").value = d.gabarit.objet || "";
-      $("fa-g-corps").value = d.gabarit.corps || "";
-      gabaritEnregistre = {objet: $("fa-g-objet").value, corps: $("fa-g-corps").value};
-      majBoutonEssai();
-      apercu();
+      gabarits = d.gabarits || {invitation: d.gabarit};
+      afficherType();
+    });
+  }
+
+  function changerType() {
+    var nouveau = $("fa-g-type").value;
+    if (nouveau === typeCourant) return;
+    if (!gabaritModifie()) { typeCourant = nouveau; afficherType(); return; }
+    $("fa-g-type").value = typeCourant;
+    modale("Modifications non enregistrées", el("p", {text: "Le gabarit « " + TYPES_EMAIL[typeCourant] +
+      " » a été modifié sans être enregistré. Abandonner ces modifications ?"}), "Abandonner", "fa-danger").then(function (ok) {
+      if (!ok) return;
+      typeCourant = nouveau;
+      afficherType();
+    });
+  }
+
+  function chargerEffectifs() {
+    return api("GET", "/campagne/effectifs").then(function (d) {
+      if (!d.ok) return;
+      var e = d.effectifs, z = vider($("fa-effectifs"));
+      [["invitation", e.non_invites, "jamais invités"], ["invitation", e.relance_non_commences, "relance possible"],
+       ["convocation", e.convocation, "convocations à envoyer"], ["complementaire", e.complementaire, "liste complémentaire à prévenir"],
+       ["refus", e.refus, "refus à envoyer"]].forEach(function (x) {
+        var k = kpi(x[1], x[2], false, x[0] === typeCourant);
+        k.setAttribute("data-type", x[0]);
+        z.appendChild(k);
+      });
+      var w = vider($("fa-sans-creneau"));
+      if (e.convoques_sans_creneau) {
+        w.appendChild(el("div", {"class": "fa-banner fa-warn"}, [icone("warning"),
+          el("span", {text: pluriel(e.convoques_sans_creneau, "convoqué") + " sans créneau, non inclus dans la convocation : " +
+            "attribuez-leur un créneau (fiche du candidat, onglet Candidats)."})]));
+      }
     });
   }
 
   function gabaritSaisi() { return {objet: $("fa-g-objet").value, corps: $("fa-g-corps").value}; }
 
   function apercu() {
-    api("POST", "/gabarit/apercu", gabaritSaisi()).then(function (d) {
+    var g = gabaritSaisi();
+    g.type = typeCourant;
+    api("POST", "/gabarit/apercu", g).then(function (d) {
       if (!d.ok) { toast("error", message(d)); return; }
       $("fa-apercu-objet").textContent = "Objet : " + d.objet;
       $("fa-apercu-objet").classList.remove("fa-muted");
@@ -680,11 +955,14 @@
   }
 
   function enregistrerGabarit() {
-    api("PUT", "/gabarit", gabaritSaisi()).then(function (d) {
+    var g = gabaritSaisi(), typ = typeCourant;
+    g.type = typ;
+    api("PUT", "/gabarit", g).then(function (d) {
       if (!d.ok) { toast("error", message(d)); return; }
-      gabaritEnregistre = gabaritSaisi();
+      gabarits[typ] = {objet: d.gabarit.objet, corps: d.gabarit.corps};
+      if (typ === typeCourant) gabaritEnregistre = gabaritSaisi();
       majBoutonEssai();
-      toast("success", "Gabarit enregistré.");
+      toast("success", "Gabarit « " + TYPES_EMAIL[typ] + " » enregistré.");
       apercu();
     });
   }
@@ -694,10 +972,11 @@
     if (!a) { toast("warning", ERREURS.adresse_invalide); return; }
     if (gabaritModifie()) { toast("warning", "Enregistrez le gabarit avant l'essai : il envoie le gabarit enregistré."); return; }
     $("fa-essai").disabled = true;
-    api("POST", "/campagne/essai", {adresse: a}).then(function (d) {
+    var typ = typeCourant;
+    api("POST", "/campagne/essai", {adresse: a, type: typ}).then(function (d) {
       majBoutonEssai();
       if (!d.ok) { toast("error", message(d)); return; }
-      toast("success", "Essai envoyé à " + a + " (gabarit enregistré).");
+      toast("success", "Essai « " + TYPES_EMAIL[typ] + " » envoyé à " + a + " (gabarit enregistré).");
     });
   }
 
@@ -705,20 +984,25 @@
   function compter() {
     $("fa-lancer").disabled = true;
     compte = null;
-    return api("POST", "/campagne/compter", {cible: $("fa-cible").value}).then(function (d) {
+    var cible = cibleCourante();
+    return api("POST", "/campagne/compter", {cible: cible}).then(function (d) {
       if (!d.ok) { toast("error", message(d)); return; }
-      compte = {cible: $("fa-cible").value, n: d.n};
-      $("fa-compte-cible").textContent = d.n + " destinataire" + (d.n > 1 ? "s" : "") + " (fictifs exclus).";
+      if (cible !== cibleCourante()) return;
+      compte = {cible: cible, n: d.n};
+      $("fa-compte-cible").textContent = d.n + " destinataire" + (d.n > 1 ? "s" : "") + " (fictifs et validés d'office exclus)." +
+        (d.sans_creneau ? " " + pluriel(d.sans_creneau, "convoqué") + " sans créneau, non inclus." : "");
       $("fa-lancer").disabled = d.n === 0;
     });
   }
 
   function lancer() {
-    if (!compte || compte.cible !== $("fa-cible").value) { compter(); return; }
+    if (!compte || compte.cible !== cibleCourante()) { compter(); return; }
+    if (gabaritModifie()) { toast("warning", "Enregistrez le gabarit avant l'envoi : il part tel qu'enregistré."); return; }
     var n = compte.n;
-    var libelle = compte.cible === "non_invites" ? "invitation" : "relance";
+    var libelle = compte.cible === "non_invites" ? "invitation" : compte.cible === "relance_non_commences" ? "relance"
+      : TYPES_EMAIL[compte.cible].toLowerCase();
     var contenu = el("div", null, [
-      el("p", null, ["Envoi de la ", el("b", {text: libelle}), " à :"]),
+      el("p", null, ["Envoi de l'e-mail « ", el("b", {text: libelle}), " » à :"]),
       el("p", {"class": "fa-big", text: n + " candidat" + (n > 1 ? "s" : "")}),
       el("p", {"class": "fa-muted", text: "Un e-mail par destinataire, un toutes les quelques secondes (réglages). Vérifiez le gabarit et l'envoi d'essai avant."})]);
     modale("Confirmer l'envoi", contenu, "Envoyer à " + n + " candidat" + (n > 1 ? "s" : "")).then(function (ok) {
@@ -733,6 +1017,7 @@
         compte = null;
         $("fa-lancer").disabled = true;
         afficherEtat(d.etat);
+        chargerEffectifs();
       });
     });
   }
@@ -822,8 +1107,6 @@
     moyen_occupe: "moyen pas disponible", incident_en_attente: "envoi pendant un mauvais moyen en route", passee: "passée (compte test)", chemin_impossible: "chemin impossible", incoherente: "incohérence"
   };
   var fiche = {id: null, essais: [], t: null};
-
-  function pluriel(n, mot) { return n + " " + mot + (n > 1 ? "s" : ""); }
 
   function resume(e, ep) {
     if (!ep || ep.etat === "a_faire") return "Pas encore faite.";
@@ -947,9 +1230,10 @@
 
   // --- Reglages ---------------------------------------------------------------------------
 
-  function chargerReglages() {
+  function chargerReglages(garderCreneaux) {
     api("GET", "/reglages").then(function (d) {
       if (!d.ok) { toast("error", message(d)); return; }
+      if (!garderCreneaux) chargerCreneaux(d.creneaux || []);
       var r = d.reglages, f = $("fa-reglages");
       f.ouverture.value = r.ouverture_paris || "";
       f.fermeture.value = r.fermeture_paris || "";
@@ -979,7 +1263,72 @@
     api("PUT", "/reglages", corps).then(function (d) {
       if (!d.ok) { toast("error", message(d)); return; }
       toast("success", "Réglages enregistrés.");
-      chargerReglages();
+      chargerReglages(true);
+    });
+  }
+
+  // --- Creneaux de selection (reglages) -------------------------------------------------------
+  // Edites dans la page puis enregistres d'un bloc (PUT /reglages {creneaux}). Un creneau
+  // attribue ne se supprime pas (le serveur refuse aussi : creneau_utilise).
+
+  var creneauxEdit = [];
+
+  function chargerCreneaux(liste) {
+    creneauxEdit = liste.map(function (c) {
+      return {id: c.id, libelle: c.libelle || "", places: c.places, attribues: c.attribues || 0};
+    });
+    dessinerCreneaux();
+  }
+
+  function dessinerCreneaux() {
+    var tb = vider($("fa-cr-corps"));
+    if (!creneauxEdit.length) {
+      tb.appendChild(el("tr", null, [el("td", {"class": "fa-vide", colspan: "4", text: "Aucun créneau. Ajoutez-en un."})]));
+    }
+    creneauxEdit.forEach(function (cr, i) {
+      var lib = el("input", {type: "text", maxlength: "120", value: cr.libelle, placeholder: "samedi 12 décembre 2026 à 9 h 00",
+                             "aria-label": "Libellé du créneau"});
+      lib.addEventListener("input", function () { cr.libelle = lib.value; });
+      var occ = el("td", {"class": "fa-num"});
+      function majOcc() {
+        occ.textContent = cr.id ? cr.attribues + " / " + (cr.places || "?") : "nouveau";
+        occ.className = "fa-num" + (cr.id && cr.places && cr.attribues > cr.places ? " fa-plein" : "");
+        occ.title = cr.id && cr.places && cr.attribues > cr.places ? "Plus de candidats que de places" : "";
+      }
+      var pl = el("input", {type: "number", min: "1", step: "1", value: cr.places ? String(cr.places) : "", "aria-label": "Places"});
+      pl.addEventListener("input", function () { cr.places = pl.value === "" ? null : Number(pl.value); majOcc(); });
+      majOcc();
+      var sup = el("button", {"class": "fa-icon-btn", type: "button", "aria-label": "Supprimer le créneau",
+        title: cr.attribues ? "Attribué à " + pluriel(cr.attribues, "candidat") + " : suppression impossible" : "Supprimer",
+        disabled: cr.attribues > 0, onclick: function () { creneauxEdit.splice(i, 1); dessinerCreneaux(); }}, [icone("delete")]);
+      tb.appendChild(el("tr", null, [el("td", {"class": "fa-cr-lib"}, [lib]), el("td", {"class": "fa-cr-places"}, [pl]), occ,
+        el("td", null, [sup])]));
+    });
+  }
+
+  function ajouterCreneau() {
+    creneauxEdit.push({id: null, libelle: "", places: 10, attribues: 0});
+    dessinerCreneaux();
+    var champs = $("fa-cr-corps").querySelectorAll("input[type=text]");
+    if (champs.length) champs[champs.length - 1].focus();
+  }
+
+  function enregistrerCreneaux() {
+    var liste = creneauxEdit.map(function (c) {
+      var x = {libelle: (c.libelle || "").trim(), places: c.places};
+      if (c.id) x.id = c.id;
+      return x;
+    });
+    if (liste.some(function (c) { return !c.libelle || !(c.places >= 1) || Math.floor(c.places) !== c.places; })) {
+      toast("warning", ERREURS.creneaux_invalides); return;
+    }
+    $("fa-cr-enregistrer").disabled = true;
+    api("PUT", "/reglages", {creneaux: liste}).then(function (d) {
+      $("fa-cr-enregistrer").disabled = false;
+      if (!d.ok) { toast("error", message(d)); return; }
+      chargerCreneaux(d.creneaux || []);
+      toast("success", "Créneaux enregistrés.");
+      gabarits = null;  // l'apercu de la convocation reprend le premier creneau
     });
   }
 
@@ -1004,6 +1353,13 @@
       this.nextElementSibling.classList.toggle("choisi", !!f);
     });
     $("fa-f-statut").addEventListener("change", chargerCandidats);
+    $("fa-f-decision").addEventListener("change", chargerCandidats);
+    $("fa-disp-go").addEventListener("click", validerDOffice);
+    $("fa-s-apercu").addEventListener("click", apercuSeuils);
+    $("fa-s-appliquer").addEventListener("click", appliquerSeuils);
+    ["fa-s-initiale", "fa-s-comp"].forEach(function (i) {
+      $(i).addEventListener("input", function () { apercuSeuilsFait = null; $("fa-s-appliquer").disabled = true; });
+    });
     $("fa-f-fictifs").addEventListener("change", chargerCandidats);
     var att = null;
     $("fa-f-q").addEventListener("input", function () { clearTimeout(att); att = setTimeout(chargerCandidats, 250); });
@@ -1016,8 +1372,8 @@
     $("fa-essai").addEventListener("click", essai);
     $("fa-g-objet").addEventListener("input", majBoutonEssai);
     $("fa-g-corps").addEventListener("input", majBoutonEssai);
-    $("fa-cible").addEventListener("change", function () { compte = null; $("fa-lancer").disabled = true;
-      $("fa-compte-cible").textContent = "Comptez d'abord les destinataires."; });
+    $("fa-cible").addEventListener("change", reinitCompte);
+    $("fa-g-type").addEventListener("change", changerType);
     $("fa-compter").addEventListener("click", compter);
     $("fa-lancer").addEventListener("click", lancer);
     $("fa-arreter").addEventListener("click", function () {
@@ -1026,6 +1382,8 @@
       actionCampagne("reprendre", function () { return "Campagne reprise."; }); });
     $("fa-renvoyer").addEventListener("click", renvoyer);
     $("fa-reglages").addEventListener("submit", enregistrerReglages);
+    $("fa-cr-ajouter").addEventListener("click", ajouterCreneau);
+    $("fa-cr-enregistrer").addEventListener("click", enregistrerCreneaux);
     $("fa-r-candidat").addEventListener("change", function () { choisirCandidat($("fa-r-candidat").value); });
     $("fa-r-tentative").addEventListener("change", function () {
       var x = fiche.essais[Number($("fa-r-tentative").value)];

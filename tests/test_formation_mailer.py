@@ -432,3 +432,158 @@ def test_demarrer_attend_l_ancien_fil(db):
     threading.Timer(0.2, fin.set).start()
     assert fil.demarrer(db) is True
     fil._thread.join(timeout=5)
+
+
+# --- E-mails apres le test : convocation, liste complementaire, refus ----------------
+
+CRENEAUX = [{"id": "s1", "libelle": "samedi 12 décembre 2026 à 9 h 00", "places": 2},
+            {"id": "d1", "libelle": "dimanche 13 décembre 2026 à 14 h 00", "places": 1}]
+
+
+def _decide(db, email_, decision, creneau=None, prenom="Alice", nom="Martin", **autres):
+    r = db["candidats"].insert_one(dict({
+        "campagne": store.CAMPAGNE, "email": email_, "prenom": prenom, "nom": nom,
+        "fictif": False, "decision": decision, "creneau": creneau}, **autres))
+    return str(r.inserted_id)
+
+
+def _gabarits_complets(db):
+    """Gabarits de decision sans « [à compléter] » (le lancement est refuse sinon)."""
+    g = {t: {"objet": v["objet"], "corps": v["corps"].replace("[à compléter]", "Porte Est, 2 h")}
+         for t, v in store.GABARITS_DECISION_DEFAUT.items()}
+    db["reglages"].update_one({"_id": store.CAMPAGNE}, {"$set": {
+        "gabarits_decision": g, "creneaux": CRENEAUX}}, upsert=True)
+
+
+def test_cibles_des_decisions(db):
+    _gabarits_complets(db)
+    _decide(db, "c1@x.fr", "convoque", "s1")
+    _decide(db, "c2@x.fr", "convoque", None)            # convoque sans creneau : a part
+    _decide(db, "c3@x.fr", "convoque", "d1", fictif=True)
+    _decide(db, "c4@x.fr", "convoque", "s1", dispense=True)
+    _decide(db, "l1@x.fr", "complementaire")
+    _decide(db, "l2@x.fr", "complementaire")
+    _decide(db, "r1@x.fr", "non_retenu")
+    _cand(db, "sans@x.fr")
+    assert mailer.compter(db, "convocation") == 1
+    assert mailer.convoques_sans_creneau(db) == 1
+    assert mailer.compter(db, "complementaire") == 2
+    assert mailer.compter(db, "refus") == 1
+    eff = mailer.effectifs(db)
+    assert eff["convocation"] == 1 and eff["complementaire"] == 2 and eff["refus"] == 1
+    assert eff["convoques_sans_creneau"] == 1 and eff["non_invites"] >= 1
+    assert mailer.planifier(db, "convocation", "adm", _now(), confirmation_n=1)["planifies"] == 1
+    assert mailer.compter(db, "convocation") == 0  # deja convoque
+    e = db["envois"].find_one({"type": "convocation"})
+    assert e["email"] == "c1@x.fr" and e["statut"] == "en_file"
+
+
+def test_lancement_refuse_si_gabarit_a_completer(db):
+    db["reglages"].update_one({"_id": store.CAMPAGNE}, {"$set": {"creneaux": CRENEAUX}})
+    _decide(db, "c1@x.fr", "convoque", "s1")
+    with pytest.raises(ValueError) as exc:
+        mailer.planifier(db, "convocation", "adm", _now(), confirmation_n=1)
+    assert exc.value.args[0] == "gabarit_a_completer"
+    assert db["envois"].count_documents({}) == 0
+    # complementaire et refus n'ont pas de « [à compléter] » par defaut
+    _decide(db, "r1@x.fr", "non_retenu")
+    assert mailer.planifier(db, "refus", "adm", _now(), confirmation_n=1)["planifies"] == 1
+
+
+def test_convocation_rendue_avec_le_creneau(db):
+    _gabarits_complets(db)
+    _decide(db, "c1@x.fr", "convoque", "d1", prenom="Léa", nom="Durand")
+    mailer.planifier(db, "convocation", "adm", _now())
+    _fil().traiter_tout(db)
+    msg, _, dest = FauxSMTP.envoyes[0]
+    assert dest == ["c1@x.fr"]
+    assert str(make_header(decode_header(msg["Subject"]))) == \
+        "PC Organisation : votre convocation à la sélection du dimanche 13 décembre 2026 à 14 h 00"
+    texte = msg.get_payload()[0].get_payload(decode=True).decode()
+    assert texte.startswith("Bonjour Léa,") and "dimanche 13 décembre 2026 à 14 h 00\nLieu" in texte
+    assert "{" not in texte
+
+
+def test_rendre_nom_et_creneau(db):
+    reg = store.reglages(db)
+    o, t, _ = mailer.rendre({"objet": "{creneau}", "corps": "{prenom} {nom} : {creneau}"},
+                            {"prenom": "A", "nom": "B"}, reg, creneau="samedi 9 h")
+    assert (o, t) == ("samedi 9 h", "A B : samedi 9 h")
+
+
+def test_decision_changee_apres_envoi(db):
+    """Complementaire passe en liste initiale : la convocation part (type different),
+    la liste complementaire n'est jamais renvoyee."""
+    _gabarits_complets(db)
+    cid = _decide(db, "l1@x.fr", "complementaire")
+    mailer.planifier(db, "complementaire", "adm", _now())
+    _fil().traiter_tout(db)
+    db["candidats"].update_one({"email": "l1@x.fr"}, {"$set": {"decision": "convoque", "creneau": "s1"}})
+    assert mailer.compter(db, "convocation") == 1
+    mailer.planifier(db, "convocation", "adm", _now())
+    _fil().traiter_tout(db)
+    assert [str(make_header(decode_header(m["Subject"])))[:40] for m, _, _ in FauxSMTP.envoyes] == [
+        "PC Organisation : vous êtes sur la liste", "PC Organisation : votre convocation à la"]
+    db["candidats"].update_one({"email": "l1@x.fr"}, {"$set": {"decision": "complementaire", "creneau": None}})
+    assert mailer.compter(db, "complementaire") == 0
+    assert db["envois"].count_documents({"candidat_id": cid}) == 2
+
+
+def test_envoi_annule_si_la_decision_a_change_en_file(db):
+    """Decision changee entre la mise en file et l'envoi : rien ne part, l'envoi est
+    retire de la file (le candidat pourra recevoir ce type si la decision revient)."""
+    _gabarits_complets(db)
+    _decide(db, "r1@x.fr", "non_retenu")
+    mailer.planifier(db, "refus", "adm", _now())
+    db["candidats"].update_one({"email": "r1@x.fr"}, {"$set": {"decision": "complementaire"}})
+    _fil().traiter_tout(db)
+    assert FauxSMTP.envoyes == [] and db["envois"].count_documents({"type": "refus"}) == 0
+    assert db["journal_admin"].find_one({"action": "envoi_annule"})
+
+
+def test_essai_par_type(db):
+    _gabarits_complets(db)
+    for typ in ("invitation", "convocation", "complementaire", "refus"):
+        mailer.envoyer_essai(db, "moi@gmail.com", "adm", typ=typ)
+    objets = [str(make_header(decode_header(m["Subject"]))) for m, _, _ in FauxSMTP.envoyes]
+    assert all(o.startswith("[ESSAI] PC Organisation") for o in objets)
+    assert objets[1] == "[ESSAI] PC Organisation : votre convocation à la sélection du samedi 12 décembre 2026 à 9 h 00"
+    assert "Camille" in FauxSMTP.envoyes[3][0].get_payload()[0].get_payload(decode=True).decode()
+    with pytest.raises(ValueError):
+        mailer.envoyer_essai(db, "moi@gmail.com", "adm", typ="inconnu")
+    # sans creneau dans les reglages : libelle d'exemple
+    db["reglages"].update_one({"_id": store.CAMPAGNE}, {"$set": {"creneaux": []}})
+    assert mailer.creneau_exemple(store.reglages(db)) == "samedi 12 décembre 2026 à 9 h 00"
+
+
+def test_routes_campagne_des_decisions(db, client, monkeypatch):
+    monkeypatch.setattr(mailer.fil, "demarrer", lambda d: None)
+    db["reglages"].update_one({"_id": store.CAMPAGNE}, {"$set": {"creneaux": CRENEAUX}})
+    _decide(db, "c1@x.fr", "convoque", "s1")
+    _decide(db, "c2@x.fr", "convoque", None)
+    base = "/api/formation/admin/"
+    r = _post(client, base + "campagne/compter", {"cible": "convocation"}).get_json()
+    assert r["n"] == 1 and r["sans_creneau"] == 1
+    r = _post(client, base + "campagne/lancer", {"cible": "convocation", "confirmation_n": 1})
+    assert r.status_code == 400 and r.get_json()["error"] == "gabarit_a_completer"
+    corps = store.GABARITS_DECISION_DEFAUT["convocation"]["corps"].replace("[à compléter]", "Porte Est")
+    r = client.put(base + "gabarit", json={"type": "convocation", "objet": "Convocation {creneau}", "corps": corps},
+                   headers={"X-CSRFToken": client.jeton})
+    assert r.status_code == 200
+    reg = store.reglages(db)
+    assert reg["gabarits_decision"]["convocation"]["objet"] == "Convocation {creneau}"
+    assert reg["gabarit"] == store.GABARIT_DEFAUT  # l'invitation n'a pas bouge
+    r = client.put(base + "gabarit", json={"type": "x", "objet": "O", "corps": "C"},
+                   headers={"X-CSRFToken": client.jeton})
+    assert r.status_code == 400
+    r = _post(client, base + "campagne/lancer", {"cible": "convocation", "confirmation_n": 1})
+    assert r.status_code == 200 and r.get_json()["planifies"] == 1
+    a = _post(client, base + "gabarit/apercu", {"type": "convocation", "objet": "{creneau}", "corps": "{nom}"}).get_json()
+    assert a["objet"] == "samedi 12 décembre 2026 à 9 h 00"
+    g = client.get(base + "reglages").get_json()["gabarits"]
+    assert set(g) == {"invitation", "convocation", "complementaire", "refus"}
+    e = client.get(base + "campagne/effectifs").get_json()
+    assert e["ok"] and e["effectifs"]["convocation"] == 0 and e["effectifs"]["convoques_sans_creneau"] == 1
+    r = _post(client, base + "campagne/essai", {"adresse": "moi@gmail.com", "type": "refus"})
+    assert r.status_code == 200
+    assert str(make_header(decode_header(FauxSMTP.envoyes[-1][0]["Subject"]))) == "[ESSAI] PC Organisation : votre candidature"

@@ -21,7 +21,8 @@ from pymongo.errors import PyMongoError
 from formation import acces, store
 
 EN_TETE = (["forms_id", "nom", "prenom", "email", "statut", "debut", "duree_s"]
-           + store.EPREUVES + ["global", "amenagement", "reprises", "drapeaux", "valide_d_office"])
+           + store.EPREUVES + ["global", "amenagement", "reprises", "drapeaux", "valide_d_office",
+                               "decision", "creneau"])
 
 
 @pytest.fixture(autouse=True)
@@ -513,3 +514,159 @@ def test_apercu_gabarit(env):
     assert r.status_code == 200 and d["objet"] == "Test Camille"
     assert d["texte"].startswith("Bonjour Camille, http") and "<a href=" in d["html"]
     assert _post(env.client, "/api/formation/admin/gabarit/apercu", {"objet": 1}).status_code == 400
+
+
+# --- Apres le test : decisions et creneaux -------------------------------------------
+
+CRENEAUX = [{"id": "s1", "libelle": "samedi 12 décembre 2026 à 9 h 00", "places": 1},
+            {"id": "d1", "libelle": "dimanche 13 décembre 2026 à 14 h 00", "places": 5}]
+
+
+def _creneaux(db):
+    db["reglages"].update_one({"_id": store.CAMPAGNE}, {"$set": {"creneaux": CRENEAUX}}, upsert=True)
+
+
+def test_decision_par_candidat(env):
+    _creneaux(env.db)
+    a = _cand(env.db, "a@x.fr")
+    b = _cand(env.db, "b@x.fr", forms_id=2)
+    url = "/api/formation/admin/candidat/%s/decision" % a
+    r = _post(env.client, url, {"decision": "convoque", "creneau": "s1"})
+    assert r.status_code == 200, r.get_json()
+    assert r.get_json()["decision"] == "convoque" and r.get_json()["creneau"] == "s1"
+    assert r.get_json()["depassement"] is False
+    c = env.db["candidats"].find_one({"_id": ObjectId(a)})
+    assert c["decision"] == "convoque" and c["creneau"] == "s1" and c["decision_le"]
+    j = env.db["journal_admin"].find_one({"action": "decision"})
+    assert j["auteur"] == "doa@aco.fr" and j["details"]["candidat_id"] == a
+    assert j["details"]["apres"] == {"decision": "convoque", "creneau": "s1"}
+    # au-dela des places : autorise mais signale
+    r = _post(env.client, "/api/formation/admin/candidat/%s/decision" % b, {"decision": "convoque", "creneau": "s1"})
+    assert r.status_code == 200 and r.get_json()["depassement"] is True
+    # creneau remis a null hors liste initiale
+    r = _post(env.client, url, {"decision": "complementaire", "creneau": "s1"})
+    assert r.get_json()["creneau"] is None
+    assert env.db["candidats"].find_one({"_id": ObjectId(a)})["creneau"] is None
+    # retrait de la decision
+    r = _post(env.client, url, {"decision": None})
+    assert r.status_code == 200 and env.db["candidats"].find_one({"_id": ObjectId(a)})["decision"] is None
+    # convoque sans creneau : autorise (signale a la campagne)
+    assert _post(env.client, url, {"decision": "convoque"}).get_json()["creneau"] is None
+    for corps, code in (({"decision": "oui"}, "decision_invalide"),
+                        ({"decision": "convoque", "creneau": "zz"}, "creneau_inconnu")):
+        r = _post(env.client, url, corps)
+        assert r.status_code == 400 and r.get_json()["error"] == code
+    r = _post(env.client, "/api/formation/admin/candidat/%s/decision" % ObjectId(), {"decision": "convoque"})
+    assert r.status_code == 404 and r.get_json()["error"] == "candidat_introuvable"
+    assert env.client.post(url, json={"decision": "convoque"}).status_code == 400  # sans CSRF
+    # valide d'office : aucune decision
+    env.db["candidats"].update_one({"_id": ObjectId(b)}, {"$set": {"dispense": True}})
+    r = _post(env.client, "/api/formation/admin/candidat/%s/decision" % b, {"decision": "non_retenu"})
+    assert r.status_code == 400 and r.get_json()["error"] == "dispense"
+
+
+def test_decision_dans_les_lignes_la_fiche_et_le_filtre(env):
+    _creneaux(env.db)
+    a = _cand(env.db, "a@x.fr", nom="A")
+    b = _cand(env.db, "b@x.fr", nom="B", forms_id=2)
+    _cand(env.db, "c@x.fr", nom="C", forms_id=3)
+    _post(env.client, "/api/formation/admin/candidat/%s/decision" % a, {"decision": "convoque", "creneau": "d1"})
+    env.db["candidats"].update_one({"_id": ObjectId(b)}, {"$set": {"dispense": True}})
+    lignes = {l["email"]: l for l in env.client.get("/api/formation/admin/candidats").get_json()["candidats"]}
+    assert lignes["a@x.fr"]["decision"] == "convoque" and lignes["a@x.fr"]["creneau"] == "d1"
+    assert lignes["a@x.fr"]["creneau_libelle"] == "dimanche 13 décembre 2026 à 14 h 00"
+    assert lignes["c@x.fr"]["decision"] is None and lignes["c@x.fr"]["creneau_libelle"] is None
+    filtre = lambda v: [l["email"] for l in env.client.get(
+        "/api/formation/admin/candidats?decision=" + v).get_json()["candidats"]]
+    assert filtre("convoque") == ["a@x.fr"]
+    assert filtre("dispense") == ["b@x.fr"]
+    assert filtre("aucune") == ["c@x.fr"]
+    assert env.client.get("/api/formation/admin/candidats?decision=x").status_code == 400
+    d = env.client.get("/api/formation/admin/tentative/%s" % a).get_json()
+    assert d["candidat"]["decision"] == "convoque" and d["candidat"]["creneau"] == "d1"
+    assert d["candidat"]["creneau_libelle"].startswith("dimanche")
+    assert [(c["id"], c["attribues"]) for c in d["creneaux"]] == [("s1", 0), ("d1", 1)]
+
+
+def test_decider_par_score(env):
+    ids = {}
+    for i, (statut, note) in enumerate([("terminee", 80), ("terminee", 60), ("terminee", 30),
+                                        ("interrompue", 70), ("en_cours", 90)]):
+        ids[i] = _cand(env.db, "c%d@x.fr" % i, forms_id=i)
+        _tentative(env.db, ids[i], statut, scores={e: note for e in store.EPREUVES})
+    sans = _cand(env.db, "sans@x.fr", forms_id=10)                      # pas de test
+    deja = _cand(env.db, "deja@x.fr", forms_id=11)
+    _tentative(env.db, deja, "terminee", scores=TOUS)
+    env.db["candidats"].update_one({"_id": ObjectId(deja)}, {"$set": {"decision": "non_retenu"}})
+    disp = _cand(env.db, "disp@x.fr", forms_id=12)
+    _tentative(env.db, disp, "terminee", scores=TOUS)
+    env.db["candidats"].update_one({"_id": ObjectId(disp)}, {"$set": {"dispense": True}})
+    fic = _cand(env.db, "fic@x.fr", forms_id=13, fictif=True)
+    _tentative(env.db, fic, "terminee", scores=TOUS)
+    url = "/api/formation/admin/decisions/seuils"
+    # interrompue a 70 : 70 sur 7 epreuves jouees -> 70
+    r = _post(env.client, url, {"initiale": 70, "complementaire": 50, "appliquer": False})
+    assert r.status_code == 200, r.get_json()
+    d = r.get_json()
+    assert (d["convoque"], d["complementaire"], d["non_retenu"]) == (2, 1, 1)
+    assert d["appliquer"] is False
+    assert env.db["candidats"].count_documents({"decision": {"$in": ["convoque", "complementaire"]}}) == 0
+    r = _post(env.client, url, {"initiale": 70, "complementaire": 50, "appliquer": True}).get_json()
+    assert (r["convoque"], r["complementaire"], r["non_retenu"]) == (2, 1, 1)
+    dec = {k: env.db["candidats"].find_one({"_id": ObjectId(v)}).get("decision") for k, v in ids.items()}
+    assert dec == {0: "convoque", 1: "complementaire", 2: "non_retenu", 3: "convoque", 4: None}
+    assert env.db["candidats"].find_one({"_id": ObjectId(sans)}).get("decision") is None
+    assert env.db["candidats"].find_one({"_id": ObjectId(deja)})["decision"] == "non_retenu"
+    assert env.db["candidats"].find_one({"_id": ObjectId(disp)}).get("decision") is None
+    assert env.db["candidats"].find_one({"_id": ObjectId(fic)}).get("decision") is None
+    assert env.db["candidats"].find_one({"_id": ObjectId(ids[0])})["decision_le"]
+    j = env.db["journal_admin"].find_one({"action": "decisions_seuils"})
+    assert j["details"]["seuils"] == {"initiale": 70, "complementaire": 50} and j["details"]["convoque"] == 2
+    # deuxieme passage : plus personne a decider
+    r = _post(env.client, url, {"initiale": 10, "complementaire": 5, "appliquer": True}).get_json()
+    assert (r["convoque"], r["complementaire"], r["non_retenu"]) == (0, 0, 0)
+    for corps in ({"initiale": 50, "complementaire": 60, "appliquer": False},
+                  {"initiale": 101, "complementaire": 0, "appliquer": False},
+                  {"initiale": "50", "complementaire": 0, "appliquer": False},
+                  {"initiale": 50, "complementaire": -1, "appliquer": False},
+                  {"initiale": 50, "complementaire": 10, "appliquer": "oui"}):
+        assert _post(env.client, url, corps).status_code == 400, corps
+    assert env.client.post(url, json={"initiale": 1, "complementaire": 0, "appliquer": False}).status_code == 400
+
+
+def test_creneaux_dans_les_reglages(env):
+    url = "/api/formation/admin/reglages"
+    r = _post(env.client, url, {"creneaux": [
+        {"libelle": "samedi 12 décembre 2026 à 9 h 00", "places": 12},
+        {"id": "d1", "libelle": "dimanche 13 décembre 2026 à 14 h 00", "places": 10}]}, "put")
+    assert r.status_code == 200, r.get_json()
+    cr = store.reglages(env.db)["creneaux"]
+    assert len(cr) == 2 and cr[1]["id"] == "d1" and cr[0]["id"] and cr[0]["places"] == 12
+    sid = cr[0]["id"]
+    a = _cand(env.db, "a@x.fr")
+    _post(env.client, "/api/formation/admin/candidat/%s/decision" % a, {"decision": "convoque", "creneau": sid})
+    g = env.client.get(url).get_json()
+    assert [(c["id"], c["attribues"], c["places"]) for c in g["creneaux"]] == [(sid, 1, 12), ("d1", 0, 10)]
+    # modifier libelle et places d'un creneau attribue : autorise, l'id reste
+    r = _post(env.client, url, {"creneaux": [{"id": sid, "libelle": "samedi 12 décembre 2026 à 9 h 30", "places": 1}]}, "put")
+    assert r.status_code == 200
+    # supprimer un creneau attribue : refuse
+    r = _post(env.client, url, {"creneaux": []}, "put")
+    assert r.status_code == 400 and r.get_json()["error"] == "creneau_utilise"
+    for mauvais in ([{"libelle": "", "places": 1}], [{"libelle": "x", "places": 0}],
+                    [{"libelle": "x", "places": True}], [{"libelle": "x", "places": 1.5}],
+                    [{"id": "a", "libelle": "x", "places": 1}, {"id": "a", "libelle": "y", "places": 1}],
+                    [{"id": "pas un id !", "libelle": "x", "places": 1}], "x"):
+        r = _post(env.client, url, {"creneaux": mauvais}, "put")
+        assert r.status_code == 400 and r.get_json()["error"] == "creneaux_invalides", mauvais
+    assert [c["libelle"] for c in store.reglages(env.db)["creneaux"]] == ["samedi 12 décembre 2026 à 9 h 30"]
+
+
+def test_export_decision_et_creneau(env):
+    _creneaux(env.db)
+    a = _cand(env.db, "a@x.fr", forms_id=17)
+    _post(env.client, "/api/formation/admin/candidat/%s/decision" % a, {"decision": "convoque", "creneau": "s1"})
+    lignes = list(csv.reader(io.StringIO(env.client.get("/api/formation/admin/export.csv")
+                                         .get_data().decode("utf-8-sig")), delimiter=";"))
+    ligne = dict(zip(EN_TETE, lignes[1]))
+    assert ligne["decision"] == "convoque" and ligne["creneau"] == "samedi 12 décembre 2026 à 9 h 00"

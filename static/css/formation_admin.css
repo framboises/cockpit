@@ -173,3 +173,34 @@
 }
 .fa-tag-alerte{background:#fdf1de;color:#9a5b00;border-color:#f0c98a}
 .fa-input-court{max-width:170px;padding:6px 10px;border:1px solid var(--line);border-radius:var(--radius-sm);font:inherit;font-size:13px}
+
+/* Apres le test : decisions, creneaux, validation d'office */
+.fa-dec{display:inline-block;padding:2px 8px;border-radius:999px;font-size:12px;font-weight:600;line-height:1.5}
+.fa-dec-convoque{background:var(--prep-ready-bg);color:var(--prep-ready-fg)}
+.fa-dec-complementaire{background:var(--prep-progress-bg);color:var(--prep-progress-fg)}
+.fa-dec-non_retenu{background:var(--prep-late-bg);color:var(--prep-late-fg)}
+.fa-dec-dispense{background:var(--brand-light);color:var(--brand-strong)}
+.fa-seuil{width:90px}
+.fa-choix{display:inline-flex;flex-wrap:wrap;gap:0;border:1px solid var(--line);border-radius:var(--radius-sm);overflow:hidden}
+.fa-choix button{border:0;border-right:1px solid var(--line);background:var(--card);color:var(--text);font:inherit;
+  font-size:13px;padding:7px 12px;cursor:pointer}
+.fa-choix button:last-child{border-right:0}
+.fa-choix button:hover{color:var(--brand)}
+.fa-choix button.is-on{background:var(--brand);color:#fff}
+.fa-choix button:disabled{opacity:.5;cursor:not-allowed}
+.fa-choix button:focus-visible{outline:none;box-shadow:var(--focus-ring)}
+.fa-bloc-d{border:1px solid var(--line);border-radius:var(--radius-md);padding:10px 12px;margin:12px 0}
+.fa-bloc-d h3{margin:0 0 8px;font-size:14px}
+.fa-bloc-d select{font:inherit;font-size:13px;padding:6px 9px;border:1px solid var(--line);border-radius:var(--radius-sm);background:#fff;max-width:100%}
+.fa-plein{color:#9a5b00;font-weight:600}
+.fa-cr-wrap{max-height:none;margin-top:8px}
+.fa-cr-table tbody tr{cursor:default}
+.fa-cr-table tbody tr:hover{background:none}
+.fa-cr-table th{cursor:default}
+.fa-cr-table input{font:inherit;font-size:13px;padding:6px 9px;border:1px solid var(--line);border-radius:var(--radius-sm);background:#fff;width:100%;box-sizing:border-box}
+.fa-cr-table input:focus{outline:none;border-color:var(--brand);box-shadow:var(--focus-ring)}
+.fa-cr-table td.fa-cr-places{width:110px}
+.fa-cr-table td.fa-cr-lib{min-width:280px}
+.fa-cible-fixe{font-size:13px;font-weight:600;color:var(--text)}
+.fa-cible-fixe[hidden]{display:none}
+.fa-confirm{background:var(--warning-light);border:1px solid var(--warning);border-radius:var(--radius-sm);padding:10px 12px;margin:10px 0}

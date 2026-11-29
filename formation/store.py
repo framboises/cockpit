@@ -18,6 +18,14 @@ EPREUVES = ["radio", "appel", "mc", "patrouilles", "acces", "logique", "situatio
 # derniere est exclue de l'unicite).
 STATUTS_TENTATIVE_ACTIFS = ["en_cours", "terminee", "interrompue"]
 
+# Apres le test (decision du DOA) : liste initiale (convoque a la selection, sur un
+# creneau), liste complementaire, non retenu. Un candidat `dispense` n'en recoit pas.
+DECISIONS = ("convoque", "complementaire", "non_retenu")
+# Types d'e-mail : un seul de chaque type par candidat (index unique partiel).
+TYPES_DECISION = ("convocation", "complementaire", "refus")
+DECISION_DU_TYPE = {"convocation": "convoque", "complementaire": "complementaire", "refus": "non_retenu"}
+TYPES_ENVOI = ("invitation", "relance") + TYPES_DECISION
+
 _PARIS = ZoneInfo("Europe/Paris")
 _db_tests = None
 _client = None
@@ -53,7 +61,7 @@ def ensure_indexes(db):
         [("campagne", ASCENDING), ("candidat_id", ASCENDING)], unique=True,
         partialFilterExpression={"statut": {"$in": STATUTS_TENTATIVE_ACTIFS}},
         name="uniq_tentative_active")
-    for typ in ("invitation", "relance"):
+    for typ in TYPES_ENVOI:
         db["envois"].create_index(
             [("campagne", ASCENDING), ("candidat_id", ASCENDING), ("type", ASCENDING)],
             unique=True, partialFilterExpression={"type": typ}, name="uniq_envoi_" + typ)
@@ -98,6 +106,46 @@ Directeur des opérations adjoint
 Automobile Club de l'Ouest""",
 }
 
+SIGNATURE = "Ludovic Arnault\nDirecteur des opérations adjoint\nAutomobile Club de l'Ouest"
+
+# Gabarits des e-mails apres le test. « [à compléter] » bloque le lancement
+# (mailer.planifier : gabarit_a_completer) tant que le DOA ne l'a pas remplace.
+GABARITS_DECISION_DEFAUT = {
+    "convocation": {
+        "objet": "PC Organisation : votre convocation à la sélection du {creneau}",
+        "corps": ("Bonjour {prenom},\n\n"
+                  "Merci d'avoir passé le test en ligne. Nous avons le plaisir de vous convoquer "
+                  "à la sélection des opérateurs du PC Organisation :\n\n"
+                  "{creneau}\nLieu et accès : [à compléter]\nDurée : [à compléter]\n\n"
+                  "Merci de confirmer votre présence en répondant à ce message. En cas d'empêchement, "
+                  "prévenez-nous au plus vite : votre place sera proposée à un candidat de la liste "
+                  "complémentaire.\n\n"
+                  "À très bientôt sur le Circuit,\n\n" + SIGNATURE),
+    },
+    "complementaire": {
+        "objet": "PC Organisation : vous êtes sur la liste complémentaire",
+        "corps": ("Bonjour {prenom},\n\n"
+                  "Merci d'avoir passé le test en ligne. Votre candidature a retenu notre attention "
+                  "et vous êtes inscrit sur la liste complémentaire.\n\n"
+                  "Si une place se libère pour la sélection des 12 et 13 décembre ou pour la seconde "
+                  "session des 30 et 31 janvier, nous vous appellerons : gardez votre téléphone à "
+                  "portée de main.\n\n"
+                  "Si vous n'êtes plus disponible ou plus intéressé, répondez simplement à ce message "
+                  "pour nous le dire.\n\n"
+                  "Merci pour votre patience,\n\n" + SIGNATURE),
+    },
+    "refus": {
+        "objet": "PC Organisation : votre candidature",
+        "corps": ("Bonjour {prenom},\n\n"
+                  "Merci pour votre candidature et pour le temps consacré au test en ligne.\n\n"
+                  "Après examen de l'ensemble des résultats, nous ne pouvons pas retenir votre "
+                  "candidature pour cette saison. Le nombre de places est limité et le niveau des "
+                  "candidats était élevé.\n\n"
+                  "Nous vous remercions pour l'intérêt que vous portez au PC Organisation et vous "
+                  "souhaitons une bonne continuation.\n\n" + SIGNATURE),
+    },
+}
+
 def _paris_utc(annee, mois, jour, h, mn):
     return datetime(annee, mois, jour, h, mn, tzinfo=_PARIS).astimezone(timezone.utc)
 
@@ -114,6 +162,9 @@ def _defauts():
         "debit_envoi_s": 2.0,
         "expediteur_nom": "PC Organisation - ACO",
         "gabarit": dict(GABARIT_DEFAUT),
+        "gabarits_decision": {t: dict(g) for t, g in GABARITS_DECISION_DEFAUT.items()},
+        # Creneaux de selection : [{id, libelle (texte de l'e-mail), places}]
+        "creneaux": [],
         "campagne_arretee": False,
     }
 
@@ -132,7 +183,21 @@ def reglages(db):
             out[k] = _aware(v)
     if not (out["gabarit"] or {}).get("objet") or not (out["gabarit"] or {}).get("corps"):
         out["gabarit"] = dict(GABARIT_DEFAUT)
+    gd = out["gabarits_decision"] if isinstance(out["gabarits_decision"], dict) else {}
+    out["gabarits_decision"] = {
+        t: dict(gd[t]) if isinstance(gd.get(t), dict) and gd[t].get("objet") and gd[t].get("corps")
+        else dict(GABARITS_DECISION_DEFAUT[t]) for t in TYPES_DECISION}
+    if not isinstance(out["creneaux"], list):
+        out["creneaux"] = []
     return out
+
+
+def libelle_creneau(reg, creneau_id):
+    """Libelle d'un creneau des reglages, ou None."""
+    for c in reg.get("creneaux") or []:
+        if c.get("id") == creneau_id:
+            return c.get("libelle")
+    return None
 
 
 def journal(db, action, auteur, **details):

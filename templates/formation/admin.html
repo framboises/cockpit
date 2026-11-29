@@ -64,6 +64,29 @@
             <div id="fa-import-rapport"></div>
           </div>
 
+          <div class="fa-grid2">
+            <div class="fa-card">
+              <h2>Valider d'office (dispense du test, direct en formation)</h2>
+              <p class="fa-muted">Collez une liste d'adresses (séparateurs libres : espaces, virgules, points-virgules, retours à la ligne, copie d'un en-tête d'e-mail). Les candidats validés d'office ne reçoivent aucun e-mail de la campagne et ne reçoivent pas de décision.</p>
+              <label class="fa-field">Adresses e-mail<textarea id="fa-disp-emails" rows="4" placeholder="prenom.nom@exemple.fr; autre@exemple.fr"></textarea></label>
+              <div class="fa-inline">
+                <button class="fa-btn fa-primary" id="fa-disp-go"><span class="material-symbols-outlined">verified</span> Valider d'office</button>
+              </div>
+              <div id="fa-disp-res"></div>
+            </div>
+            <div class="fa-card">
+              <h2>Décider par score</h2>
+              <p class="fa-muted">Score global &gt;= seuil de la liste initiale : liste initiale ; &gt;= seuil complémentaire : liste complémentaire ; sinon non retenu. Ne touche que les vrais candidats sans décision, non validés d'office, dont le test est terminé ou interrompu. Les autres se décident à la main dans leur fiche.</p>
+              <div class="fa-inline">
+                <label class="fa-check">Liste initiale &gt;= <input type="number" id="fa-s-initiale" class="fa-input-court fa-seuil" min="0" max="100" step="0.5" value="60"></label>
+                <label class="fa-check">Complémentaire &gt;= <input type="number" id="fa-s-comp" class="fa-input-court fa-seuil" min="0" max="100" step="0.5" value="40"></label>
+                <button class="fa-btn" id="fa-s-apercu"><span class="material-symbols-outlined">visibility</span> Aperçu</button>
+                <button class="fa-btn fa-primary" id="fa-s-appliquer" disabled><span class="material-symbols-outlined">done_all</span> Appliquer</button>
+              </div>
+              <div id="fa-s-res"><p class="fa-muted">L'aperçu n'écrit rien ; « Appliquer » demande l'aperçu des mêmes seuils puis une confirmation.</p></div>
+            </div>
+          </div>
+
           <div class="fa-card">
             <div class="fa-toolbar">
               <select id="fa-f-statut" aria-label="Statut">
@@ -72,6 +95,14 @@
                 <option value="en_cours">En cours</option>
                 <option value="terminee">Terminé</option>
                 <option value="interrompue">Interrompu</option>
+              </select>
+              <select id="fa-f-decision" aria-label="Décision">
+                <option value="">Toutes les décisions</option>
+                <option value="aucune">Sans décision</option>
+                <option value="convoque">Liste initiale</option>
+                <option value="complementaire">Liste complémentaire</option>
+                <option value="non_retenu">Non retenu</option>
+                <option value="dispense">Validé d'office</option>
               </select>
               <input type="search" id="fa-f-q" placeholder="Nom, prénom, e-mail, id Forms" autocomplete="off">
               <label class="fa-check"><input type="checkbox" id="fa-f-fictifs"> Afficher les fictifs</label>
@@ -89,10 +120,26 @@
 
         <!-- Campagne -->
         <section class="fa-panel" data-panel="campagne" hidden>
+          <div class="fa-card">
+            <div class="fa-card-h">
+              <h2>Type d'e-mail</h2>
+              <div class="fa-inline">
+                <select id="fa-g-type" aria-label="Type d'e-mail">
+                  <option value="invitation">Invitation au test</option>
+                  <option value="convocation">Convocation (liste initiale)</option>
+                  <option value="complementaire">Liste complémentaire</option>
+                  <option value="refus">Refus (non retenu)</option>
+                </select>
+              </div>
+            </div>
+            <p class="fa-muted">Le type choisi porte le gabarit, l'aperçu, l'essai, le comptage et l'envoi ci-dessous. Jamais deux e-mails du même type à un candidat ; fictifs et validés d'office exclus.</p>
+            <div class="fa-kpis" id="fa-effectifs"></div>
+            <div id="fa-sans-creneau"></div>
+          </div>
           <div class="fa-grid2">
             <div class="fa-card">
               <h2>Gabarit de l'e-mail</h2>
-              <p class="fa-muted">Variables : <code>{prenom}</code> <code>{lien}</code> <code>{date_limite}</code> <code>{contact}</code>. Texte brut ; la version HTML est produite automatiquement (paragraphes, liens).</p>
+              <p class="fa-muted" id="fa-g-variables">Variables : <code>{prenom}</code> <code>{nom}</code> <code>{lien}</code> <code>{date_limite}</code> <code>{contact}</code>. Texte brut ; la version HTML est produite automatiquement (paragraphes, liens).</p>
               <label class="fa-field">Objet<input type="text" id="fa-g-objet" maxlength="200"></label>
               <label class="fa-field">Corps<textarea id="fa-g-corps" rows="18"></textarea></label>
               <div class="fa-inline">
@@ -110,7 +157,7 @@
           <div class="fa-grid2">
             <div class="fa-card">
               <h2>Envoi d'essai</h2>
-              <p class="fa-muted">Un message « [ESSAI] » à l'adresse saisie, prénom fictif « Camille ».</p>
+              <p class="fa-muted">Un message « [ESSAI] » du gabarit enregistré du type choisi, à l'adresse saisie, candidat fictif « Camille Martin » ; <code>{creneau}</code> : premier créneau des réglages.</p>
               <div class="fa-inline">
                 <input type="email" id="fa-essai-adresse" placeholder="adresse@exemple.fr">
                 <button class="fa-btn" id="fa-essai"><span class="material-symbols-outlined">send</span> Envoyer l'essai</button>
@@ -123,6 +170,7 @@
                   <option value="non_invites">Candidats jamais invités</option>
                   <option value="relance_non_commences">Relance : invités qui n'ont pas commencé</option>
                 </select>
+                <span id="fa-cible-fixe" class="fa-cible-fixe" hidden></span>
                 <button class="fa-btn" id="fa-compter"><span class="material-symbols-outlined">calculate</span> Compter</button>
                 <button class="fa-btn fa-primary" id="fa-lancer" disabled><span class="material-symbols-outlined">forward_to_inbox</span> Lancer l'envoi</button>
               </div>
@@ -193,6 +241,22 @@
             <p class="fa-muted" id="fa-conservation"></p>
             <button type="submit" class="fa-btn fa-primary"><span class="material-symbols-outlined">save</span> Enregistrer</button>
           </form>
+          <div class="fa-card">
+            <div class="fa-card-h">
+              <h2>Créneaux de sélection</h2>
+              <div class="fa-inline">
+                <button class="fa-btn" id="fa-cr-ajouter"><span class="material-symbols-outlined">add</span> Ajouter un créneau</button>
+                <button class="fa-btn fa-primary" id="fa-cr-enregistrer"><span class="material-symbols-outlined">save</span> Enregistrer les créneaux</button>
+              </div>
+            </div>
+            <p class="fa-muted">Le libellé est écrit tel quel dans la convocation (<code>{creneau}</code>), par exemple « samedi 12 décembre 2026 à 9 h 00 ». Un créneau attribué à un candidat ne peut pas être supprimé. Dépasser les places est permis, mais signalé.</p>
+            <div class="fa-table-wrap fa-cr-wrap">
+              <table class="fa-table fa-cr-table">
+                <thead><tr><th>Libellé (texte de l'e-mail)</th><th class="fa-num">Places</th><th class="fa-num">Attribués / places</th><th></th></tr></thead>
+                <tbody id="fa-cr-corps"></tbody>
+              </table>
+            </div>
+          </div>
         </section>
       </div>
     </div>
