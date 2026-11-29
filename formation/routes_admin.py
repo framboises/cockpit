@@ -163,6 +163,7 @@ def _lignes(db, fictifs=False):
         ligne = {"id": cid, "forms_id": c.get("forms_id"), "nom": c.get("nom") or "",
                  "prenom": c.get("prenom") or "", "email": c.get("email") or "",
                  "amenagement": c.get("amenagement") is True, "fictif": c.get("fictif") is True,
+                 "mobile_douteux": c.get("mobile_douteux") is True,
                  "statut": "non_commence", "debut": None, "duree_s": None, "coef": None,
                  "scores": {e: None for e in store.EPREUVES}, "global": None, "reprises": 0,
                  "drapeaux": [], "dernier_envoi": envois.get(cid)}
@@ -224,7 +225,8 @@ def api_tentative(candidat_id):
     envois = db["envois"].find({"campagne": store.CAMPAGNE, "candidat_id": candidat_id},
                                {"type": 1, "statut": 1, "cree_le": 1, "envoye_le": 1, "erreur": 1})
     cand = {k: c.get(k) for k in ("forms_id", "nom", "prenom", "email", "amenagement", "fictif",
-                                  "forms_repondu_le", "importe_le")}
+                                  "forms_repondu_le", "importe_le", "tel", "tel_saisi",
+                                  "mobile_douteux", "mobile_corrige")}
     cand["id"] = candidat_id
     return jsonify({
         "ok": True, "candidat": _serial(cand),
@@ -253,6 +255,26 @@ def api_amenagement(candidat_id):
     # Coefficient fige au clic Commencer : sans effet sur une tentative commencee
     return jsonify({"ok": True, "amenagement": actif,
                     "tentative_commencee": tentative.active(db, candidat_id) is not None})
+
+
+@formation_admin_bp.post("/api/formation/admin/candidat/<candidat_id>/mobile")
+@_role_required("admin")
+def api_corriger_mobile(candidat_id):
+    """Mobile corrige a la main (candidat qui s'etait trompe dans le questionnaire) :
+    il peut s'identifier aussitot ; un reimport ne l'ecrase plus (importer._CHAMPS_MOBILE)."""
+    from formation.normalise import normaliser_tel
+    tel = normaliser_tel(str(_json().get("tel") or "")[:40])
+    if not tel:
+        return jsonify({"ok": False, "error": "mobile_invalide"}), 400
+    db = store.get_db()
+    oid = _oid(candidat_id)
+    c = db["candidats"].find_one({"_id": oid, "campagne": store.CAMPAGNE}) if oid else None
+    if c is None:
+        return jsonify({"ok": False, "error": "candidat_introuvable"}), 404
+    db["candidats"].update_one({"_id": oid}, {"$set": {
+        "tel": tel, "tel4": tel[-4:], "mobile_douteux": False, "mobile_corrige": True}})
+    store.journal(db, "mobile_corrige", _auteur(), candidat_id=candidat_id, tel4=tel[-4:])
+    return jsonify({"ok": True, "tel": tel})
 
 
 @formation_admin_bp.post("/api/formation/admin/candidat/<candidat_id>/reinitialiser")

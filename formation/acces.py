@@ -22,7 +22,8 @@ from formation import store
 from formation.normalise import normaliser_email
 
 MESSAGE_GENERIQUE = ("Ces informations ne correspondent à aucune candidature. "
-                     "Vérifiez l'adresse utilisée dans le questionnaire.")
+                     "Vérifiez l'adresse utilisée dans le questionnaire. Vous êtes sûr de vous ? "
+                     "Répondez à l'e-mail d'invitation en indiquant votre numéro de mobile.")
 MESSAGE_BLOQUE = MESSAGE_GENERIQUE + " Réessayez dans 15 minutes."
 
 SEUIL_ECHECS = 5

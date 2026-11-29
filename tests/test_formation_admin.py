@@ -322,6 +322,33 @@ def test_debloquer_csrf_et_inconnu(env):
     assert r.status_code == 404 and r.get_json()["error"] == "candidat_introuvable"
 
 
+def test_corriger_le_mobile(env):
+    a = _cand(env.db, "a@x.fr")
+    env.db["candidats"].update_one({"_id": ObjectId(a)}, {"$set": {
+        "tel": None, "tel4": None, "tel_saisi": "abdallah", "mobile_douteux": True}})
+    lignes = env.client.get("/api/formation/admin/candidats").get_json()["candidats"]
+    assert lignes[0]["mobile_douteux"] is True
+    d = env.client.get("/api/formation/admin/tentative/%s" % a).get_json()["candidat"]
+    assert d["tel_saisi"] == "abdallah" and d["mobile_douteux"] is True
+    r = _post(env.client, "/api/formation/admin/candidat/%s/mobile" % a, {"tel": "abc"})
+    assert r.status_code == 400 and r.get_json()["error"] == "mobile_invalide"
+    r = _post(env.client, "/api/formation/admin/candidat/%s/mobile" % a, {"tel": "+33 6 12 34 56 78"})
+    assert r.status_code == 200 and r.get_json() == {"ok": True, "tel": "0612345678"}
+    c = env.db["candidats"].find_one({"_id": ObjectId(a)})
+    assert (c["tel"], c["tel4"], c["mobile_douteux"], c["mobile_corrige"]) == ("0612345678", "5678", False, True)
+    j = env.db["journal_admin"].find_one({"action": "mobile_corrige"})
+    assert j["details"]["candidat_id"] == a and j["details"]["tel4"] == "5678"
+    # le candidat peut maintenant s'identifier
+    assert acces.essayer(env.db, "a@x.fr", "5678", "10.3.3.3", datetime.now(timezone.utc))[0] == "ok"
+
+
+def test_corriger_le_mobile_csrf_et_inconnu(env):
+    a = _cand(env.db, "a@x.fr")
+    assert env.client.post("/api/formation/admin/candidat/%s/mobile" % a, json={"tel": "0612345678"}).status_code == 400
+    r = _post(env.client, "/api/formation/admin/candidat/%s/mobile" % ObjectId(), {"tel": "0612345678"})
+    assert r.status_code == 404
+
+
 # --- Statistiques et exports --------------------------------------------------------
 
 def test_stats_compte_les_statuts(env):

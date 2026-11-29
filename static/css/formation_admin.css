@@ -171,3 +171,5 @@
   .fa-toolbar input[type=search]{width:100%}
   .fa-dl{grid-template-columns:110px 1fr}
 }
+.fa-tag-alerte{background:#fdf1de;color:#9a5b00;border-color:#f0c98a}
+.fa-input-court{max-width:170px;padding:6px 10px;border:1px solid var(--line);border-radius:var(--radius-sm);font:inherit;font-size:13px}

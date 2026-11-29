@@ -247,7 +247,8 @@
   function cellule(l, c) {
     if (c.ep) return el("td", {"class": "fa-num", text: fmtNum(l.scores[c.ep])});
     switch (c.cle) {
-      case "statut": return el("td", null, [pill(l.statut), l.fictif ? el("span", {"class": "fa-tag", text: "fictif"}) : null]);
+      case "statut": return el("td", null, [pill(l.statut), l.fictif ? el("span", {"class": "fa-tag", text: "fictif"}) : null,
+        l.mobile_douteux ? el("span", {"class": "fa-tag fa-tag-alerte", text: "mobile à vérifier"}) : null]);
       case "debut": return el("td", {text: fmtDate(l.debut)});
       case "duree_s": return el("td", {"class": "fa-num", text: fmtDuree(l.duree_s)});
       case "global": return el("td", {"class": "fa-num", text: fmtNum(l.global)});
@@ -307,7 +308,12 @@
       el("div", {"class": "fa-kpis"}, [
         kpi(r.lignes, "lignes lues"), kpi(r.crees, "créés"), kpi(r.mis_a_jour, "mis à jour"),
         kpi(r.inchanges, "inchangés"), kpi(r.doublons.length, "doublons"),
-        kpi(r.inexploitables.length, "inexploitables", r.inexploitables.length > 0)]),
+        kpi(r.inexploitables.length, "inexploitables", r.inexploitables.length > 0),
+        kpi((r.mobiles_douteux || []).length, "mobiles à vérifier", (r.mobiles_douteux || []).length > 0)]),
+      listeRapport("Mobiles illisibles (candidats importés ; corriger le mobile dans leur fiche s'ils écrivent)",
+        r.mobiles_douteux || [], function (d) {
+          return d.email + " : saisi « " + d.saisi + " » → " + (d.tel4 ? "4 derniers chiffres retenus " + d.tel4
+            : "aucun chiffre utilisable, connexion impossible avant correction"); }),
       listeRapport("Doublons d'e-mail (réponse la plus récente gardée)", r.doublons, function (d) {
         return d.email + " : réponses " + d.ids_forms.join(", ") + ", gardée " + d.garde; }),
       listeRapport("Lignes inexploitables", r.inexploitables, function (d) {
@@ -529,6 +535,26 @@
         ligneId.appendChild(bDeb);
       }
       corps.appendChild(ligneId);
+
+      // Mobile : saisie du questionnaire, correction a la main (erreur de frappe du candidat)
+      var ligneMob = el("div", {"class": "fa-actions-d"}, [
+        el("span", {"class": c.mobile_douteux ? "fa-ko" : "fa-muted", text: "Mobile : " + (c.tel || "illisible") +
+          (c.tel_saisi && c.tel_saisi !== c.tel ? " (saisi : « " + c.tel_saisi + " »)" : "") +
+          (c.mobile_corrige ? " · corrigé à la main" : "")})]);
+      var champMob = el("input", {type: "tel", id: "fa-d-mobile", placeholder: "06 12 34 56 78", "class": "fa-input-court"});
+      champMob.setAttribute("aria-label", "Nouveau numéro de mobile");
+      var bMob = el("button", {"class": "fa-btn", onclick: function () {
+        bMob.disabled = true;
+        api("POST", "/candidat/" + encodeURIComponent(id) + "/mobile", {tel: champMob.value}).then(function (r) {
+          bMob.disabled = false;
+          if (!r.ok) { toast("error", r.error === "mobile_invalide" ? "Numéro invalide : 10 chiffres, commençant par 0." : message(r)); return; }
+          toast("success", "Mobile corrigé : le candidat peut s'identifier avec " + r.tel.slice(-4) + ".");
+          ouvrirDetail(id);
+        });
+      }}, [icone("edit"), "Corriger le mobile"]);
+      ligneMob.appendChild(champMob);
+      ligneMob.appendChild(bMob);
+      corps.appendChild(ligneMob);
 
       // Amenagement
       var chk = el("input", {type: "checkbox", id: "fa-d-amen"});

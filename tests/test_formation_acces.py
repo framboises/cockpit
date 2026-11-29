@@ -17,7 +17,8 @@ from formation.normalise import normaliser_email, normaliser_tel
 RACINE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BASE = "/test-pc-organisation"
 GENERIQUE = ("Ces informations ne correspondent à aucune candidature. "
-             "Vérifiez l'adresse utilisée dans le questionnaire.")
+             "Vérifiez l'adresse utilisée dans le questionnaire. Vous êtes sûr de vous ? "
+             "Répondez à l'e-mail d'invitation en indiquant votre numéro de mobile.")
 
 
 @pytest.fixture

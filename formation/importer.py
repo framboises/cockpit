@@ -1,5 +1,6 @@
 """Import de l'export Forms (xlsx) : upsert des candidats par (campagne, e-mail) et rapport."""
 import io
+import re
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 
@@ -13,7 +14,9 @@ _COLONNES = {
     "id": "Id", "fin": "Heure de fin", "nom": "Nom1", "prenom": "Prénom",
     "tel": "Téléphone mobile", "email": "Adresse e-mail",
 }
-_CHAMPS_MAJ = ("forms_id", "nom", "prenom", "tel", "tel4", "forms_repondu_le")
+_CHAMPS_MAJ = ("forms_id", "nom", "prenom", "tel", "tel4", "tel_saisi", "mobile_douteux", "forms_repondu_le")
+# Mobile corrige a la main dans l'administration : un reimport ne l'ecrase jamais.
+_CHAMPS_MOBILE = ("tel", "tel4", "mobile_douteux")
 
 
 def _txt(v):
@@ -75,7 +78,7 @@ def importer(db, fichier, auteur, now=None):
     now = now or datetime.now(timezone.utc)
     lignes = _lire(fichier)
     rapport = {"lignes": len(lignes), "crees": 0, "mis_a_jour": 0, "inchanges": 0,
-               "doublons": [], "inexploitables": [], "absents_du_fichier": []}
+               "doublons": [], "inexploitables": [], "mobiles_douteux": [], "absents_du_fichier": []}
     par_email = {}
     for l in lignes:
         fid = _forms_id(l["id"])
@@ -84,12 +87,19 @@ def importer(db, fichier, auteur, now=None):
         if not email:
             rapport["inexploitables"].append({"forms_id": fid, "motif": "e-mail absent ou invalide"})
             continue
+        # Mobile illisible (29/11) : le candidat est garde (il recoit l'e-mail). L'identification
+        # n'utilise que les 4 derniers chiffres : on retient ceux qu'il a saisis s'il y en a au
+        # moins 4, sinon aucun (connexion impossible tant que le mobile n'est pas corrige).
+        saisi = _txt(l["tel"])
+        chiffres = re.sub(r"\D", "", saisi)
+        tel4 = tel[-4:] if tel else (chiffres[-4:] if len(chiffres) >= 4 else None)
         if not tel:
-            rapport["inexploitables"].append({"forms_id": fid, "motif": "mobile absent ou invalide"})
-            continue
+            rapport["mobiles_douteux"].append({"forms_id": fid, "email": email, "saisi": saisi[:40],
+                                               "tel4": tel4})
         par_email.setdefault(email, []).append({
             "forms_id": fid, "nom": _txt(l["nom"]), "prenom": _txt(l["prenom"]),
-            "email": email, "tel": tel, "tel4": tel[-4:], "forms_repondu_le": _utc(l["fin"])})
+            "email": email, "tel": tel, "tel4": tel4, "tel_saisi": saisi[:40], "mobile_douteux": not tel,
+            "forms_repondu_le": _utc(l["fin"])})
 
     col = db["candidats"]
     for email, cands in par_email.items():
@@ -100,6 +110,8 @@ def importer(db, fichier, auteur, now=None):
                                         "garde": garde["forms_id"]})
         existant = col.find_one({"campagne": store.CAMPAGNE, "email": email})
         champs = {k: garde[k] for k in _CHAMPS_MAJ}
+        if existant is not None and existant.get("mobile_corrige") is True:
+            champs = {k: v for k, v in champs.items() if k not in _CHAMPS_MOBILE}
         if existant is None:
             col.update_one(
                 {"campagne": store.CAMPAGNE, "email": email},
@@ -107,7 +119,7 @@ def importer(db, fichier, auteur, now=None):
                  "$setOnInsert": {"amenagement": False, "fictif": False, "importe_le": now}},
                 upsert=True)
             rapport["crees"] += 1
-        elif all(_egal(existant.get(k), champs[k]) for k in _CHAMPS_MAJ):
+        elif all(_egal(existant.get(k), champs[k]) for k in champs):
             rapport["inchanges"] += 1
         else:
             col.update_one({"_id": existant["_id"]}, {"$set": dict(champs, maj_le=now)})
@@ -121,5 +133,6 @@ def importer(db, fichier, auteur, now=None):
     db["imports"].insert_one(dict(rapport, campagne=store.CAMPAGNE, auteur=auteur, t=now))
     store.journal(db, "import", auteur, lignes=rapport["lignes"], crees=rapport["crees"],
                   mis_a_jour=rapport["mis_a_jour"], inchanges=rapport["inchanges"],
-                  doublons=len(rapport["doublons"]), inexploitables=len(rapport["inexploitables"]))
+                  doublons=len(rapport["doublons"]), inexploitables=len(rapport["inexploitables"]),
+                  mobiles_douteux=len(rapport["mobiles_douteux"]))
     return rapport

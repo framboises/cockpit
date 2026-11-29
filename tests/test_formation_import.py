@@ -85,14 +85,36 @@ def test_doublon_garde_le_plus_recent(db, tmp_path):
 
 
 def test_inexploitables(db, tmp_path):
+    """Sans e-mail : ecarte. Mobile illisible (29/11) : garde, signale « mobile douteux »."""
     r = importer(db, _xlsx(tmp_path, [
         (1, D(10), "A", "A", "0600000001", None),
         (2, D(10), "B", "B", "123", "b@x.fr"),
         (3, D(10), "C", "C", "+33 6 00 00 00 03", "c@x.fr")]), "a@x.fr")
-    assert r["crees"] == 1
-    assert {i["forms_id"] for i in r["inexploitables"]} == {1, 2}
+    assert r["crees"] == 2
+    assert {i["forms_id"] for i in r["inexploitables"]} == {1}
     assert all(i["motif"] for i in r["inexploitables"])
-    assert db["candidats"].count_documents({}) == 1
+    assert [(m["email"], m["tel4"]) for m in r["mobiles_douteux"]] == [("b@x.fr", None)]
+    b = db["candidats"].find_one({"email": "b@x.fr"})
+    assert b["tel"] is None and b["tel4"] is None and b["mobile_douteux"] is True and b["tel_saisi"] == "123"
+
+
+def test_mobile_illisible_garde_ses_4_derniers_chiffres(db, tmp_path):
+    r = importer(db, _xlsx(tmp_path, [
+        (1, D(10), "A", "A", "06088853831", "a@x.fr"),   # chiffre en trop
+        (2, D(10), "B", "B", "06 6 33 74 74", "b@x.fr"),  # chiffre manquant
+        (3, D(10), "C", "C", "abdallah", "c@x.fr")]), "x")
+    assert {m["email"]: m["tel4"] for m in r["mobiles_douteux"]} == {"a@x.fr": "3831", "b@x.fr": "7474", "c@x.fr": None}
+    assert db["candidats"].find_one({"email": "a@x.fr"})["tel4"] == "3831"
+
+
+def test_reimport_n_ecrase_pas_un_mobile_corrige(db, tmp_path):
+    importer(db, _xlsx(tmp_path, [(1, D(10), "A", "A", "0695", "a@x.fr")]), "x")
+    db["candidats"].update_one({"email": "a@x.fr"}, {"$set": {
+        "tel": "0612345678", "tel4": "5678", "mobile_douteux": False, "mobile_corrige": True}})
+    r = importer(db, _xlsx(tmp_path, [(1, D(10), "A", "A", "0695", "a@x.fr")]), "x")
+    a = db["candidats"].find_one({"email": "a@x.fr"})
+    assert (a["tel"], a["tel4"], a["mobile_douteux"]) == ("0612345678", "5678", False)
+    assert r["inchanges"] == 1
 
 
 def test_relance_ne_touche_pas_tentatives(db, tmp_path):
@@ -120,5 +142,7 @@ def test_absents_du_fichier(db, tmp_path):
 def test_aucune_colonne_superflue(db, tmp_path):
     importer(db, _xlsx(tmp_path, [(1, D(10), "A", "A", "0600000001", "a@x.fr")]), "x")
     c = db["candidats"].find_one({"email": "a@x.fr"})
+    # tel_saisi : la saisie brute du mobile, pour corriger une erreur de frappe (29/11)
     assert set(c) - {"_id"} == {"campagne", "forms_id", "nom", "prenom", "email", "tel", "tel4",
+                                "tel_saisi", "mobile_douteux",
                                 "amenagement", "fictif", "forms_repondu_le", "importe_le", "maj_le"}
