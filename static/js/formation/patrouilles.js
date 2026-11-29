@@ -299,6 +299,9 @@
     var signaler = function (inc, repete) {
       if (inc.appel) dernierAppel.textContent = (repete ? "Je répète : " : "") + inc.appel;
       if (inc.audio) F.voix.jouer(inc.audio); else F.son.chirp();
+      if (repete) clignoter(inc);
+    };
+    var clignoter = function (inc) {
       [inc.vue.pion, inc.vue.it].forEach(function (n) {
         n.classList.remove("appel");
         void n.offsetWidth;  // relance l'animation
@@ -575,7 +578,13 @@
         var st = etatIncident(inc, tj), v = inc.vue, avant = vu[inc.id];
         var restant = (inc.D - tj) * coef;  // ms reelles
         var actif = st === "ouvert" || st === "route";
-        var urgent = st === "ouvert" && restant <= URGENT_MS;
+        // L'incident n'apparait sur le plan et dans la liste qu'a la fin de son appel radio (29/11).
+        var pendantAppel = st !== "attente" && tj < inc.T + inc.duree / coef;
+        var urgent = st === "ouvert" && restant <= URGENT_MS && !pendantAppel;
+        if (!pendantAppel && st !== "attente" && !inc.revele) {
+          inc.revele = true;
+          if (actif) clignoter(inc);
+        }
         // appel repete une fois si personne n'est engage, quand le canal est libre
         if (st === "ouvert" && !inc.repete && (tj - inc.T) * coef >= REPETE_MS && restant > 3000 && F.voix.libre() &&
             canalLibrePour(inc.duree + 800, tj)) {
@@ -602,9 +611,10 @@
           F.son.bip(660, 0.12);
           annoncer("Incident " + inc.id + " : moins de 8 secondes.");
         }
-        cacher(v.pion, !actif);
+        cacher(v.pion, !actif || pendantAppel);
+        if (pendantAppel && sel.inc === inc) { sel.inc = null; majSelection(); }
         classe(v.pion, "urg", urgent);
-        cacher(v.it, st === "attente");
+        cacher(v.it, st === "attente" || pendantAppel);
         classe(v.it, "done", st === "traite" || st === "manque");
         classe(v.it, "urg", urgent);
         classe(v.cd, "u", urgent);
@@ -634,7 +644,7 @@
         else if (inc.faux && tj < inc.faux.arrivee && actif) ro = e.u[inc.faux.moyen].name + " en route";
         texte(v.ro, ro);
         cacher(v.ro, !ro);
-        if (st !== "attente") visibles.push([actif ? 0 : 1, actif ? inc.D : -inc.D, k, inc]);
+        if (st !== "attente" && !pendantAppel) visibles.push([actif ? 0 : 1, actif ? inc.D : -inc.D, k, inc]);
         if (st === "traite" || st === "manque") resolus++;
       });
       // Liste triee par temps restant (actifs d'abord).
@@ -672,8 +682,27 @@
     // Pions et trajets : chaque image, fonction pure du temps ecoule.
     var dessiner = function () {
       var tj = tJeu();
+      // Plusieurs moyens arretes sur la meme case (ex. mauvais moyen puis le bon) : decales cote a
+      // cote pour rester cliquables ; un moyen en route n'est jamais decale.
+      var pos = {}, cases = {};
       e.units.forEach(function (u) {
-        var p = position(u, tj, F.reduit), v = u.vue;
+        var p = position(u, tj, F.reduit);
+        pos[u.id] = p;
+        if (phase(u, tj) !== "route") {
+          var k = Math.round(p[0]) + ":" + Math.round(p[1]);
+          (cases[k] = cases[k] || []).push(u.id);
+        }
+      });
+      Object.keys(cases).forEach(function (k) {
+        var ids = cases[k];
+        if (ids.length < 2) return;
+        ids.forEach(function (id, i) {
+          var d = (i - (ids.length - 1) / 2) * 0.46;
+          pos[id] = [pos[id][0] + Math.abs(d) * 0.25, pos[id][1] + d];
+        });
+      });
+      e.units.forEach(function (u) {
+        var p = pos[u.id], v = u.vue;
         var css = pct(p);
         if (v.pion.style.left !== css.left) v.pion.style.left = css.left;
         if (v.pion.style.top !== css.top) v.pion.style.top = css.top;
