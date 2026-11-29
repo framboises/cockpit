@@ -1524,11 +1524,11 @@
   },
   {
    "id": "l3",
-   "texte": "Consigne : si la porte Nord est fermée, les véhicules passent par la porte Est. La porte Est n'accepte pas les camions. Un camion arrive alors que la porte Nord est fermée. Que faites-vous ?",
+   "texte": "Consigne : si la porte Nord est fermée, les véhicules passent par la porte Sud. La porte Sud n'accepte pas les camions. Un camion arrive alors que la porte Nord est fermée. Que faites-vous ?",
    "choix": [
     {
      "id": "l3c1",
-     "texte": "Je l'envoie à la porte Est"
+     "texte": "Je l'envoie à la porte Sud"
     },
     {
      "id": "l3c2",
@@ -1540,7 +1540,7 @@
     },
     {
      "id": "l3c4",
-     "texte": "Je l'envoie à la porte Ouest"
+     "texte": "Je l'envoie à la porte Houx"
     }
    ],
    "a": "l3c3"
@@ -1590,6 +1590,351 @@
     }
    ],
    "a": "l5c2"
+  },
+  {
+   "id": "l6",
+   "texte": "Les relèves se font à 20:00, 23:00, 02:00… À quelle heure a lieu la relève suivante ?",
+   "choix": [
+    {
+     "id": "l6c1",
+     "texte": "04:00"
+    },
+    {
+     "id": "l6c2",
+     "texte": "05:00"
+    },
+    {
+     "id": "l6c3",
+     "texte": "05:30"
+    },
+    {
+     "id": "l6c4",
+     "texte": "06:00"
+    }
+   ],
+   "a": "l6c2"
+  },
+  {
+   "id": "l7",
+   "texte": "Une patrouille à pied met 6 minutes pour parcourir 1 km. Combien de temps lui faut-il pour 2,5 km ?",
+   "choix": [
+    {
+     "id": "l7c1",
+     "texte": "12 minutes"
+    },
+    {
+     "id": "l7c2",
+     "texte": "15 minutes"
+    },
+    {
+     "id": "l7c3",
+     "texte": "18 minutes"
+    },
+    {
+     "id": "l7c4",
+     "texte": "25 minutes"
+    }
+   ],
+   "a": "l7c2"
+  },
+  {
+   "id": "l8",
+   "texte": "Le parking P1 est plus rempli que le P2. Le P3 est moins rempli que le P2. Quel parking est le moins rempli ?",
+   "choix": [
+    {
+     "id": "l8c1",
+     "texte": "P1"
+    },
+    {
+     "id": "l8c2",
+     "texte": "P2"
+    },
+    {
+     "id": "l8c3",
+     "texte": "P3"
+    },
+    {
+     "id": "l8c4",
+     "texte": "On ne peut pas savoir"
+    }
+   ],
+   "a": "l8c3"
+  },
+  {
+   "id": "l9",
+   "texte": "Un badge OR donne accès au paddock et aux tribunes. Un badge ROUGE donne accès aux tribunes seulement. Une personne avec un badge ROUGE demande à entrer au paddock. Que faites-vous ?",
+   "choix": [
+    {
+     "id": "l9c1",
+     "texte": "Je la laisse entrer : elle a un badge"
+    },
+    {
+     "id": "l9c2",
+     "texte": "Je refuse poliment et je lui indique l'accès aux tribunes"
+    },
+    {
+     "id": "l9c3",
+     "texte": "Je lui retire son badge"
+    },
+    {
+     "id": "l9c4",
+     "texte": "Je la laisse entrer si elle ne reste pas longtemps"
+    }
+   ],
+   "a": "l9c2"
+  },
+  {
+   "id": "l10",
+   "texte": "Le camping du Houx compte 800 emplacements, occupés à 75 %. Combien d'emplacements restent libres ?",
+   "choix": [
+    {
+     "id": "l10c1",
+     "texte": "150"
+    },
+    {
+     "id": "l10c2",
+     "texte": "200"
+    },
+    {
+     "id": "l10c3",
+     "texte": "250"
+    },
+    {
+     "id": "l10c4",
+     "texte": "600"
+    }
+   ],
+   "a": "l10c2"
+  },
+  {
+   "id": "l11",
+   "texte": "Une intervention commence à 23:47 et dure 38 minutes. À quelle heure se termine-t-elle ?",
+   "choix": [
+    {
+     "id": "l11c1",
+     "texte": "00:05"
+    },
+    {
+     "id": "l11c2",
+     "texte": "00:15"
+    },
+    {
+     "id": "l11c3",
+     "texte": "00:25"
+    },
+    {
+     "id": "l11c4",
+     "texte": "00:35"
+    }
+   ],
+   "a": "l11c3"
+  },
+  {
+   "id": "l12",
+   "texte": "Tous les moyens Secours ont un défibrillateur. Secours 3 est un moyen Secours. Quelle phrase est forcément vraie ?",
+   "choix": [
+    {
+     "id": "l12c1",
+     "texte": "Secours 3 a un défibrillateur"
+    },
+    {
+     "id": "l12c2",
+     "texte": "Tous les défibrillateurs sont dans des moyens Secours"
+    },
+    {
+     "id": "l12c3",
+     "texte": "Patrouille 1 n'a pas de défibrillateur"
+    },
+    {
+     "id": "l12c4",
+     "texte": "Secours 3 est disponible"
+    }
+   ],
+   "a": "l12c1"
+  },
+  {
+   "id": "l13",
+   "texte": "Consigne : une barrière couchée sur une voie de secours passe avant toute autre barrière couchée. Deux barrières tombent en même temps : l'une sur un parking, l'autre sur la voie pompiers. Où envoyez-vous d'abord le seul Tango libre ?",
+   "choix": [
+    {
+     "id": "l13c1",
+     "texte": "Sur le parking, s'il est plus proche"
+    },
+    {
+     "id": "l13c2",
+     "texte": "Sur la voie pompiers"
+    },
+    {
+     "id": "l13c3",
+     "texte": "Au hasard"
+    },
+    {
+     "id": "l13c4",
+     "texte": "Nulle part : j'attends un deuxième Tango"
+    }
+   ],
+   "a": "l13c2"
+  },
+  {
+   "id": "l14",
+   "texte": "Appels reçus heure par heure : 4, 7, 11, 16… Si la suite continue de la même façon, combien d'appels l'heure suivante ?",
+   "choix": [
+    {
+     "id": "l14c1",
+     "texte": "20"
+    },
+    {
+     "id": "l14c2",
+     "texte": "21"
+    },
+    {
+     "id": "l14c3",
+     "texte": "22"
+    },
+    {
+     "id": "l14c4",
+     "texte": "24"
+    }
+   ],
+   "a": "l14c3"
+  },
+  {
+   "id": "l15",
+   "texte": "Une ronde en boucle passe par 6 points de contrôle : 5 minutes à chaque point et 2 minutes de marche entre deux points, retour au départ compris (6 trajets). Combien dure la ronde ?",
+   "choix": [
+    {
+     "id": "l15c1",
+     "texte": "36 minutes"
+    },
+    {
+     "id": "l15c2",
+     "texte": "40 minutes"
+    },
+    {
+     "id": "l15c3",
+     "texte": "42 minutes"
+    },
+    {
+     "id": "l15c4",
+     "texte": "47 minutes"
+    }
+   ],
+   "a": "l15c3"
+  },
+  {
+   "id": "l16",
+   "texte": "Inès, Marc et Paul se partagent la radio, le téléphone et la main courante, un poste chacun. Inès ne tient pas la radio. Marc tient le téléphone. Qui tient la radio ?",
+   "choix": [
+    {
+     "id": "l16c1",
+     "texte": "Inès"
+    },
+    {
+     "id": "l16c2",
+     "texte": "Marc"
+    },
+    {
+     "id": "l16c3",
+     "texte": "Paul"
+    },
+    {
+     "id": "l16c4",
+     "texte": "On ne peut pas savoir"
+    }
+   ],
+   "a": "l16c3"
+  },
+  {
+   "id": "l17",
+   "texte": "Sur le plan, le nord est en haut. La Patrouille 1 est à l'ouest de la Patrouille 2. La Patrouille 3 est à l'est de la Patrouille 2. Quelle patrouille est la plus à l'ouest ?",
+   "choix": [
+    {
+     "id": "l17c1",
+     "texte": "Patrouille 1"
+    },
+    {
+     "id": "l17c2",
+     "texte": "Patrouille 2"
+    },
+    {
+     "id": "l17c3",
+     "texte": "Patrouille 3"
+    },
+    {
+     "id": "l17c4",
+     "texte": "On ne peut pas savoir"
+    }
+   ],
+   "a": "l17c1"
+  },
+  {
+   "id": "l18",
+   "texte": "Une navette transporte 40 personnes par rotation. 300 personnes attendent. Combien de rotations faut-il au minimum pour toutes les transporter ?",
+   "choix": [
+    {
+     "id": "l18c1",
+     "texte": "7"
+    },
+    {
+     "id": "l18c2",
+     "texte": "8"
+    },
+    {
+     "id": "l18c3",
+     "texte": "9"
+    },
+    {
+     "id": "l18c4",
+     "texte": "10"
+    }
+   ],
+   "a": "l18c2"
+  },
+  {
+   "id": "l19",
+   "texte": "Consigne : on ne laisse jamais une personne blessée seule. Un agent seul auprès d'un blessé vous demande s'il peut aller chercher de l'aide à 200 m. Que répondez-vous ?",
+   "choix": [
+    {
+     "id": "l19c1",
+     "texte": "Oui, s'il fait vite"
+    },
+    {
+     "id": "l19c2",
+     "texte": "Non : il reste avec le blessé et vous envoyez un moyen"
+    },
+    {
+     "id": "l19c3",
+     "texte": "Oui, s'il revient en moins de 5 minutes"
+    },
+    {
+     "id": "l19c4",
+     "texte": "Oui, s'il demande à un spectateur de surveiller"
+    }
+   ],
+   "a": "l19c2"
+  },
+  {
+   "id": "l20",
+   "texte": "Un essai radio a lieu toutes les 45 minutes, le premier à 20:15. À quelle heure a lieu le quatrième ?",
+   "choix": [
+    {
+     "id": "l20c1",
+     "texte": "22:15"
+    },
+    {
+     "id": "l20c2",
+     "texte": "22:30"
+    },
+    {
+     "id": "l20c3",
+     "texte": "23:00"
+    },
+    {
+     "id": "l20c4",
+     "texte": "23:15"
+    }
+   ],
+   "a": "l20c2"
   }
  ],
  "situations": [
@@ -1667,6 +2012,240 @@
     {
      "id": "s3c4",
      "texte": "Vous transférez les deux appels à un collègue.",
+     "points": 0
+    }
+   ]
+  },
+  {
+   "id": "s4",
+   "texte": "Un spectateur appelle : il a perdu son téléphone près de la grande roue et exige qu'on fouille les poubelles tout de suite.",
+   "choix": [
+    {
+     "id": "s4c1",
+     "texte": "Vous envoyez une patrouille fouiller les poubelles.",
+     "points": 0
+    },
+    {
+     "id": "s4c2",
+     "texte": "Vous notez la description, vous l'orientez vers les objets trouvés du point info et vous transmettez l'information.",
+     "points": 2
+    },
+    {
+     "id": "s4c3",
+     "texte": "Vous lui demandez de rappeler demain.",
+     "points": 1
+    },
+    {
+     "id": "s4c4",
+     "texte": "Vous lui expliquez que ce n'est pas votre rôle et vous raccrochez.",
+     "points": 0
+    }
+   ]
+  },
+  {
+   "id": "s5",
+   "texte": "En plein pic d'appels, un ami vous écrit sur votre téléphone personnel pour savoir s'il peut entrer sans billet.",
+   "choix": [
+    {
+     "id": "s5c1",
+     "texte": "Vous lui répondez tout de suite comment entrer.",
+     "points": 0
+    },
+    {
+     "id": "s5c2",
+     "texte": "Vous ignorez le message : votre poste passe d'abord, vous y repenserez à votre pause.",
+     "points": 2
+    },
+    {
+     "id": "s5c3",
+     "texte": "Vous transférez son message à un collègue de la porte pour qu'il le fasse entrer.",
+     "points": 0
+    },
+    {
+     "id": "s5c4",
+     "texte": "Vous retournez votre téléphone et vous le regardez entre deux appels.",
+     "points": 1
+    }
+   ]
+  },
+  {
+   "id": "s6",
+   "texte": "Vous vous rendez compte que l'heure d'une fiche de main courante que vous avez enregistrée il y a dix minutes est fausse.",
+   "choix": [
+    {
+     "id": "s6c1",
+     "texte": "Vous laissez la fiche telle quelle : elle est enregistrée.",
+     "points": 0
+    },
+    {
+     "id": "s6c2",
+     "texte": "Vous ajoutez une correction datée à la fiche et vous prévenez le chef de salle.",
+     "points": 2
+    },
+    {
+     "id": "s6c3",
+     "texte": "Vous corrigez l'heure discrètement, sans le signaler.",
+     "points": 1
+    },
+    {
+     "id": "s6c4",
+     "texte": "Vous supprimez la fiche et vous en refaites une.",
+     "points": 0
+    }
+   ]
+  },
+  {
+   "id": "s7",
+   "texte": "Le chef de salle vous demande de faire passer un véhicule par la voie pompiers, ce qui vous paraît contraire à la sécurité.",
+   "choix": [
+    {
+     "id": "s7c1",
+     "texte": "Vous exécutez sans discuter : c'est un ordre.",
+     "points": 0
+    },
+    {
+     "id": "s7c2",
+     "texte": "Vous lui signalez tout de suite le risque et vous demandez confirmation avant d'agir.",
+     "points": 2
+    },
+    {
+     "id": "s7c3",
+     "texte": "Vous refusez et vous ne faites rien.",
+     "points": 0
+    },
+    {
+     "id": "s7c4",
+     "texte": "Vous en parlez d'abord à un collègue opérateur.",
+     "points": 1
+    }
+   ]
+  },
+  {
+   "id": "s8",
+   "texte": "Deux appels arrivent en même temps : un malaise en tribune et une demande d'horaires de navettes.",
+   "choix": [
+    {
+     "id": "s8c1",
+     "texte": "Vous prenez d'abord le malaise.",
+     "points": 2
+    },
+    {
+     "id": "s8c2",
+     "texte": "Vous prenez d'abord la navette : c'est plus rapide.",
+     "points": 0
+    },
+    {
+     "id": "s8c3",
+     "texte": "Vous prenez les appels dans l'ordre où ils sont arrivés.",
+     "points": 0
+    },
+    {
+     "id": "s8c4",
+     "texte": "Vous mettez les deux en attente pour prévenir le chef de salle.",
+     "points": 0
+    }
+   ]
+  },
+  {
+   "id": "s9",
+   "texte": "Une patrouille ne répond plus à la radio depuis dix minutes, depuis qu'elle est partie sur une bagarre.",
+   "choix": [
+    {
+     "id": "s9c1",
+     "texte": "Vous attendez qu'elle se manifeste.",
+     "points": 0
+    },
+    {
+     "id": "s9c2",
+     "texte": "Vous la rappelez ; sans réponse, vous envoyez un autre moyen voir et vous prévenez le chef de salle.",
+     "points": 2
+    },
+    {
+     "id": "s9c3",
+     "texte": "Vous la rappelez toutes les cinq minutes.",
+     "points": 1
+    },
+    {
+     "id": "s9c4",
+     "texte": "Vous envoyez toutes les patrouilles disponibles.",
+     "points": 0
+    }
+   ]
+  },
+  {
+   "id": "s10",
+   "texte": "Un appelant vous insulte au téléphone mais signale un vrai problème : une clôture arrachée au Tertre Rouge.",
+   "choix": [
+    {
+     "id": "s10c1",
+     "texte": "Vous raccrochez : vous n'avez pas à subir ça.",
+     "points": 0
+    },
+    {
+     "id": "s10c2",
+     "texte": "Vous restez calme, vous prenez l'information utile et vous engagez un moyen.",
+     "points": 2
+    },
+    {
+     "id": "s10c3",
+     "texte": "Vous restez calme mais vous lui demandez de rappeler quand il sera calmé.",
+     "points": 1
+    },
+    {
+     "id": "s10c4",
+     "texte": "Vous lui demandez d'abord de s'excuser.",
+     "points": 0
+    }
+   ]
+  },
+  {
+   "id": "s11",
+   "texte": "Fin de vacation : votre relève arrive alors qu'une patrouille est encore sur une bagarre que vous suivez.",
+   "choix": [
+    {
+     "id": "s11c1",
+     "texte": "Vous partez : c'est l'heure.",
+     "points": 0
+    },
+    {
+     "id": "s11c2",
+     "texte": "Vous faites une transmission claire de l'incident en cours et vous restez jusqu'à ce que la relève l'ait bien repris.",
+     "points": 2
+    },
+    {
+     "id": "s11c3",
+     "texte": "Vous laissez un mot sur le poste avant de partir.",
+     "points": 1
+    },
+    {
+     "id": "s11c4",
+     "texte": "Vous finissez seul l'incident sans en parler à la relève.",
+     "points": 0
+    }
+   ]
+  },
+  {
+   "id": "s12",
+   "texte": "Un collègue opérateur s'absente et vous demande de surveiller aussi son canal radio en plus du vôtre.",
+   "choix": [
+    {
+     "id": "s12c1",
+     "texte": "Vous acceptez sans rien dire à personne.",
+     "points": 1
+    },
+    {
+     "id": "s12c2",
+     "texte": "Vous acceptez et vous prévenez le chef de salle que vous tenez les deux canaux.",
+     "points": 2
+    },
+    {
+     "id": "s12c3",
+     "texte": "Vous refusez : ce n'est pas votre canal.",
+     "points": 0
+    },
+    {
+     "id": "s12c4",
+     "texte": "Vous baissez le volume de son canal pour ne pas être gêné.",
      "points": 0
     }
    ]

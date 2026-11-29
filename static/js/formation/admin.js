@@ -972,6 +972,11 @@
       b.addEventListener("click", function () { ouvrirOnglet(b.getAttribute("data-tab")); });
     });
     $("fa-import").addEventListener("submit", importer);
+    $("fa-import-fichier").addEventListener("change", function () {
+      var f = this.files[0];
+      $("fa-import-nom").textContent = f ? f.name : "Choisir l'export Forms (.xlsx)";
+      this.nextElementSibling.classList.toggle("choisi", !!f);
+    });
     $("fa-f-statut").addEventListener("change", chargerCandidats);
     $("fa-f-fictifs").addEventListener("change", chargerCandidats);
     var att = null;

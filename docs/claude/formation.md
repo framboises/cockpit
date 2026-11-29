@@ -80,6 +80,10 @@ Decision du 29/11 (remplace celles des 22 et 23/11 ; dans les textes candidat, t
 
 Rappel **Qui fait quoi** (`QUI_FAIT_QUOI` de `core.js`) en haut de la prise de poste et de chaque epreuve : Patrouille, Tango, Secours, Moto, postes fixes du Sud-Est, postes d'autres secteurs. Un nouvel indicatif dans la banque doit y figurer.
 
+### Tirage des questions (29/11)
+
+Logique : 5 questions tirees sur 20 ; pic du matin (situations) : 3 sur 12 (`banque.TIRAGE`, `rng.sample` sur la graine de la tentative, choix melanges). La correction ne compte que les questions de l'enonce tire (`correction.score(..., enonce)`, passe par `tentative._clore`) : une reponse a une question non posee est ignoree (`action_inconnue`). Garder la banque au moins 4 fois plus grande que le tirage (`test_tirage_aleatoire_et_reponse_non_posee_ignoree`). Lieux : la porte Est est pietonne (jamais de vehicules), pas de porte Ouest (porte Houx).
+
 ### Voix (ElevenLabs)
 
 Tout ce qui se dit dans le test est parle : messages radio (epreuve et entrainement), repliques des appelants du 38 17 (etapes et reactions), fiches de main courante, **appels radio des incidents des patrouilles** (« PC Org de Chef de poste <zone>, parlez. <incident>. », `banque.appel_incident`, voix par zone `POSTES_ZONE`, joues a la suite dans une file, dernier appel affiche a droite du plan), essai de son de la prise de poste. Voix **pregenerees** par `scripts/formation_voix.py` (venv de dev, `elevenlabs` dans requirements-dev, cle `ELEVENLABS_API_KEY` du `.env` local ecrit par `npx @elevenlabs/cli onboard`, jamais commite). ElevenLabs n'est **jamais** appele pendant le test ni en production. Apres toute modification d'un texte parle de la banque : relancer le script (seules les lignes changees sont regenerees), puis `--verifier` (transcription de controle) ; `test_formation_voix` echoue tant qu'une voix n'est pas a jour.

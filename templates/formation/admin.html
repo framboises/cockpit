@@ -52,7 +52,10 @@
             <div class="fa-card-h">
               <h2>Import de l'export Forms</h2>
               <form id="fa-import" class="fa-inline">
-                <input type="file" id="fa-import-fichier" accept=".xlsx" required>
+                <input type="file" id="fa-import-fichier" class="fa-fichier-input" accept=".xlsx" required>
+                <label for="fa-import-fichier" class="fa-btn fa-fichier">
+                  <span class="material-symbols-outlined">attach_file</span>
+                  <span id="fa-import-nom">Choisir l'export Forms (.xlsx)</span></label>
                 <button type="submit" class="fa-btn fa-primary">
                   <span class="material-symbols-outlined">upload</span> Importer</button>
               </form>

@@ -24,6 +24,12 @@
 .fa-btn:hover{border-color:var(--brand);color:var(--brand)}
 .fa-btn:focus-visible,.fa-tab:focus-visible,.fa-icon-btn:focus-visible{outline:none;box-shadow:var(--focus-ring)}
 .fa-btn:disabled{opacity:.5;cursor:not-allowed}
+/* Choix de fichier : le champ natif est masque (reste focalisable et valide), le libelle fait le bouton */
+.fa-fichier-input{position:absolute;width:1px;height:1px;opacity:0;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.fa-fichier{max-width:320px}
+.fa-fichier span:last-child{overflow:hidden;text-overflow:ellipsis}
+.fa-fichier.choisi{border-color:var(--brand);color:var(--brand)}
+.fa-fichier-input:focus-visible + .fa-fichier{box-shadow:var(--focus-ring)}
 .fa-primary{background:var(--brand);border-color:var(--brand);color:#fff}
 .fa-primary:hover{background:var(--brand-hover);color:#fff}
 .fa-danger{background:var(--danger);border-color:var(--danger);color:#fff}

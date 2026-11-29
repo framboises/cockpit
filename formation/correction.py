@@ -262,8 +262,18 @@ def _appel(actions, coef, drapeaux):
     return pts / maxi * 100, {"points": pts, "max": maxi, "repondues": rep, "chemins": chemins}
 
 
-def _situations(actions, coef, drapeaux):
-    sits = {s["id"]: s["choix"] for s in banque._banque()["situations"]}
+def _posees(epreuve, enonce):
+    """Questions de la banque posees au candidat : celles de l'enonce tire (tirage
+    aleatoire, banque.TIRAGE), toute la banque sans enonce (ancien format, tests)."""
+    qs = {q["id"]: q for q in banque._banque()[epreuve]}
+    if isinstance(enonce, dict) and isinstance(enonce.get("questions"), list):
+        ids = {q.get("id") for q in enonce["questions"] if isinstance(q, dict)}
+        qs = {k: v for k, v in qs.items() if k in ids}
+    return qs
+
+
+def _situations(actions, coef, drapeaux, enonce=None):
+    sits = {k: q["choix"] for k, q in _posees("situations", enonce).items()}
     pts, rep = _points_choix(sits, actions, coef, drapeaux)
     return pts / (2 * len(sits)) * 100, {"points": pts, "max": 2 * len(sits), "repondues": rep}
 
@@ -337,8 +347,8 @@ def _acces(actions, coef, drapeaux):
                                "tardives": tardives}
 
 
-def _logique(actions, coef, drapeaux):
-    qs = {q["id"]: q for q in banque._banque()["logique"]}
+def _logique(actions, coef, drapeaux, enonce=None):
+    qs = _posees("logique", enonce)
     vues, hors_delai = _premieres_reponses(actions, coef, drapeaux, LOGIQUE_DUREE)
     bonnes = 0
     for qid, a in vues.items():
@@ -358,12 +368,17 @@ _CORRECTEURS = {
 }
 
 
-def score(epreuve, actions, coef):
-    """Score serveur d'une epreuve : {score: int 0-100, detail: dict, drapeaux: list}."""
+def score(epreuve, actions, coef, enonce=None):
+    """Score serveur d'une epreuve : {score: int 0-100, detail: dict, drapeaux: list}.
+    `enonce` (celui tire pour le candidat) limite logique et situations aux questions
+    posees : une reponse a une question non posee est ignoree (action_inconnue)."""
     if epreuve not in _CORRECTEURS:
         raise ValueError("epreuve inconnue : %s" % epreuve)
     drapeaux = []
-    pct, detail = _CORRECTEURS[epreuve](actions, coef_valide(coef), drapeaux)
+    if epreuve in ("logique", "situations"):
+        pct, detail = _CORRECTEURS[epreuve](actions, coef_valide(coef), drapeaux, enonce)
+    else:
+        pct, detail = _CORRECTEURS[epreuve](actions, coef_valide(coef), drapeaux)
     return {"score": _arrondi(pct), "detail": detail, "drapeaux": drapeaux}
 
 

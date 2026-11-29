@@ -113,7 +113,7 @@ def _clore(db, t, e, etat, now, drapeaux=(), filtre=None, maj=None, push=None):
     Renvoie la tentative mise a jour, ou None si l'etat a change entre-temps."""
     ep = t["epreuves"][e]
     actions = ep.get("actions", [])
-    res = correction.score(e, actions, _coef(t))
+    res = correction.score(e, actions, _coef(t), ep.get("enonce"))  # enonce : questions tirees
     p = "epreuves.%s." % e
     f = {"_id": t["_id"], "statut": "en_cours", p + "etat": "en_cours",
          p + "actions": {"$size": len(actions)}}

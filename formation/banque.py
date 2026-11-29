@@ -34,6 +34,10 @@ _cache = None
 
 _SECRETS = ("points", "ans", "a", "ok", "pour_moi")
 
+# Questions tirees au hasard pour chaque candidat (29/11 : banque au moins 4 fois plus
+# grande, pour que les candidats ne se passent pas les questions).
+TIRAGE = {"logique": 5, "situations": 3}
+
 
 def charger_voix():
     """Manifeste des voix {cle: {fichier, v, duree_ms, ...}} ; vide sans manifeste."""
@@ -174,7 +178,7 @@ def enonce(epreuve, rng):
         return _sans_secrets(mc)
     if epreuve in ("logique", "situations"):
         questions = []
-        for q in _melange(b[epreuve], rng):
+        for q in rng.sample(b[epreuve], min(TIRAGE[epreuve], len(b[epreuve]))):
             q["choix"] = _melange(q["choix"], rng)
             questions.append(q)
         return _sans_secrets({"questions": questions})

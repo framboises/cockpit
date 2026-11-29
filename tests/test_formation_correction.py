@@ -336,19 +336,34 @@ def test_logique_parfait():
     assert correction.score("logique", _bonnes_logique(), 1.0)["score"] == 100
 
 
+# enonces tires : 5 questions de logique et 3 situations (banque.TIRAGE)
+_POSEES_L = {"questions": [{"id": "l%d" % k} for k in range(1, 6)]}
+_POSEES_S = {"questions": [{"id": "s%d" % k} for k in range(1, 4)]}
+
+
+def test_tirage_aleatoire_et_reponse_non_posee_ignoree():
+    tirages = {tuple(sorted(q["id"] for q in banque.enonce("logique", random.Random(g))["questions"])) for g in range(30)}
+    assert len(tirages) > 20 and all(len(t) == banque.TIRAGE["logique"] for t in tirages)
+    assert len(banque.charger()["logique"]) >= 4 * banque.TIRAGE["logique"]
+    assert len(banque.charger()["situations"]) >= 4 * banque.TIRAGE["situations"]
+    bonne = banque.secrets_par_id("logique")["l20"]["a"]
+    r = correction.score("logique", [{"type": "reponse", "question": "l20", "choix": bonne, "t_ms": 1}], 1.0, _POSEES_L)
+    assert r["score"] == 0 and "action_inconnue" in r["drapeaux"]
+
+
 def test_logique_mixte():
     actions = _bonnes_logique()
     actions[0]["choix"] = "l1c1"
     actions[1]["choix"] = "l2c1"
-    assert correction.score("logique", actions, 1.0)["score"] == 60
+    assert correction.score("logique", actions, 1.0, _POSEES_L)["score"] == 60
 
 
 def test_reponse_hors_delai_logique_ignoree():
     actions = _bonnes_logique()
     actions[4]["t_ms"] = 150001
-    assert correction.score("logique", actions, 1.0)["score"] == 80
+    assert correction.score("logique", actions, 1.0, _POSEES_L)["score"] == 80
     # a coef 1.33 la meme reponse est dans les 2 min 30 x 1.33
-    assert correction.score("logique", actions, 1.33)["score"] == 100
+    assert correction.score("logique", actions, 1.33, _POSEES_L)["score"] == 100
 
 
 # ---------------------------------------------------------------- situations
@@ -366,7 +381,7 @@ def test_situations_mixte():
         {"type": "reponse", "question": "s1", "choix": "s1c2", "t_ms": 1},  # 2
         {"type": "reponse", "question": "s2", "choix": "s2c3", "t_ms": 2},  # 1
     ]
-    assert correction.score("situations", actions, 1.0)["score"] == 50
+    assert correction.score("situations", actions, 1.0, _POSEES_S)["score"] == 50
 
 
 # ---------------------------------------------------------------- generalites
