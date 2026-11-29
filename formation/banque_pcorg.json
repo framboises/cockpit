@@ -1524,15 +1524,15 @@
   },
   {
    "id": "l3",
-   "texte": "Consigne : si la porte Nord est fermée, les véhicules passent par la porte Sud. La porte Sud n'accepte pas les camions. Un camion arrive alors que la porte Nord est fermée. Que faites-vous ?",
+   "texte": "Consigne : si la porte Sud est fermée, les véhicules passent par la porte Nord. La porte Nord n'accepte pas les camions. Un camion arrive alors que la porte Sud est fermée. Que faites-vous ?",
    "choix": [
     {
      "id": "l3c1",
-     "texte": "Je l'envoie à la porte Sud"
+     "texte": "Je l'envoie à la porte Nord"
     },
     {
      "id": "l3c2",
-     "texte": "Je fais rouvrir la porte Nord"
+     "texte": "Je fais rouvrir la porte Sud"
     },
     {
      "id": "l3c3",
@@ -1639,19 +1639,19 @@
   },
   {
    "id": "l8",
-   "texte": "Le parking P1 est plus rempli que le P2. Le P3 est moins rempli que le P2. Quel parking est le moins rempli ?",
+   "texte": "Le parking Ouest est plus rempli que le parking Panorama. Le parking Expo est moins rempli que le parking Panorama. Quel parking est le moins rempli ?",
    "choix": [
     {
      "id": "l8c1",
-     "texte": "P1"
+     "texte": "Ouest"
     },
     {
      "id": "l8c2",
-     "texte": "P2"
+     "texte": "Panorama"
     },
     {
      "id": "l8c3",
-     "texte": "P3"
+     "texte": "Expo"
     },
     {
      "id": "l8c4",
@@ -1662,15 +1662,15 @@
   },
   {
    "id": "l9",
-   "texte": "Un badge OR donne accès au paddock et aux tribunes. Un badge ROUGE donne accès aux tribunes seulement. Une personne avec un badge ROUGE demande à entrer au paddock. Que faites-vous ?",
+   "texte": "Un badge indique les numéros des zones où son porteur peut entrer (1 tribunes, 4 support paddock, 5 paddock…). Une personne dont le badge indique les zones 1 et 4 demande à entrer au paddock. Que faites-vous ?",
    "choix": [
     {
      "id": "l9c1",
-     "texte": "Je la laisse entrer : elle a un badge"
+     "texte": "Je la laisse entrer : la zone 4 est juste à côté du paddock"
     },
     {
      "id": "l9c2",
-     "texte": "Je refuse poliment et je lui indique l'accès aux tribunes"
+     "texte": "Je refuse poliment et je lui indique les accès de ses zones 1 et 4"
     },
     {
      "id": "l9c3",
@@ -1992,7 +1992,7 @@
   },
   {
    "id": "s3",
-   "texte": "6 h, ouverture des portes : deux appels en même temps. Une personne demande l'heure du warm-up, une autre signale un enfant seul qui pleure près d'une sortie.",
+   "texte": "Ouverture des portes, deux appels en même temps : une personne demande l'heure du concert, une autre signale un enfant seul qui pleure près d'une sortie.",
    "choix": [
     {
      "id": "s3c1",
@@ -2001,12 +2001,12 @@
     },
     {
      "id": "s3c2",
-     "texte": "Vous prenez l'enfant en premier et vous faites patienter la demande d'horaire.",
+     "texte": "Vous prenez l'enfant en premier et vous faites patienter la demande d'heure du concert.",
      "points": 2
     },
     {
      "id": "s3c3",
-     "texte": "Vous répondez vite à l'horaire pour vous libérer, puis l'enfant.",
+     "texte": "Vous donnez vite l'heure du concert pour vous libérer, puis vous prenez l'enfant.",
      "points": 1
     },
     {
