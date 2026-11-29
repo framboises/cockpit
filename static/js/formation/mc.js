@@ -43,7 +43,7 @@
           "<label>Heure (hh:mm)<input name=\"heure\" inputmode=\"numeric\" placeholder=\"00:00\" maxlength=\"5\"></label>" +
           "<label>Appelant<select name=\"moyen\">" + options(enonce.moyens) + "</select></label></form>" +
           "<details class=\"rules\" open><summary>Catégories de la main courante</summary>" + cats + "</details>" +
-          "<div class=\"row actions\"><button class=\"btn\" type=\"button\">Enregistrer la fiche</button></div>" +
+          "<div class=\"row actions\">" + F.btn("", "", "enregistrer", "Enregistrer la fiche") + "</div>" +
           "<p class=\"enreg\" role=\"status\"></p>";
         var ty = el.querySelector(".ty"), form = el.querySelector("form");
         F.voix.jouer(m.audio);  // le message est dit pendant qu'il s'affiche

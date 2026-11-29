@@ -38,6 +38,7 @@ def test_prononciation():
     assert formation_voix.dit("Le PC de l'ACO") == "Le PC de l'A, C, O"
     assert formation_voix.dit("emplacement H40 à 22 h 41") == "emplacement H 40 à 22 heures 41"
     assert formation_voix.dit("Placiers du Houx") == "Placiers du Hou"
+    assert formation_voix.dit("parking P7G, Paddock CIK") == "parking P 7 G, Paddock C, I, K"
 
 
 def test_enonces_portent_les_voix():

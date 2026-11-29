@@ -114,6 +114,7 @@ def dit(texte):
     heures en toutes lettres."""
     t = re.sub(r"\bACO\b", "A, C, O", texte)  # sigle dit lettre par lettre (consigne du 29/11)
     t = t.replace("du Houx", "du Hou")  # houx se dit « ou », jamais « hô »
+    t = t.replace("P7G", "P 7 G").replace("CIK", "C, I, K")  # sigles dits lettre par lettre
     t = re.sub(r"\b([A-Z])(\d+)\b", r"\1 \2", t)
     t = re.sub(r"\b(\d{1,2}) h (\d{2})\b", r"\1 heures \2", t)
     return t

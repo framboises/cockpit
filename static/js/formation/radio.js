@@ -15,7 +15,7 @@
   var PREMIER = 800, CADENCE = 8000, CADENCE_PRIO = 6400, SEUIL_PRIO = 2000, MARGE_VOIX = 1500;
   // Meme liste que radio_secteur de formation/banque_pcorg.json.
   var POSTES_FIXES = "Placiers du Houx, Camping du Houx, Porte Est";
-  var LIEUX = "Camping du Houx (allées H), Porte Est, parkings P4 et P5, rue des Sapins";
+  var LIEUX = "Camping du Houx (allées H), Porte Est, parking P7G, Paddock CIK, chemin aux Bœufs";
 
   function horaires(messages) {
     var t = PREMIER, out = [];
@@ -54,7 +54,7 @@
     el.innerHTML = "<div class=\"radio\"><div class=\"radio-top\"><span>CANAL SUD-EST · VOUS : PC ORG</span>" +
       "<div class=\"wave\" aria-hidden=\"true\">" + new Array(15).join("<i></i>") + "</div></div>" +
       "<div class=\"live\" aria-live=\"polite\">Écoute du canal…</div>" +
-      "<button class=\"take\" type=\"button\">Je prends</button>" +
+      "<button class=\"take\" type=\"button\">" + F.ico("radio") + "<span>Je prends</span></button>" +
       "<p class=\"rappel\">Pour vous : " + POSTES_FIXES + " ; Patrouille, Tango ou Moto si le lieu est au Sud-Est (" +
       LIEUX + ").</p><ul class=\"log\"></ul></div>";
     var wave = el.querySelector(".wave"), live = el.querySelector(".live");
@@ -138,13 +138,13 @@
     var contenu = null, groupe = null;
     el.innerHTML = "<div class=\"entrainement\"><h3>Entraînement</h3><p>Deux messages pour vous exercer. " +
       "Rien n'est enregistré : vous pouvez recommencer autant de fois que vous le souhaitez.</p>" +
-      "<div class=\"row\"><button class=\"btn ghost\" type=\"button\">Lancer l'entraînement</button></div>" +
+      "<div class=\"row\">" + F.btn("", "ghost", "entrainement", "Lancer l'entraînement") + "</div>" +
       "<div class=\"zone\"></div></div>";
     var bouton = el.querySelector("button"), zone = el.querySelector(".zone");
     var lancer = function () {
       if (groupe) groupe.stop();
       groupe = F.groupe();
-      bouton.textContent = "Recommencer l'entraînement";
+      F.libelle(bouton, "raz", "Recommencer l'entraînement");
       canal(zone, contenu, coef, {t0: performance.now(), groupe: groupe, envoyer: null, fin: function () {
         var p = document.createElement("p");
         p.className = "enreg";

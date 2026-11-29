@@ -64,13 +64,13 @@
   },
   {
    "id": "r11",
-   "texte": "PC Org de Tango 2, parlez. Panne d'éclairage rue des Sapins, je prends en charge.",
+   "texte": "PC Org de Tango 2, parlez. Panne d'éclairage chemin aux Bœufs, je prends en charge.",
    "pour_moi": true,
    "priorite": false
   },
   {
    "id": "r12",
-   "texte": "PC Org de Patrouille 3, parlez. Personne en état d'ivresse au parking P4, je reste avec elle.",
+   "texte": "PC Org de Patrouille 3, parlez. Personne en état d'ivresse au parking P7G, je reste avec elle.",
    "pour_moi": true,
    "priorite": false
   },
@@ -1676,7 +1676,7 @@
   "radio": [
    {
     "id": "e01",
-    "texte": "PC Org de Patrouille 4, parlez. Arrivée au parking P5, rien à signaler.",
+    "texte": "PC Org de Patrouille 4, parlez. Arrivée au Paddock CIK, rien à signaler.",
     "pour_moi": true,
     "priorite": false
    },
@@ -1713,8 +1713,9 @@
   "lieux": [
    "Camping du Houx (allées H)",
    "Porte Est",
-   "parkings P4 et P5",
-   "rue des Sapins"
+   "parking P7G",
+   "Paddock CIK",
+   "chemin aux Bœufs"
   ]
  }
 }

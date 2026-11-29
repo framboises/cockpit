@@ -67,6 +67,39 @@
     setTimeout(function () { d.remove(); }, 2400);
   };
 
+  // ------------------------------------------------------------ icones
+  // Pictogrammes des boutons (traces Lucide, licence ISC), dessines en ligne : aucune ressource tierce.
+  var ICONES = {
+    suivant: '<path d="M5 12h14"/><path d="m12 5 7 7-7 7"/>',
+    retour: '<path d="m12 19-7-7 7-7"/><path d="M19 12H5"/>',
+    son: '<path d="M11 4.7a.7.7 0 0 0-1.2-.5L6.4 7.6A1.4 1.4 0 0 1 5.4 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.4a1.4 1.4 0 0 1 1 .4l3.4 3.4a.7.7 0 0 0 1.2-.5z"/><path d="M16 9a5 5 0 0 1 0 6"/><path d="M19.4 18.4a9 9 0 0 0 0-12.8"/>',
+    muet: '<path d="M11 4.7a.7.7 0 0 0-1.2-.5L6.4 7.6A1.4 1.4 0 0 1 5.4 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.4a1.4 1.4 0 0 1 1 .4l3.4 3.4a.7.7 0 0 0 1.2-.5z"/><path d="m22 9-6 6"/><path d="m16 9 6 6"/>',
+    jouer: '<path d="M6 3.5v17a.5.5 0 0 0 .8.4l13-8.5a.5.5 0 0 0 0-.8l-13-8.5a.5.5 0 0 0-.8.4z"/>',
+    ok: '<path d="M20 6 9 17l-5-5"/>',
+    non: '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
+    reessayer: '<path d="M21 12a9 9 0 1 1-9-9c2.5 0 4.8 1 6.5 2.8L21 8"/><path d="M21 3v5h-5"/>',
+    raz: '<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/>',
+    enregistrer: '<path d="M15.2 3a2 2 0 0 1 1.4.6l3.8 3.8a2 2 0 0 1 .6 1.4V19a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/><path d="M17 21v-7a1 1 0 0 0-1-1H8a1 1 0 0 0-1 1v7"/><path d="M7 3v4a1 1 0 0 0 1 1h7"/>',
+    passer: '<path d="m5 4 10 8-10 8z"/><path d="M19 5v14"/>',
+    entrer: '<path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4"/><path d="m10 17 5-5-5-5"/><path d="M15 12H3"/>',
+    refuser: '<circle cx="12" cy="12" r="10"/><path d="m4.9 4.9 14.2 14.2"/>',
+    radio: '<path d="M4.9 19.1C1 15.2 1 8.8 4.9 4.9"/><path d="M7.8 16.2c-2.3-2.3-2.3-6.1 0-8.5"/><circle cx="12" cy="12" r="2"/><path d="M16.2 7.8c2.3 2.3 2.3 6.1 0 8.5"/><path d="M19.1 4.9C23 8.8 23 15.1 19.1 19"/>',
+    entrainement: '<circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/>'
+  };
+  F.ico = function (nom) {
+    return "<svg class=\"ico\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" " +
+      "stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\" focusable=\"false\">" + (ICONES[nom] || "") + "</svg>";
+  };
+  // Libelle d'un bouton avec son pictogramme (le texte reste le nom accessible).
+  F.libelle = function (bouton, nom, texte) {
+    bouton.innerHTML = F.ico(nom) + "<span>" + F.esc(texte) + "</span>";
+  };
+  function btn(id, cls, nom, texte) {
+    return "<button class=\"btn" + (cls ? " " + cls : "") + "\" type=\"button\"" + (id ? " id=\"" + id + "\"" : "") + ">" +
+      F.ico(nom) + "<span>" + texte + "</span></button>";
+  }
+  F.btn = btn;
+
   // ------------------------------------------------------------ son
 
   var actx = null;
@@ -513,7 +546,7 @@
     html += "</ol>";
     if (compteTest()) {
       html += "<p class=\"compte-test\">Compte test : cliquez sur une épreuve pour y aller.</p>" +
-        "<button type=\"button\" class=\"btn ghost raz\" id=\"f-raz\">Remise à zéro</button>";
+        btn("f-raz", "ghost raz", "raz", "Remise à zéro");
     }
     nav.innerHTML = html;
     if (compteTest() && !nav.dataset.ecoute) {
@@ -557,6 +590,7 @@
     var aide = id === "brief" || EPREUVES.indexOf(id) >= 0 ? QUI_FAIT_QUOI : "";
     stage.innerHTML = "<div id=\"f-tete\"></div>" + aide + "<div id=\"f-corps\"></div>";
     window.scrollTo(0, 0);
+    stage.scrollTop = 0;  // ecran ajuste a la fenetre : c'est le bloc principal qui defile
     return document.getElementById("f-corps");
   }
 
@@ -637,7 +671,7 @@
       var corps = ecran(courant || "brief");
       F.entete("");
       corps.innerHTML = "<p>Impossible de joindre le serveur.</p><div class=\"row actions\">" +
-        "<button class=\"btn\" type=\"button\" id=\"f-reessai\">Réessayer</button></div>";
+        btn("f-reessai", "", "reessayer", "Réessayer") + "</div>";
       document.getElementById("f-reessai").onclick = rafraichir;
     });
   }
@@ -672,7 +706,7 @@
       "<label class=\"accord\"><input type=\"checkbox\" id=\"f-accord\"><span>J'ai compris que je ne peux " +
       "passer ce test qu'une seule fois. Je le fais seul, sur un ordinateur, dans un endroit calme, et j'ai " +
       "devant moi environ 25 minutes sans interruption.</span></label>" +
-      "<div class=\"row\"><button class=\"btn big\" type=\"button\" id=\"f-commencer\" disabled>Commencer</button></div>" +
+      "<div class=\"row actions\">" + btn("f-commencer", "big", "suivant", "Commencer").replace("type=\"button\"", "type=\"button\" disabled") + "</div>" +
       "<div id=\"f-confirmer\"></div><p class=\"erreur\" id=\"f-erreur\" role=\"alert\"></p>";
     var accord = document.getElementById("f-accord");
     var bouton = document.getElementById("f-commencer");
@@ -687,8 +721,7 @@
       zone.innerHTML = "<div class=\"confirmer\" role=\"alertdialog\" aria-labelledby=\"f-conf-t\">" +
         "<p id=\"f-conf-t\"><b>Le test démarre maintenant et ne pourra pas être recommencé.</b> " +
         "Vous êtes prêt ?</p><div class=\"row\">" +
-        "<button class=\"btn\" type=\"button\" id=\"f-oui\">Oui, je commence</button>" +
-        "<button class=\"btn ghost\" type=\"button\" id=\"f-non\">Pas encore</button></div></div>";
+        btn("f-oui", "", "ok", "Oui, je commence") + btn("f-non", "ghost", "non", "Pas encore") + "</div></div>";
       var oui = document.getElementById("f-oui");
       oui.focus();
       document.getElementById("f-non").onclick = function () { zone.innerHTML = ""; bouton.focus(); };
@@ -731,14 +764,14 @@
       "avant.</li>" +
       "<li>Le test est parlé : vérifiez votre son maintenant. Le texte s'affiche aussi à l'écran ; le bouton " +
       "« Son » en haut de l'écran coupe les voix.</li></ul></div>" +
-      "<div class=\"row\"><button class=\"btn ghost\" type=\"button\" id=\"f-essai-son\">Tester le son</button>" +
-      "<span class=\"enreg\" id=\"f-essai-texte\" role=\"status\"></span></div>" +
-      "<div class=\"row\"><button class=\"btn big\" type=\"button\" id=\"f-poste\">Prendre mon poste</button></div>";
+      "<div class=\"row actions\">" + btn("f-essai-son", "ghost", "son", "Tester le son") +
+      btn("f-poste", "big", "suivant", "Prendre mon poste") +
+      "<span class=\"enreg essai-texte\" id=\"f-essai-texte\" role=\"status\"></span></div>";
     document.getElementById("f-essai-son").onclick = function () {
       if (!F.son.actif) {
         F.son.actif = true;
         var b = document.getElementById("f-son");
-        if (b) b.setAttribute("aria-pressed", "true");
+        if (b) { b.setAttribute("aria-pressed", "true"); F.libelle(b, "son", "Son"); }
       }
       F.voix.jouer("essai.mp3");
       document.getElementById("f-essai-texte").textContent =
@@ -769,7 +802,7 @@
       // Module absent (script non charge) : l'epreuve est ouverte puis close sans action.
       corps.innerHTML = avis + "<div class=\"rules\"><h3>Épreuve indisponible</h3><p>Cette épreuve n'est pas " +
         "disponible pour le moment. Cliquez sur « Continuer » pour passer à la suivante.</p></div>" +
-        "<div class=\"row actions\"><button class=\"btn\" type=\"button\" id=\"f-go\">Continuer</button></div>" +
+        "<div class=\"row actions\">" + btn("f-go", "", "suivant", "Continuer") + "</div>" +
         "<p class=\"erreur\" id=\"f-erreur\" role=\"alert\"></p>";
       document.getElementById("f-go").onclick = function () { demarrer(id, null); };
       focaliserTitre();
@@ -785,7 +818,7 @@
     });
     var row = document.createElement("div");
     row.className = "row actions";
-    row.innerHTML = "<button class=\"btn big\" type=\"button\" id=\"f-go\">Commencer l'épreuve</button>";
+    row.innerHTML = btn("f-go", "big", "jouer", "Commencer l'épreuve");
     corps.appendChild(row);
     var err = document.createElement("p");
     err.className = "erreur";
@@ -804,7 +837,7 @@
     var b = document.createElement("button");
     b.type = "button";
     b.className = "btn ghost";
-    b.textContent = "Passer cette épreuve (compte test)";
+    F.libelle(b, "passer", "Passer cette épreuve (compte test)");
     b.onclick = function () {
       b.disabled = true;
       F.api("/api/epreuve/" + id + "/passer", {}).then(function (r) {
@@ -820,7 +853,7 @@
     essai = essai || 0;
     var bouton = document.getElementById("f-go");
     var err = document.getElementById("f-erreur");
-    if (bouton) { bouton.disabled = true; bouton.textContent = "Démarrage…"; }
+    if (bouton) { bouton.disabled = true; F.libelle(bouton, mod ? "jouer" : "suivant", "Démarrage…"); }
     F.api("/api/epreuve/" + id + "/debut", {}).then(function (r) {
       if (perdue) return;
       if (r.status === 200 && r.data && r.data.ok) {
@@ -856,7 +889,7 @@
         setTimeout(function () { demarrer(id, mod, essai + 1); }, attente(essai));
         return;
       }
-      if (bouton) { bouton.disabled = false; bouton.textContent = mod ? "Commencer l'épreuve" : "Continuer"; }
+      if (bouton) { bouton.disabled = false; F.libelle(bouton, mod ? "jouer" : "suivant", mod ? "Commencer l'épreuve" : "Continuer"); }
       if (err) err.textContent = "Service momentanément indisponible, réessayez dans un instant.";
     });
   }
@@ -889,7 +922,7 @@
       if (!corps) return;
       corps.innerHTML = "<div class=\"result\"><p>La fin de l'épreuve n'a pas pu être enregistrée. Vérifiez " +
         "votre connexion puis réessayez.</p><div class=\"row\" style=\"justify-content:center\">" +
-        "<button class=\"btn\" type=\"button\" id=\"f-reessai\">Réessayer</button></div></div>";
+        btn("f-reessai", "", "reessayer", "Réessayer") + "</div></div>";
       document.getElementById("f-reessai").onclick = function () { envoyerFin(id, 0); };
     });
   }
@@ -900,8 +933,8 @@
     var suivante = etat.statut === "en_cours" && etat.epreuve_courante ? etat.epreuve_courante : "fin";
     var g = etape(suivante);
     corps.innerHTML = "<div class=\"result\"><p class=\"fort\">Vos réponses ont été enregistrées.</p>" +
-      "<div class=\"row\" style=\"justify-content:center\"><button class=\"btn\" type=\"button\" id=\"f-suite\">" +
-      F.esc(g.h + " · " + g.t) + "</button></div></div>";
+      "<div class=\"row\" style=\"justify-content:center\">" + btn("f-suite", "big", "suivant", F.esc(g.h + " · " + g.t)) +
+      "</div></div>";
     var b = document.getElementById("f-suite");
     b.onclick = function () { aller(etat); };
     b.focus();
@@ -933,7 +966,7 @@
       "<div class=\"result\"><p class=\"fort\">Votre session a été ouverte ailleurs ou a expiré.</p>" +
       "<p>Si le test est ouvert dans un autre onglet ou un autre navigateur, c'est là qu'il continue.</p>" +
       "<div class=\"row\" style=\"justify-content:center\"><a class=\"btn\" href=\"" + F.esc(BASE) + "\">" +
-      "Revenir à l'accueil</a></div></div>";
+      F.ico("retour") + "<span>Revenir à l'accueil</span></a></div></div>";
     focaliserTitre();
   }
 
@@ -943,9 +976,11 @@
     var son = document.getElementById("f-son");
     if (son) {
       son.setAttribute("aria-pressed", String(F.son.actif));
+      F.libelle(son, F.son.actif ? "son" : "muet", "Son");
       son.onclick = function () {
         F.son.actif = !F.son.actif;
         son.setAttribute("aria-pressed", String(F.son.actif));
+        F.libelle(son, F.son.actif ? "son" : "muet", "Son");
         if (F.son.actif) F.son.chirp(); else F.voix.couper();
       };
     }

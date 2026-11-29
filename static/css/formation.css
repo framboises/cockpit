@@ -135,9 +135,16 @@ body::after{content:"";position:fixed;right:0;bottom:0;z-index:-1;pointer-events
 .btn:disabled{opacity:.45}
 .btn.ghost{background:transparent;border:2px solid var(--navy);color:var(--navy)}
 .btn.ghost:hover:not(:disabled){background:var(--navy);border-color:var(--navy);color:#fff}
-.btn.big{font-size:1.1rem;padding:13px 26px}
-.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
-.row.actions{margin-top:14px}
+.btn.big{font-size:1.02rem;padding:11px 22px}
+.btn,.take,.chip,.gatebtns .choice{display:inline-flex;align-items:center;justify-content:center;gap:8px}
+.ico{width:18px;height:18px;flex:none}
+.btn.big .ico{width:19px;height:19px}
+.chip .ico{width:15px;height:15px}
+.take .ico{width:22px;height:22px}
+.row{display:flex;gap:10px 12px;flex-wrap:wrap;align-items:center}
+/* Barre d'actions : boutons cote a cote, separes du contenu par un filet */
+.row.actions{margin-top:18px;padding-top:16px;border-top:1px solid var(--line)}
+.row.actions .essai-texte{flex:1 1 220px;margin:0}
 .msg{background:var(--surface);border:1px solid var(--line);border-left:4px solid var(--blue);border-radius:6px;padding:13px 15px;font-size:1.05rem;margin:10px 0}
 .msg .from{font-family:var(--mono);font-size:.74rem;color:var(--muted);display:block;margin-bottom:3px}
 .choices{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-top:10px}
@@ -312,4 +319,26 @@ body::after{content:"";position:fixed;right:0;bottom:0;z-index:-1;pointer-events
   .stage h2{font-size:1.35rem}
   body::after{width:62vw;opacity:.55}
 }
+/* Ecran ajuste a la hauteur de la fenetre (demande du 29/11) : la page ne defile
+   jamais ; seuls le bloc principal (et le deroule s'il deborde) defilent. En
+   dessous de 900 x 540 px (telephone, fort zoom), defilement normal de la page. */
+@media (min-width:900px) and (min-height:540px){
+  html,body{height:100%}
+  body{height:100vh;height:100dvh;display:flex;flex-direction:column;overflow:hidden;padding-bottom:0}
+  .bar{flex:none}
+  body > .wrap{flex:1 1 auto;min-height:0;width:100%;box-sizing:border-box;display:flex;flex-direction:column;padding-bottom:16px}
+  .layout{flex:1 1 auto;min-height:0;margin-top:16px;align-items:stretch;grid-template-rows:minmax(0,1fr)}
+  .nav{min-height:0;overflow-y:auto}
+  .stage{min-height:0;overflow-y:auto;overscroll-behavior:contain;scrollbar-gutter:stable}
+  /* titre et compte a rebours de l'epreuve restent visibles quand le bloc defile */
+  /* barre d'actions toujours visible en bas du bloc qui defile */
+  .stage .row.actions{position:sticky;bottom:-24px;z-index:3;background:var(--card);margin-bottom:-24px;padding-bottom:20px}
+  #f-tete{position:sticky;top:-24px;z-index:3;background:var(--card);margin:-24px -24px 0;padding:24px 24px 4px}
+  .accueil{flex:1 1 auto;min-height:0;width:100%;box-sizing:border-box;margin:16px auto 0;overflow-y:auto;overscroll-behavior:contain}
+}
+@media (min-width:900px) and (max-width:1080px) and (min-height:540px){
+  .layout{grid-template-rows:auto minmax(0,1fr)}
+  .nav{overflow:visible}
+}
+
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}

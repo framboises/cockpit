@@ -79,7 +79,7 @@ def test_radio_indicatif_pc_org():
     porte sur un lieu du secteur Sud-Est."""
     b = banque.charger()
     sect = b["radio_secteur"]
-    lieux = ("Porte Est", "allée H", "emplacement H", "P4", "P5", "rue des Sapins")
+    lieux = ("Porte Est", "allée H", "emplacement H", "P7G", "Paddock CIK", "chemin aux Bœufs")
     for m in b["radio"] + b["entrainement"]["radio"]:
         t = m["texte"].replace("PRIORITÉ, PRIORITÉ. ", "")
         appele, reste = t.split(" de ", 1)

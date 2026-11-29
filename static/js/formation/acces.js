@@ -47,8 +47,8 @@
         el.innerHTML = "<div class=\"gate\"><div class=\"badge\" tabindex=\"-1\" aria-live=\"polite\"><div class=\"band\"></div><div class=\"num\"></div>" +
           "<div class=\"meta\">Valable jusqu'à <b style=\"color:var(--fg)\" class=\"until\"></b></div></div>" +
           "<div>" + texteRegle + "<div class=\"gatebtns\">" +
-          "<button class=\"choice ok\" type=\"button\">Laisser entrer</button>" +
-          "<button class=\"choice no\" type=\"button\">Refuser</button></div>" +
+          "<button class=\"choice ok\" type=\"button\">" + F.ico("entrer") + "<span>Laisser entrer</span></button>" +
+          "<button class=\"choice no\" type=\"button\">" + F.ico("refuser") + "<span>Refuser</span></button></div>" +
           "<p class=\"enreg\" role=\"status\"></p></div></div>";
         var band = el.querySelector(".band");
         band.style.background = /^#[0-9A-Fa-f]{6}$/.test(b.bg || "") ? b.bg : "#444";

@@ -681,13 +681,13 @@
     var contenu = null, groupe = null;
     el.innerHTML = "<div class=\"entrainement\"><h3>Entraînement</h3><p>Un incident pour vous exercer. " +
       "Rien n'est enregistré : vous pouvez recommencer autant de fois que vous le souhaitez.</p>" +
-      "<div class=\"row\"><button class=\"btn ghost\" type=\"button\">Lancer l'entraînement</button></div>" +
+      "<div class=\"row\">" + F.btn("", "ghost", "entrainement", "Lancer l'entraînement") + "</div>" +
       "<div class=\"zone-jeu\"></div></div>";
     var bouton = el.querySelector("button"), zone = el.querySelector(".zone-jeu");
     var lancer = function () {
       if (groupe) groupe.stop();
       var g = groupe = F.groupe();
-      bouton.textContent = "Recommencer l'entraînement";
+      F.libelle(bouton, "raz", "Recommencer l'entraînement");
       partie(zone, contenu, coef, {t0: performance.now(), groupe: g, envoyer: null, fin: function () {
         g.stop();  // fin de l'entrainement : plus de minuteurs ni d'ecouteurs (clavier compris)
         var p = noeud("p", "enreg", "Entraînement terminé. Vous pouvez le recommencer ou commencer l'épreuve.");
