@@ -80,6 +80,10 @@ Decision du 29/11 (remplace celles des 22 et 23/11 ; dans les textes candidat, t
 
 Rappel **Qui fait quoi** (`QUI_FAIT_QUOI` de `core.js`) en haut de la prise de poste et de chaque epreuve : Patrouille, Tango, Secours, Moto, postes fixes du Sud-Est, postes d'autres secteurs. Un nouvel indicatif dans la banque doit y figurer.
 
+### Valides d'office (29/11)
+
+`dispense: true` (+ `dispense_le`) : candidat dispense du test, direct en formation (anciens operateurs). Admin : liste d'e-mails collee (`POST /api/formation/admin/candidats/dispense`, separateurs libres, fictifs exclus ; rend valides / deja / inconnus) ou case dans la fiche (`/candidat/<id>/dispense`). Exclu de la campagne (`mailer._candidats_cibles`), connexion refusee avec un message dedie (403 `fenetre: "dispense"`), colonne `valide_d_office` des exports.
+
 ### Mobiles illisibles (29/11)
 
 L'import garde un candidat dont le mobile est illisible (il recoit l'e-mail) : `mobile_douteux: true`, `tel: null`, `tel_saisi` (saisie brute, 40 car.), `tel4` = 4 derniers chiffres saisis s'il y en a au moins 4 (une faute de frappe porte en general sur un chiffre en trop ou manquant au milieu), sinon `null` (connexion impossible). Rapport d'import : `mobiles_douteux`. Liste : etiquette « mobile a verifier » ; fiche : saisie d'origine et bouton « Corriger le mobile » (`POST /api/formation/admin/candidat/<id>/mobile`, journal `mobile_corrige`, `mobile_corrige: true`) : un reimport n'ecrase jamais un mobile corrige (`importer._CHAMPS_MOBILE`). L'e-mail et le message d'erreur de connexion invitent a repondre avec son numero de mobile.

@@ -137,6 +137,15 @@ def test_email_bloque_par_un_tiers_candidat_passe_depuis_son_ip(app, db):
     assert "formation_session" in (r.headers.get("Set-Cookie") or "")
 
 
+def test_candidat_valide_d_office_ne_passe_pas_le_test(app, db):
+    c = _candidat(db)
+    db["candidats"].update_one({"_id": c["_id"]}, {"$set": {"dispense": True}})
+    r = Client(app).connexion()
+    assert r.status_code == 403 and r.get_json()["fenetre"] == "dispense"
+    assert "formation" in r.get_json()["message"]
+    assert "formation_session" not in (r.headers.get("Set-Cookie") or "")
+
+
 def test_blocage_apres_5_echecs_ip(app, db):
     _candidat(db)
     c = Client(app, ip="10.0.3.3")

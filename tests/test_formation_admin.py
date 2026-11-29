@@ -21,7 +21,7 @@ from pymongo.errors import PyMongoError
 from formation import acces, store
 
 EN_TETE = (["forms_id", "nom", "prenom", "email", "statut", "debut", "duree_s"]
-           + store.EPREUVES + ["global", "amenagement", "reprises", "drapeaux"])
+           + store.EPREUVES + ["global", "amenagement", "reprises", "drapeaux", "valide_d_office"])
 
 
 @pytest.fixture(autouse=True)
@@ -347,6 +347,31 @@ def test_corriger_le_mobile_csrf_et_inconnu(env):
     assert env.client.post("/api/formation/admin/candidat/%s/mobile" % a, json={"tel": "0612345678"}).status_code == 400
     r = _post(env.client, "/api/formation/admin/candidat/%s/mobile" % ObjectId(), {"tel": "0612345678"})
     assert r.status_code == 404
+
+
+def test_valider_d_office_une_liste(env):
+    a = _cand(env.db, "a@x.fr")
+    _cand(env.db, "b@x.fr", forms_id=2)
+    f = _cand(env.db, "fictif@x.fr", fictif=True, forms_id=3)
+    texte = "Destinataires : A@X.fr; <b@x.fr>, inconnu@y.fr fictif@x.fr\n"
+    r = _post(env.client, "/api/formation/admin/candidats/dispense", {"emails": texte})
+    assert r.status_code == 200
+    assert r.get_json() == {"ok": True, "valides": ["a@x.fr", "b@x.fr"], "deja": [],
+                            "inconnus": ["fictif@x.fr", "inconnu@y.fr"]}
+    r = _post(env.client, "/api/formation/admin/candidats/dispense", {"emails": "a@x.fr"})
+    assert r.get_json()["deja"] == ["a@x.fr"]
+    lignes = {l["email"]: l for l in env.client.get("/api/formation/admin/candidats").get_json()["candidats"]}
+    assert lignes["a@x.fr"]["dispense"] is True
+    # exclus de la campagne d'invitations
+    from formation import mailer
+    assert mailer.compter(env.db, "non_invites") == 0
+    # annulation depuis la fiche
+    r = _post(env.client, "/api/formation/admin/candidat/%s/dispense" % a, {"actif": False})
+    assert r.get_json() == {"ok": True, "dispense": False}
+    assert mailer.compter(env.db, "non_invites") == 1
+    assert env.db["journal_admin"].count_documents({"action": {"$in": ["dispense_lot", "dispense"]}}) == 3
+    assert _post(env.client, "/api/formation/admin/candidats/dispense", {"emails": "  "}).status_code == 400
+    assert env.client.post("/api/formation/admin/candidats/dispense", json={"emails": "a@x.fr"}).status_code == 400
 
 
 # --- Statistiques et exports --------------------------------------------------------

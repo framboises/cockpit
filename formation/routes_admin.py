@@ -30,7 +30,7 @@ _PARIS = ZoneInfo("Europe/Paris")
 STATUTS = ("non_commence", "en_cours", "terminee", "interrompue")
 PURGE_RAPPEL = date(2027, 1, 23)
 EXPORT_COLONNES = (["forms_id", "nom", "prenom", "email", "statut", "debut", "duree_s"]
-                   + store.EPREUVES + ["global", "amenagement", "reprises", "drapeaux"])
+                   + store.EPREUVES + ["global", "amenagement", "reprises", "drapeaux", "valide_d_office"])
 _ADRESSE = re.compile(r"[^@\s,;<>\"]+@[^@\s,;<>\"]+\.[^@\s,;<>\"]+")
 
 
@@ -163,7 +163,7 @@ def _lignes(db, fictifs=False):
         ligne = {"id": cid, "forms_id": c.get("forms_id"), "nom": c.get("nom") or "",
                  "prenom": c.get("prenom") or "", "email": c.get("email") or "",
                  "amenagement": c.get("amenagement") is True, "fictif": c.get("fictif") is True,
-                 "mobile_douteux": c.get("mobile_douteux") is True,
+                 "mobile_douteux": c.get("mobile_douteux") is True, "dispense": c.get("dispense") is True,
                  "statut": "non_commence", "debut": None, "duree_s": None, "coef": None,
                  "scores": {e: None for e in store.EPREUVES}, "global": None, "reprises": 0,
                  "drapeaux": [], "dernier_envoi": envois.get(cid)}
@@ -226,7 +226,7 @@ def api_tentative(candidat_id):
                                {"type": 1, "statut": 1, "cree_le": 1, "envoye_le": 1, "erreur": 1})
     cand = {k: c.get(k) for k in ("forms_id", "nom", "prenom", "email", "amenagement", "fictif",
                                   "forms_repondu_le", "importe_le", "tel", "tel_saisi",
-                                  "mobile_douteux", "mobile_corrige")}
+                                  "mobile_douteux", "mobile_corrige", "dispense", "dispense_le")}
     cand["id"] = candidat_id
     return jsonify({
         "ok": True, "candidat": _serial(cand),
@@ -275,6 +275,52 @@ def api_corriger_mobile(candidat_id):
         "tel": tel, "tel4": tel[-4:], "mobile_douteux": False, "mobile_corrige": True}})
     store.journal(db, "mobile_corrige", _auteur(), candidat_id=candidat_id, tel4=tel[-4:])
     return jsonify({"ok": True, "tel": tel})
+
+
+@formation_admin_bp.post("/api/formation/admin/candidats/dispense")
+@_role_required("admin")
+def api_dispense_lot():
+    """Validation d'office d'une liste d'e-mails (colles depuis un mail : separateurs
+    libres) : dispense du test, direct en formation, exclus de la campagne."""
+    import re
+    from formation.normalise import normaliser_email
+    brut = _json().get("emails")
+    if isinstance(brut, list):
+        brut = " ".join(str(x) for x in brut)
+    if not isinstance(brut, str) or not brut.strip():
+        return jsonify({"ok": False, "error": "emails_vides"}), 400
+    trouves = re.findall(r"[^\s,;<>()\"']+@[^\s,;<>()\"']+", brut[:100000])
+    emails = sorted({e for e in (normaliser_email(x.strip(".")) for x in trouves) if e})
+    db = store.get_db()
+    now = _maintenant()
+    valides, deja, inconnus = [], [], []
+    for e in emails:
+        c = db["candidats"].find_one({"campagne": store.CAMPAGNE, "email": e, "fictif": {"$ne": True}})
+        if c is None:
+            inconnus.append(e)
+        elif c.get("dispense") is True:
+            deja.append(e)
+        else:
+            db["candidats"].update_one({"_id": c["_id"]}, {"$set": {"dispense": True, "dispense_le": now}})
+            valides.append(e)
+    store.journal(db, "dispense_lot", _auteur(), valides=len(valides), deja=len(deja), inconnus=len(inconnus))
+    return jsonify({"ok": True, "valides": valides, "deja": deja, "inconnus": inconnus})
+
+
+@formation_admin_bp.post("/api/formation/admin/candidat/<candidat_id>/dispense")
+@_role_required("admin")
+def api_dispense(candidat_id):
+    actif = _json().get("actif")
+    if not isinstance(actif, bool):
+        return jsonify({"ok": False, "error": "actif_invalide"}), 400
+    db = store.get_db()
+    oid = _oid(candidat_id)
+    c = db["candidats"].find_one({"_id": oid, "campagne": store.CAMPAGNE}) if oid else None
+    if c is None:
+        return jsonify({"ok": False, "error": "candidat_introuvable"}), 404
+    db["candidats"].update_one({"_id": oid}, {"$set": {"dispense": actif, "dispense_le": _maintenant() if actif else None}})
+    store.journal(db, "dispense", _auteur(), candidat_id=candidat_id, apres=actif)
+    return jsonify({"ok": True, "dispense": actif})
 
 
 @formation_admin_bp.post("/api/formation/admin/candidat/<candidat_id>/reinitialiser")
@@ -349,7 +395,7 @@ def _ligne_export(l):
     return ([l["forms_id"], l["nom"], l["prenom"], l["email"], l["statut"], debut, l["duree_s"]]
             + [l["scores"][e] for e in store.EPREUVES]
             + [l["global"], "oui" if l["amenagement"] else "non", l["reprises"],
-               ", ".join(l["drapeaux"])])
+               ", ".join(l["drapeaux"]), "oui" if l.get("dispense") else "non"])
 
 
 def _sans_formule(v):

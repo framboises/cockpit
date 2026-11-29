@@ -202,6 +202,8 @@ def api_connexion():
         return _err(429, message=acces.MESSAGE_BLOQUE)
     if cand is None:
         return _err(401, message=acces.MESSAGE_GENERIQUE)
+    if cand.get("dispense") is True:  # valide d'office (bonne paire) : pas de test
+        return _err(403, fenetre="dispense", message=acces.MESSAGE_DISPENSE)
     _rejouer_si_illimite(db, cand, now)
     fenetre = acces.etat_fenetre(store.reglages(db), now)
     if fenetre != "ouvert" and tentative.active(db, str(cand["_id"])) is None:

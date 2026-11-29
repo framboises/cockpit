@@ -114,6 +114,8 @@ def _candidats_cibles(db, cible):
     envois = db["envois"]
     out = []
     for c in db["candidats"].find({"campagne": store.CAMPAGNE, "fictif": {"$ne": True}}):
+        if c.get("dispense") is True:
+            continue  # valide d'office : direct en formation, jamais invite au test
         cid = str(c["_id"])
         base = {"campagne": store.CAMPAGNE, "candidat_id": cid}
         if cible == "non_invites":

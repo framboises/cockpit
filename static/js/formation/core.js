@@ -476,6 +476,8 @@
           window.location.href = BASE + "/test";
         } else if (r.status === 401 || r.status === 429) {
           msg.textContent = d.message || "Ces informations ne correspondent à aucune candidature.";
+        } else if (r.status === 403 && d.fenetre === "dispense") {
+          msg.textContent = d.message || "Vous êtes dispensé de ce test.";
         } else if (r.status === 403) {
           msg.textContent = {
             avant: "Le test n'est pas encore ouvert.",

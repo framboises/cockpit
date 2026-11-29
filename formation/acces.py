@@ -25,6 +25,8 @@ MESSAGE_GENERIQUE = ("Ces informations ne correspondent à aucune candidature. "
                      "Vérifiez l'adresse utilisée dans le questionnaire. Vous êtes sûr de vous ? "
                      "Répondez à l'e-mail d'invitation en indiquant votre numéro de mobile.")
 MESSAGE_BLOQUE = MESSAGE_GENERIQUE + " Réessayez dans 15 minutes."
+MESSAGE_DISPENSE = ("Vous êtes dispensé de ce test : vous passez directement à la formation. "
+                    "Vous n'avez rien à faire ici, vous recevrez le calendrier de formation par e-mail.")
 
 SEUIL_ECHECS = 5
 FENETRE_ECHECS = timedelta(minutes=15)
