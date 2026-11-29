@@ -100,6 +100,16 @@
   }
   F.btn = btn;
 
+  // Fait defiler le bloc principal pour montrer `el` sous l'en-tete fixe de l'epreuve.
+  F.montrer = function (el) {
+    var st = document.getElementById("formation-test");
+    if (!el || !st || st.scrollHeight <= st.clientHeight) return;
+    var tete = document.getElementById("f-tete");
+    var marge = (tete ? tete.offsetHeight : 0) + 8;
+    var cible = st.scrollTop + el.getBoundingClientRect().top - st.getBoundingClientRect().top - marge;
+    try { st.scrollTo({top: cible, behavior: F.reduit ? "auto" : "smooth"}); } catch (e) { st.scrollTop = cible; }
+  };
+
   // ------------------------------------------------------------ son
 
   var actx = null;
@@ -236,6 +246,8 @@
       fileVoix.push({v: v, t: performance.now()});
       suivantFile();
     },
+    // Canal libre (aucune voix en cours ni en attente) : pour repeter un appel sans en couper un autre.
+    libre: function () { return !voixEnCours && !fileVoix.length; },
     couper: function () {
       fileVoix = [];
       if (voixEnCours && voixEnCours.src) { try { voixEnCours.src.stop(); } catch (e) { /* deja fini */ } }
@@ -933,7 +945,10 @@
     var suivante = etat.statut === "en_cours" && etat.epreuve_courante ? etat.epreuve_courante : "fin";
     var g = etape(suivante);
     corps.innerHTML = "<div class=\"result\"><p class=\"fort\">Vos réponses ont été enregistrées.</p>" +
-      "<div class=\"row\" style=\"justify-content:center\">" + btn("f-suite", "big", "suivant", F.esc(g.h + " · " + g.t)) +
+      "<p>" + (suivante === "fin" ? "C'était la dernière épreuve." : "Épreuve suivante : <b>" + F.esc(g.t) + "</b> (" +
+      F.esc(g.h) + " dans la vacation).") + "</p>" +
+      "<div class=\"row\" style=\"justify-content:center\">" +
+      btn("f-suite", "big", "suivant", suivante === "fin" ? "Terminer le test" : "Continuer vers l'épreuve suivante") +
       "</div></div>";
     var b = document.getElementById("f-suite");
     b.onclick = function () { aller(etat); };

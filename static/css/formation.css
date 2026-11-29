@@ -113,7 +113,9 @@ body::after{content:"";position:fixed;right:0;bottom:0;z-index:-1;pointer-events
 .stage-head{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap;margin-bottom:12px}
 .eyebrow{font-family:var(--mono);font-size:.76rem;font-weight:500;color:var(--blue);letter-spacing:.06em}
 .stage h2{font-size:1.6rem;line-height:1.2;margin-top:4px;font-weight:700;font-style:italic}
-.lead{color:var(--muted);max-width:64ch;margin:6px 0 0}
+.lead{color:var(--muted);max-width:78ch;margin:6px 0 0;text-wrap:pretty}
+/* le bloc titre prend toute la largeur laissee par le compte a rebours : pas de retour a la ligne premature */
+.stage-head > div:first-child{flex:1 1 0;min-width:min(100%,280px)}
 .timer{font-family:var(--mono);font-weight:700;font-size:1.35rem;font-variant-numeric:tabular-nums;padding:6px 12px;border-radius:8px;
   background:var(--navy);color:#fff;border:1px solid var(--navy)}
 .timer.low{color:#fff;background:var(--bad);border-color:var(--bad)}
@@ -191,6 +193,7 @@ body::after{content:"";position:fixed;right:0;bottom:0;z-index:-1;pointer-events
 .take:hover{background:#0b7fe6}
 .take:active{transform:scale(.99)}
 .side .appel-radio{grid-column:1/-1}
+.map{isolation:isolate}  /* pions et incidents restent sous l'en-tete et la barre d'actions */
 .appel-radio{background:var(--navy);color:#fff;border-radius:8px;padding:9px 11px;display:flex;flex-direction:column;gap:3px;margin-bottom:10px}
 .appel-radio .from{font-family:var(--mono);font-size:.68rem;letter-spacing:.08em;text-transform:uppercase;opacity:.75}
 .appel-radio .txt{font-size:.9rem;line-height:1.35}
@@ -250,7 +253,7 @@ body::after{content:"";position:fixed;right:0;bottom:0;z-index:-1;pointer-events
 .tok.busy{opacity:.6}
 .tok.pat,.tok-mini.pat{background:#2E8BF0}.tok.tan,.tok-mini.tan{background:#8A6BE0}.tok.sec,.tok-mini.sec{background:#E5534B}.tok.mot,.tok-mini.mot{background:#1FA38A}
 .tok.fantome{position:fixed;z-index:30;pointer-events:none;opacity:.9;box-shadow:0 6px 18px rgba(0,0,0,.5)}
-.inc{border-radius:50%;background:color-mix(in srgb,var(--hazard) 85%,#000);border:2px solid #fff;color:#111;z-index:3;cursor:pointer;animation:pulse 1.2s infinite}
+.inc{border-radius:50%;background:color-mix(in srgb,var(--hazard) 85%,#000);border:2px solid #fff;color:#111;z-index:6;cursor:pointer;animation:pulse 1.2s infinite}
 .inc.urg{background:var(--curb);color:#fff;animation:pulse 1.2s infinite,blink .6s steps(2) infinite}
 .tok.sel,.inc.sel{outline:4px solid #fff;outline-offset:3px;box-shadow:0 0 0 9px color-mix(in srgb,#fff 30%,transparent)}
 .inc.cible{outline:4px dashed #fff;outline-offset:3px}
@@ -273,6 +276,14 @@ body::after{content:"";position:fixed;right:0;bottom:0;z-index:-1;pointer-events
 .list{display:flex;flex-direction:column;gap:6px;margin-bottom:12px}
 .it{display:block;width:100%;min-height:44px;background:var(--card);border:1px solid var(--line-strong);border-radius:8px;padding:8px 10px;text-align:left;font-size:.88rem;color:var(--fg)}
 .it:hover:not(.vide){border-color:var(--blue)}
+/* identifiant de l'incident en pastille, meme couleur que sur le plan, pour le retrouver vite */
+.inc-id{display:inline-flex;align-items:center;justify-content:center;min-width:2.4em;height:1.7em;padding:0 .45em;margin-right:4px;
+  border-radius:999px;background:color-mix(in srgb,var(--hazard) 85%,#000);border:2px solid #fff;box-shadow:0 0 0 1px var(--line-strong);
+  color:#111;font-family:var(--mono);font-weight:700;font-size:.95rem;vertical-align:middle}
+/* appel radio d'un incident : la pastille du plan et la ligne de la liste clignotent ensemble */
+@keyframes appel{0%,100%{box-shadow:0 0 0 0 transparent}30%,70%{box-shadow:0 0 0 8px color-mix(in srgb,var(--blue) 45%,transparent)}}
+.inc.appel,.it.appel{animation:appel 1s ease-in-out 3}
+.it.appel{border-color:var(--blue)}
 .it.vide{color:var(--muted);border-style:dashed}
 .it .top{display:flex;justify-content:space-between;gap:8px;font-family:var(--mono);font-size:.74rem;color:var(--muted)}
 .it .txt{display:block}
@@ -332,8 +343,8 @@ body::after{content:"";position:fixed;right:0;bottom:0;z-index:-1;pointer-events
   .stage{min-height:0;overflow-y:auto;overscroll-behavior:contain;scrollbar-gutter:stable}
   /* titre et compte a rebours de l'epreuve restent visibles quand le bloc defile */
   /* barre d'actions toujours visible en bas du bloc qui defile */
-  .stage .row.actions{position:sticky;bottom:-24px;z-index:3;background:var(--card);margin-bottom:-24px;padding-bottom:20px}
-  #f-tete{position:sticky;top:-24px;z-index:3;background:var(--card);margin:-24px -24px 0;padding:24px 24px 4px}
+  .stage .row.actions{position:sticky;bottom:-24px;z-index:20;background:var(--card);margin-bottom:-24px;padding-bottom:20px}
+  #f-tete{position:sticky;top:-24px;z-index:20;background:var(--card);margin:-24px -24px 0;padding:24px 24px 4px}
   .accueil{flex:1 1 auto;min-height:0;width:100%;box-sizing:border-box;margin:16px auto 0;overflow-y:auto;overscroll-behavior:contain}
 }
 @media (min-width:900px) and (max-width:1080px) and (min-height:540px){

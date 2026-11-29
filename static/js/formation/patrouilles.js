@@ -77,6 +77,7 @@
       var sp = typeof x.sp === "number" && isFinite(x.sp) && x.sp >= 0 ? x.sp * 1000 : SUR_PLACE_MS;
       var inc = {id: x.id, type: x.type, txt: x.txt, zone: x.zone, pos: [x.pos[0], x.pos[1]],
                  appel: x.appel || "", audio: x.audio || null,
+                 duree: typeof x.duree_ms === "number" ? x.duree_ms : 6000,
                  T: t, D: t + x.dl * 1000, sp: sp, moyen: null, arrivee: null, plus_proche: null, relais: false,
                  bloque: 0, faux: null, mauvais: []};  // faux : {moyen, arrivee} du mauvais moyen en route
       e.incs.push(inc);
@@ -212,6 +213,7 @@
   var F = window.Formation;
   var SVGNS = "http://www.w3.org/2000/svg";
   var URGENT_MS = 8000;  // ms reelles restantes : signal visuel et sonore
+  var REPETE_MS = 12000;  // ms reelles sans moyen engage avant de repeter l'appel radio (une fois)
   var COULEURS = {pat: "#2E8BF0", tan: "#8A6BE0", sec: "#E5534B", mot: "#1FA38A"};
   var LEGENDE = [["pat", "P", "Patrouille", "sécurité"], ["tan", "T", "Tango", "technique"],
                  ["sec", "S", "Secours", "blessés, malaises"], ["mot", "M", "Moto", "circulation, parkings"]];
@@ -289,6 +291,21 @@
     var ulist = zone.querySelector(".ulist"), annonce = zone.querySelector(".sr");
     var annoncer = function (t) { annonce.textContent = t; };
     var dernierAppel = zone.querySelector(".appel-radio .txt");
+    // Appel radio d'un incident : voix + dernier appel affiche + pastille et ligne qui clignotent.
+    // Aucun nouvel incident ne sera appele pendant `ms` reelles : une repetition ne sera pas coupee.
+    var canalLibrePour = function (ms, tj) {
+      return e.incs.every(function (x) { return x.T <= tj || (x.T - tj) * coef > ms; });
+    };
+    var signaler = function (inc, repete) {
+      if (inc.appel) dernierAppel.textContent = (repete ? "Je répète : " : "") + inc.appel;
+      if (inc.audio) F.voix.jouer(inc.audio); else F.son.chirp();
+      [inc.vue.pion, inc.vue.it].forEach(function (n) {
+        n.classList.remove("appel");
+        void n.offsetWidth;  // relance l'animation
+        n.classList.add("appel");
+      });
+      g.later(function () { inc.vue.pion.classList.remove("appel"); inc.vue.it.classList.remove("appel"); }, 3200);
+    };
     var pct = function (p) { return {left: (p[1] + 0.5) / pl.cl * 100 + "%", top: (p[0] + 0.5) / pl.rw * 100 + "%"}; };
     var tJeu = function () { return (performance.now() - t0) / coef; };
 
@@ -331,7 +348,10 @@
       it.hidden = true;
       it.setAttribute("data-i", inc.id);
       var top = noeud("span", "top");
-      top.appendChild(noeud("span", "", inc.id + " · " + inc.type));
+      var tid = noeud("span", "");
+      tid.appendChild(noeud("b", "inc-id", inc.id));  // identifiant en pastille, comme sur le plan
+      tid.appendChild(document.createTextNode(" " + inc.type));
+      top.appendChild(tid);
       var cd = noeud("span", "cd");
       top.appendChild(cd);
       it.appendChild(top);
@@ -556,12 +576,18 @@
         var restant = (inc.D - tj) * coef;  // ms reelles
         var actif = st === "ouvert" || st === "route";
         var urgent = st === "ouvert" && restant <= URGENT_MS;
+        // appel repete une fois si personne n'est engage, quand le canal est libre
+        if (st === "ouvert" && !inc.repete && (tj - inc.T) * coef >= REPETE_MS && restant > 3000 && F.voix.libre() &&
+            canalLibrePour(inc.duree + 800, tj)) {
+          inc.repete = true;
+          signaler(inc, true);
+        }
         if (st !== avant) {
           vu[inc.id] = st;
           if (st === "ouvert" && avant === "attente") {
-            // l'incident est signale par un appel radio : voix (a la suite des autres) et texte
-            if (inc.appel) dernierAppel.textContent = inc.appel;
-            if (inc.audio) F.voix.file(inc.audio); else F.son.chirp();
+            // l'incident est signale par un appel radio, au moment exact ou il apparait
+            // (calendrier sans chevauchement d'appels, banque) : voix, texte, clignotement
+            signaler(inc);
             annoncer("Nouvel incident " + inc.id + ", " + inc.type + " : " + (inc.appel || inc.txt + ", " + inc.zone + "."));
           } else if (st === "traite") {
             F.son.bip(1500, 0.06);
@@ -688,6 +714,8 @@
       if (groupe) groupe.stop();
       var g = groupe = F.groupe();
       F.libelle(bouton, "raz", "Recommencer l'entraînement");
+      // l'ecran est ajuste a la fenetre : amener la zone d'entrainement sous les yeux
+      setTimeout(function () { F.montrer(zone.parentNode); }, 60);
       partie(zone, contenu, coef, {t0: performance.now(), groupe: g, envoyer: null, fin: function () {
         g.stop();  // fin de l'entrainement : plus de minuteurs ni d'ecouteurs (clavier compris)
         var p = noeud("p", "enreg", "Entraînement terminé. Vous pouvez le recommencer ou commencer l'épreuve.");

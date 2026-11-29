@@ -234,7 +234,8 @@ def test_patrouilles_parfait():
 
 def test_patrouilles_mixte():
     actions = [a for a in _ideal() if a["incident"] != "I3"]
-    actions.append({"type": "engager", "moyen": "M1", "incident": "I3", "t_ms": 15500})
+    i3 = next(i for i in banque.charger()["patrouilles"]["INCIDENTS"] if i["id"] == "I3")
+    actions.append({"type": "engager", "moyen": "M1", "incident": "I3", "t_ms": i3["t"] * 1000 + 500})
     r = correction.score("patrouilles", actions, 1.0)
     n = len(banque.charger()["patrouilles"]["INCIDENTS"])
     assert r["detail"]["traites"] == n - 1
@@ -382,7 +383,7 @@ def test_durees():
     assert correction.duree_min_ms("radio", 1.33) == round(fin_radio * 1.33)
     assert correction.duree_max_ms("radio", 1.0) == fin_radio + 5000
     inc = banque.charger()["patrouilles"]["INCIDENTS"]
-    assert correction.duree_min_ms("patrouilles", 1.0) == inc[-1]["t"] * 1000
+    assert correction.duree_min_ms("patrouilles", 1.0) == max(i["t"] for i in inc) * 1000
     fin = max(i["t"] + i["dl"] for i in inc)
     assert correction.duree_max_ms("patrouilles", 1.0) == fin * 1000 + 10000 + 5000
     assert fin >= 180  # scenario long (23/11/2026)

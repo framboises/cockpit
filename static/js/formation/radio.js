@@ -145,6 +145,8 @@
       if (groupe) groupe.stop();
       groupe = F.groupe();
       F.libelle(bouton, "raz", "Recommencer l'entraînement");
+      // l'ecran est ajuste a la fenetre : amener la zone d'entrainement sous les yeux
+      setTimeout(function () { F.montrer(zone.parentNode); }, 60);
       canal(zone, contenu, coef, {t0: performance.now(), groupe: groupe, envoyer: null, fin: function () {
         var p = document.createElement("p");
         p.className = "enreg";

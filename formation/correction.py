@@ -379,7 +379,7 @@ def duree_min_ms(epreuve, coef):
         fin = max(f for _, f in radio_affichages_ms().values())
         return round(fin * coef)
     if epreuve == "patrouilles":
-        return round(banque._banque()["patrouilles"]["INCIDENTS"][-1]["t"] * 1000 * coef)
+        return round(max(i["t"] for i in banque._banque()["patrouilles"]["INCIDENTS"]) * 1000 * coef)
     return None
 
 

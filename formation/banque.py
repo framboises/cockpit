@@ -67,6 +67,7 @@ def _avec_voix(b, voix):
         i["appel"] = appel_incident(i)
         if i["id"] in voix:
             i["audio"] = _audio(voix, i["id"])
+            i["duree_ms"] = int(voix[i["id"]]["duree_ms"])  # pour ne repeter un appel que s'il peut finir
     for a in b["appel"]:
         for e in a["etapes"]:
             if e["id"] in voix:

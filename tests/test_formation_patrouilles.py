@@ -44,6 +44,11 @@ def _inc(iid):
     return next(i for i in _incidents() if i["id"] == iid)
 
 
+def _t(iid, apres_ms=500):
+    """Instant (ms) juste apres l'ouverture de l'incident `iid`."""
+    return _inc(iid)["t"] * 1000 + apres_ms
+
+
 def _ech(iid):
     i = _inc(iid)
     return (i["t"] + i["dl"]) * 1000
@@ -78,24 +83,30 @@ def test_rejeu_ideal():
     assert (r["traites"], r["plus_proches"], r["erreurs"], r["ignores"]) == (n, n, 0, 0)
     assert r["points"] == n
     d = {x["id"]: x for x in r["detail_incidents"]}
-    # relais Patrouille sur un Secours : S1 hors du plan (40-115 s) et S2 deja engage
-    assert {k for k, x in d.items() if x["relais"]} == {"I9", "I14", "I21"}
+    # relais Patrouille sur un Secours : S1 hors du plan et S2 deja engage
+    assert {k for k, x in d.items() if x["relais"]} == {"I9", "I18"}
     quand = {a["incident"]: (a["moyen"], a["t_ms"]) for a in actions}
-    # dilemme Tango : le portail bloque (I7, 12 s) passe avant la coupure (I6, 27 s)
+    # un seul Tango : le portail bloque (I7, 12 s) passe avant la coupure (I6, 32 s)
     assert quand["I7"][0] == quand["I6"][0] == "T1" and quand["I7"][1] < quand["I6"][1]
-    # sortie de parking (Flux) pendant l'escorte de Moto 1 (125-165 s) : Moto 2, revenue a 120 s
+    # sortie de parking (Flux) pendant l'escorte de Moto 1 : Moto 2, revenue de la sienne
     assert quand["I28"][0] == "M2"
-    # car en double file (I24) pendant l'escorte de Moto 2 (95-120 s) : M1 seule, dilemme garde
+    # car en double file (I24) pendant l'escorte de Moto 2 : M1 seule pour I24 puis I23
     assert quand["I24"][0] == quand["I23"][0] == "M1" and quand["I24"][1] < quand["I23"][1]
 
 
-def test_ordre_d_arrivee_tombe_dans_les_dilemmes():
+def test_rafales_d_appels_sans_chevauchement():
+    """Appels radio des incidents (29/11) : jamais deux voix en meme temps. Les incidents
+    simultanes d'origine sont devenus des rafales d'appels enchaines (0,8 s entre deux),
+    le plus urgent appele en premier : l'ordre d'arrivee est l'ordre d'urgence."""
+    voix = banque.charger_voix()
+    incs = sorted(_incidents(), key=lambda i: i["t"])
+    for a, b in zip(incs, incs[1:]):
+        fin_a = a["t"] * 1000 + voix[a["id"]]["duree_ms"]
+        assert b["t"] * 1000 >= fin_a + 800, (a["id"], b["id"])
     naif = journal_ideal(ordre=lambda i: (i["t"], int(i["id"][1:])))
-    r = patrouilles.rejouer(naif, 1.0)
-    d = {x["id"]: x for x in r["detail_incidents"]}
-    # un seul moyen pour deux incidents : le moins urgent pris d'abord, l'urgent expire
-    # (I7 portail / I6 coupure, Tango ; I24 car / I23 barriere, Moto ; I31 rampe / I30 groupe, Tango)
-    assert [k for k, x in d.items() if x["statut"] == "manque"] == ["I7", "I24", "I31"]
+    assert patrouilles.rejouer(naif, 1.0)["traites"] == len(incs)
+    # la difficulte reste dans la vitesse : un candidat a 10 s de reaction perd des incidents
+    assert patrouilles.rejouer(journal_ideal(reaction_ms=10000), 1.0)["traites"] < len(incs)
 
 
 def test_lenteur_coute():
@@ -106,11 +117,11 @@ def test_lenteur_coute():
 
 def test_pas_de_relais_hors_secours():
     # Flux : une Patrouille reste une erreur, rien n'est attribue (Moto 2 libre, Moto 1 en escorte)
-    r = patrouilles.rejouer([{"type": "engager", "moyen": "P1", "incident": "I28", "t_ms": 130000}], 1.0)
+    r = patrouilles.rejouer([{"type": "engager", "moyen": "P1", "incident": "I28", "t_ms": _t("I28")}], 1.0)
     assert r["erreurs"] == 1 and r["traites"] == 0
-    # Flux sans aucune Moto libre (I24, M1 deja partie, M2 en escorte 95-120 s) : toujours une erreur
-    r = patrouilles.rejouer([{"type": "engager", "moyen": "M1", "incident": "I23", "t_ms": 103000},
-                             {"type": "engager", "moyen": "P2", "incident": "I24", "t_ms": 103500}], 1.0)
+    # Flux sans aucune Moto libre (I24, M1 deja partie, M2 en escorte) : toujours une erreur
+    r = patrouilles.rejouer([{"type": "engager", "moyen": "M1", "incident": "I23", "t_ms": _t("I23")},
+                             {"type": "engager", "moyen": "P2", "incident": "I24", "t_ms": _t("I23", 1000)}], 1.0)
     assert r["erreurs"] == 1
 
 
@@ -119,7 +130,8 @@ def test_sur_place_par_incident():
     a = [{"type": "engager", "moyen": "P3", "incident": "I1", "t_ms": 3000}]
     i1 = _inc("I1")
     assert patrouilles.sur_place_ms(i1) == i1["sp"] * 1000 == 20000
-    occupe = a + [{"type": "engager", "moyen": "P3", "incident": "I4", "t_ms": 3430 + 19000}]
+    assert _t("I4", 0) < 3430 + 20000  # I4 s'ouvre pendant que P3 est encore sur la rixe
+    occupe = a + [{"type": "engager", "moyen": "P3", "incident": "I4", "t_ms": _t("I4", 0)}]
     r = patrouilles.rejouer(occupe, 1.0)
     assert r["ignores"] == 1 and "moyen_occupe" in r["drapeaux"]
     libre = a + [{"type": "engager", "moyen": "P3", "incident": "I4", "t_ms": 3430 + 20000}]
@@ -137,29 +149,29 @@ def test_plus_proche_note():
     assert r3["plus_proches"] == 1 and r3["points"] == 1
     assert r1["plus_proches"] == 0 and r1["points"] == patrouilles.POINTS_PAS_LE_PLUS_PROCHE
     # P3 retenu sur la rixe : sur I4 (Acces Est), P2 est le plus proche des moyens libres
-    a = p3 + [{"type": "engager", "moyen": "P2", "incident": "I4", "t_ms": 21000}]
+    a = p3 + [{"type": "engager", "moyen": "P2", "incident": "I4", "t_ms": _t("I4")}]
     i4 = next(x for x in patrouilles.rejouer(a, 1.0)["detail_incidents"] if x["id"] == "I4")
     assert i4["plus_proche"] is True
 
 
 def test_relais_patrouille_sur_secours():
     # Secours 1 disponible : la patrouille sur un secours reste une erreur
-    r = patrouilles.rejouer([{"type": "engager", "moyen": "P2", "incident": "I3", "t_ms": 15000}], 1.0)
+    r = patrouilles.rejouer([{"type": "engager", "moyen": "P2", "incident": "I3", "t_ms": _t("I3")}], 1.0)
     assert r["erreurs"] == 1 and r["traites"] == 0
     # S1 hors du plan, mais S2 libre : toujours une erreur
-    r = patrouilles.rejouer([{"type": "engager", "moyen": "P2", "incident": "I9", "t_ms": 47000}], 1.0)
+    r = patrouilles.rejouer([{"type": "engager", "moyen": "P2", "incident": "I9", "t_ms": _t("I9")}], 1.0)
     assert r["erreurs"] == 1
     # S1 hors du plan et S2 engage sur l'enfant (I8) : la patrouille est admise sur I9
-    s2 = {"type": "engager", "moyen": "S2", "incident": "I8", "t_ms": 43000}
-    r = patrouilles.rejouer([s2, {"type": "engager", "moyen": "P2", "incident": "I9", "t_ms": 47000}], 1.0)
+    s2 = {"type": "engager", "moyen": "S2", "incident": "I8", "t_ms": _t("I8")}
+    r = patrouilles.rejouer([s2, {"type": "engager", "moyen": "P2", "incident": "I9", "t_ms": _t("I9")}], 1.0)
     assert r["erreurs"] == 0 and r["traites"] == 2
     i9 = next(x for x in r["detail_incidents"] if x["id"] == "I9")
     assert i9["relais"] is True
     # et Secours 1 ne peut pas etre engage pendant sa fenetre
-    r = patrouilles.rejouer([s2, {"type": "engager", "moyen": "S1", "incident": "I9", "t_ms": 47000}], 1.0)
+    r = patrouilles.rejouer([s2, {"type": "engager", "moyen": "S1", "incident": "I9", "t_ms": _t("I9")}], 1.0)
     assert r["ignores"] == 1 and "moyen_occupe" in r["drapeaux"]
     # Tango sur le secours, meme sans Secours libre : erreur
-    r = patrouilles.rejouer([s2, {"type": "engager", "moyen": "T1", "incident": "I9", "t_ms": 47000}], 1.0)
+    r = patrouilles.rejouer([s2, {"type": "engager", "moyen": "T1", "incident": "I9", "t_ms": _t("I9")}], 1.0)
     assert r["erreurs"] == 1
 
 
