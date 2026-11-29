@@ -30,16 +30,16 @@
 
   function regles(coef) {
     return "<div class=\"rules\"><h3>Règles</h3><ul>" +
-      "<li>Vous êtes l'opérateur du PC Organisation chargé du <b>secteur Sud-Est</b>, sur le canal Sud-Est. " +
+      "<li>Vous êtes l'opérateur du PC Organisation chargé du <b>département Sud-Est</b>, sur le canal Sud-Est. " +
       "Votre indicatif radio : <b>PC Org</b>.</li>" +
       "<li>Procédure radio : <b>Appelé de Appelant, parlez</b>. « PC Org de Patrouille 2, parlez » veut dire " +
       "que Patrouille 2 appelle le PC Org. Le message suit.</li>" +
-      "<li>Le PC Org a plusieurs opérateurs, un par secteur : tous les appels « PC Org de… » ne sont pas pour " +
+      "<li>Le PC Org a plusieurs opérateurs, un par département : tous les appels « PC Org de… » ne sont pas pour " +
       "vous. Prenez seulement :<ul>" +
       "<li>les appels des <b>postes fixes du Sud-Est</b> : " + POSTES_FIXES + ", quel que soit le message ;</li>" +
       "<li>les appels d'une <b>Patrouille</b>, d'un <b>Tango</b> ou d'une <b>Moto</b> seulement si le message " +
       "concerne un <b>lieu du Sud-Est</b> : " + LIEUX + ".</li></ul></li>" +
-      "<li>Un appel d'un autre secteur, ou un échange entre deux équipes (« Tango 2 de Tango 1… ») : ne faites " +
+      "<li>Un appel d'un autre département, ou un échange entre deux équipes (« Tango 2 de Tango 1… ») : ne faites " +
       "rien. C'est le silence radio.</li>" +
       "<li>Pour prendre un message : bouton <b>Je prends</b> ou barre d'espace, pendant qu'il est affiché.</li>" +
       "<li>Un message <b>PRIORITÉ</b> pour vous doit être pris en moins de " + F.secondes(SEUIL_PRIO / 1000 * coef) +
@@ -175,7 +175,7 @@
       entrainement(el.lastChild, coef);
     },
     jouer: function (el, enonce, coef, fini) {
-      F.entete("Vous êtes PC Org, secteur Sud-Est. Prenez les appels du Sud-Est, laissez passer les autres.", true);
+      F.entete("Vous êtes PC Org, département Sud-Est. Prenez les appels du Sud-Est, laissez passer les autres.", true);
       var g = F.groupe();
       var total = canal(el, enonce.messages, coef, {
         t0: F.t0, groupe: g, fin: fini,

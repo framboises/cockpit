@@ -80,3 +80,19 @@ def test_fichiers_publies_chiffres():
     assert data[:3] != b"ID3" and data[:2] != b"\xff\xfb"
     clair = AESGCM(base64.b64decode(v["cle"])).decrypt(data[:12], data[12:], None)
     assert clair[:3] == b"ID3" or clair[0] == 0xFF
+
+
+def test_consignes_disent_departement_jamais_secteur():
+    """Decision du 29/11 : « departement Sud-Est » dans tout texte vu par le candidat."""
+    import glob
+    fichiers = [f for f in glob.glob(os.path.join(RACINE, "static", "js", "formation", "*.js")) if not f.endswith("admin.js")]
+    fichiers += [os.path.join(RACINE, "templates", "formation", n) for n in ("accueil.html", "test.html")]
+    for chemin in fichiers:
+        with open(chemin, encoding="utf-8") as f:
+            for n, ligne in enumerate(f, 1):
+                code = ligne.split("//")[0] if chemin.endswith(".js") else ligne
+                if code.lstrip().startswith("*"):
+                    continue
+                assert "secteur" not in code.lower(), "%s:%d" % (os.path.basename(chemin), n)
+    for _cle, texte, _v, _f in formation_voix.lignes():
+        assert "secteur" not in texte.lower(), _cle

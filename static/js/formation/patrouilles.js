@@ -224,7 +224,7 @@
 
   function regles() {
     return "<div class=\"rules\"><h3>Règles</h3><ul>" +
-      "<li>Vous êtes PC Org, l'opérateur du secteur Sud-Est : vous coordonnez les moyens sur le terrain. Chaque incident " +
+      "<li>Vous êtes PC Org, l'opérateur du département Sud-Est : vous coordonnez les moyens sur le terrain. Chaque incident " +
       "vous est signalé par un appel radio du chef de poste de la zone (« PC Org de Chef de poste Village, parlez… ») : " +
       "il apparaît en même temps sur le plan avec un compte à rebours, et le dernier appel reste affiché à droite.</li>" +
       "<li>Pour envoyer un moyen : cliquez sur l'incident puis sur le moyen, ou sur le moyen puis sur " +

@@ -494,14 +494,14 @@
 
   // Rappel permanent (texte fixe, aucune donnee) : qui est qui sur le canal Sud-Est.
   var QUI_FAIT_QUOI = "<details class=\"qfq\" open><summary>Qui fait quoi</summary><ul>" +
-    "<li><b>Vous</b> : PC Org (indicatif radio), l'opérateur du PC Organisation chargé du secteur Sud-Est.</li>" +
+    "<li><b>Vous</b> : PC Org (indicatif radio), l'opérateur du PC Organisation chargé du département Sud-Est.</li>" +
     "<li><b>Patrouille</b> 1, 2, 3… : sécurité (bagarre, intrusion, personne agressive).</li>" +
     "<li><b>Tango</b> 1, 2… : technique (barrière, éclairage, électricité).</li>" +
     "<li><b>Secours</b> 1, 2… : blessés, malaises.</li>" +
     "<li><b>Moto</b> 1, 2… : circulation, parkings.</li>" +
-    "<li><b>Placiers du Houx</b>, <b>Camping du Houx</b>, <b>Porte Est</b> : postes fixes du secteur Sud-Est." +
+    "<li><b>Placiers du Houx</b>, <b>Camping du Houx</b>, <b>Porte Est</b> : postes fixes du département Sud-Est." +
     " Eux aussi vous appellent.</li>" +
-    "<li><b>Chef de poste Tribune 40</b>, <b>Porte Nord</b>… : postes d'autres secteurs.</li></ul></details>";
+    "<li><b>Chef de poste Tribune 40</b>, <b>Porte Nord</b>… : postes d'autres départements.</li></ul></details>";
 
   var stage = null, etat = null, courant = null, avisMontre = false;
 
@@ -750,7 +750,7 @@
              "environ 25 minutes.");
     corps.innerHTML =
       "<div class=\"rules\"><h3>Votre poste cette nuit</h3><ul>" +
-      "<li>Vous êtes l'opérateur du PC Organisation chargé du <b>secteur Sud-Est</b>, sur le canal Sud-Est. " +
+      "<li>Vous êtes l'opérateur du PC Organisation chargé du <b>département Sud-Est</b>, sur le canal Sud-Est. " +
       "Votre indicatif radio : <b>PC Org</b>. Vous parlez par radio aux équipes de terrain.</li>" +
       "<li>Procédure radio : <b>Appelé de Appelant, parlez</b>. « PC Org de Patrouille 2, parlez » veut " +
       "dire que Patrouille 2 appelle le PC Org.</li>" +
