@@ -1,8 +1,8 @@
 /* Epreuve 5 : controle d'acces (maquette, RENDER.gate). Badges dans l'ordre fixe
  * de la banque. A l'affichage : {type: "badge_affiche", badge} ; decision :
  * {type: "decision", badge, decision: 1|0}. 5 s x coef par badge, puis « pas de
- * decision » (rien n'est envoye) ; badge suivant 450 ms apres. Retour immediat
- * garde (bonne / mauvaise decision), comme dans la maquette. */
+ * decision » (rien n'est envoye) ; badge suivant 450 ms apres. Retour neutre
+ * (« Décision enregistrée ») : l'enonce ne porte pas `ok`, corrige par le serveur. */
 (function () {
   "use strict";
   var F = window.Formation;
@@ -70,9 +70,10 @@
             F.son.bip(200, 0.15, "sawtooth");
           } else {
             F.action("acces", {type: "decision", badge: b.id, decision: v});
-            var juste = v === b.ok;
-            (v ? oui : non).classList.add(juste ? "right" : "wrong");
-            if (juste) F.son.bip(1300, 0.05); else F.son.bip(200, 0.15, "sawtooth");
+            // retour neutre : l'enonce ne porte pas la reponse attendue (corrige serveur)
+            (v ? oui : non).classList.add("chosen");
+            enreg.textContent = "Décision enregistrée.";
+            F.son.bip(1000, 0.05);
           }
           F.groupe().later(function () { k++; suivant(); }, TRANSITION);
         };

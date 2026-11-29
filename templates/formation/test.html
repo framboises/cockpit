@@ -10,16 +10,19 @@
 <link rel="stylesheet" href="{{ url_for('static', filename='css/formation.css') }}">
 </head>
 <body data-base="{{ url_for('formation.accueil') }}">
-<div class="wrap">
-  <header class="bar">
-    <div class="brand"><span class="dot" aria-hidden="true"></span>
-      <div><h1>PC Organisation</h1><small>Vacation de nuit · test en ligne</small></div></div>
+<header class="bar">
+  <div class="wrap bar-in">
+    <div class="brand">
+      <img class="logo" src="{{ url_for('static', filename='img/formation/aco-logo-blanc.svg') }}" width="52" height="52" alt="Automobile Club de l'Ouest">
+      <div><h1>PC Organisation</h1><small>Vacation de nuit · test en ligne</small></div>
+    </div>
     <div class="hud">
       <span class="clock" id="f-horloge" aria-label="Heure de la vacation">20:55</span>
-      <button class="chip" id="f-son" type="button" aria-pressed="false">Son</button>
+      <button class="chip" id="f-son" type="button" aria-pressed="true">Son</button>
     </div>
-  </header>
-
+  </div>
+</header>
+<div class="wrap">
   <p class="etroit avis">Ce test se passe sur un ordinateur ou une tablette en mode paysage. Si vous le pouvez,
   agrandissez la fenêtre ou tournez la tablette ; vous pouvez aussi continuer ainsi.</p>
 

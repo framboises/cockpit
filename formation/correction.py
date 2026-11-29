@@ -10,7 +10,8 @@ Formules de la maquette test_pcorg.html, bornees a 0-100 et arrondies comme
 Math.round :
 - radio : `{type: "prise", msg}`. Affichage du message k (base 0) :
   `RADIO_PREMIER + somme des cadences des messages 0..k-1`, la cadence apres un
-  message valant RADIO_CADENCE_PRIO s'il est PRIORITE, RADIO_CADENCE sinon.
+  message valant RADIO_CADENCE_PRIO s'il est PRIORITE, RADIO_CADENCE sinon,
+  allongee a `duree_ms + RADIO_MARGE_VOIX` si la voix du message est plus longue.
   Une prise ne vaut que pendant l'affichage du message
   (`affichage_k <= t < affichage_k+1`, le dernier jusqu'a son affichage + sa
   cadence) ; sinon ignoree, drapeau `horodatage_incoherent`. Une prise par
@@ -49,6 +50,7 @@ from formation import banque, patrouilles
 RADIO_PREMIER = 800
 RADIO_CADENCE = 8000  # doublee le 23/11/2026 (canal trop rapide), meme valeur que radio.js
 RADIO_CADENCE_PRIO = 6400
+RADIO_MARGE_VOIX = 1500  # silence apres la voix : creneau = max(cadence, duree_ms + marge), comme radio.js
 RADIO_SEUIL_PRIO = 2000
 ACCES_DELAI = 5000
 ACCES_MARGE = 1000  # transition de 450 ms + reseau, en ms de jeu
@@ -152,6 +154,8 @@ def radio_affichages_ms():
     t = RADIO_PREMIER
     for m in banque._banque()["radio"]:
         cadence = RADIO_CADENCE_PRIO if m["priorite"] else RADIO_CADENCE
+        if isinstance(m.get("duree_ms"), int):
+            cadence = max(cadence, m["duree_ms"] + RADIO_MARGE_VOIX)
         out[m["id"]] = (t, t + cadence)
         t += cadence
     return out

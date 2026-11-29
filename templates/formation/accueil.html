@@ -10,12 +10,15 @@
 <link rel="stylesheet" href="{{ url_for('static', filename='css/formation.css') }}">
 </head>
 <body data-base="{{ url_for('formation.accueil') }}">
+<header class="bar">
+  <div class="wrap bar-in">
+    <div class="brand">
+      <img class="logo" src="{{ url_for('static', filename='img/formation/aco-logo-blanc.svg') }}" width="52" height="52" alt="Automobile Club de l'Ouest">
+      <div><h1>PC Organisation</h1><small>Sélection des opérateurs · test en ligne</small></div>
+    </div>
+  </div>
+</header>
 <div class="wrap">
-  <header class="bar">
-    <div class="brand"><span class="dot" aria-hidden="true"></span>
-      <div><h1>PC Organisation</h1><small>Sélection des opérateurs · test en ligne</small></div></div>
-  </header>
-
   <main id="formation-accueil" class="stage accueil" data-fenetre="{{ fenetre }}">
     <div class="stage-head"><div>
       <div class="eyebrow">TEST EN LIGNE</div>
@@ -45,6 +48,7 @@
         <li>Installez-vous au calme, seul, sur un ordinateur ou une tablette en mode paysage. Pas de téléphone.</li>
         <li>Connexion stable : de préférence filaire ou un bon Wi-Fi, évitez le partage de connexion 4G.</li>
         <li>Batterie branchée, notifications coupées, environ 25 minutes devant vous.</li>
+        <li>Le test est parlé (radio, appels) : prévoyez un casque ou des haut-parleurs. Le texte s'affiche aussi à l'écran.</li>
         <li>Pendant le test, ne rechargez pas la page et n'utilisez pas le bouton retour du navigateur.</li>
       </ul>
     </div>

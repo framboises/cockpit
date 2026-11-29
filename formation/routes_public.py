@@ -329,6 +329,14 @@ def api_csrf():
     return jsonify({"csrf_token": generate_csrf()})
 
 
+@formation_bp.get("/api/voix/<epreuve>")
+def api_voix(epreuve):
+    """Fichiers audio de l'epreuve a precharger (noms seulement, aucun texte ni reponse)."""
+    if _candidat_du_cookie(store.get_db()) is None:
+        return _erreur_session()
+    return jsonify({"ok": True, "fichiers": banque.voix_epreuve(epreuve)})
+
+
 @formation_bp.get("/api/entrainement/<nom>")
 def api_entrainement(nom):
     """Contenu d'entrainement (radio, patrouilles) ou regle d'acces a lire avant

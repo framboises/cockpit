@@ -223,7 +223,7 @@
 
   function regles() {
     return "<div class=\"rules\"><h3>Règles</h3><ul>" +
-      "<li>Vous êtes PC Org Sud-Est : vous coordonnez les moyens sur le terrain. Un incident apparaît sur le plan avec " +
+      "<li>Vous êtes PC Org, l'opérateur du secteur Sud-Est : vous coordonnez les moyens sur le terrain. Un incident apparaît sur le plan avec " +
       "un compte à rebours.</li>" +
       "<li>Pour envoyer un moyen : cliquez sur l'incident puis sur le moyen, ou sur le moyen puis sur " +
       "l'incident. Vous pouvez aussi faire glisser le moyen sur l'incident. Un second clic annule la " +

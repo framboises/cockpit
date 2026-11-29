@@ -55,3 +55,5 @@ mobile/field-android/android/**/build/
 google-services.json
 *.jks
 *.keystore
+# Local secrets written by `elevenlabs onboard`
+/.env

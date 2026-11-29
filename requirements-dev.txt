@@ -2,3 +2,5 @@
 # de production et n'est pas touche.
 -r requirements.txt
 pytest>=8.0.0
+# Generation des voix du test PC Organisation (scripts/formation_voix.py), jamais en production
+elevenlabs>=2.80

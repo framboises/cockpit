@@ -21,7 +21,7 @@ from bson import ObjectId
 from bson.errors import InvalidId
 from flask import Blueprint, Response, jsonify, render_template, request
 
-from formation import store, tentative
+from formation import acces, store, tentative
 
 formation_admin_bp = Blueprint("formation_admin", __name__)
 logger = logging.getLogger(__name__)
@@ -232,6 +232,7 @@ def api_tentative(candidat_id):
         "global": _arrondi(tentative.score_global(t, reg["ponderations"])) if t else None,
         "historique": [_tentative_admin(h, reg["ponderations"]) for h in hist],
         "journal": _serial(list(journal)), "envois": _serial(list(envois)),
+        "blocage": acces.etat_blocage(db, c.get("email"), _maintenant()),
         "corrige": _corrige(), "epreuves": store.EPREUVES})
 
 
@@ -269,6 +270,19 @@ def api_reinitialiser(candidat_id):
     except ValueError:
         return jsonify({"ok": False, "error": "aucune_tentative"}), 404
     return jsonify({"ok": True})
+
+
+@formation_admin_bp.post("/api/formation/admin/candidat/<candidat_id>/debloquer")
+@_role_required("admin")
+def api_debloquer(candidat_id):
+    db = store.get_db()
+    oid = _oid(candidat_id)
+    c = db["candidats"].find_one({"_id": oid, "campagne": store.CAMPAGNE}) if oid else None
+    if c is None:
+        return jsonify({"ok": False, "error": "candidat_introuvable"}), 404
+    n = acces.debloquer(db, c.get("email"))
+    store.journal(db, "deblocage", _auteur(), candidat_id=candidat_id, supprimes=n)
+    return jsonify({"ok": True, "supprimes": n})
 
 
 # --- Resultats --------------------------------------------------------------------

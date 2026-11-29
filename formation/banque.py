@@ -10,26 +10,93 @@ incidents I1..I8, badges b01..b10, logique l1 / choix l1c1, situations s1 / s1c1
   et choix melanges par le `rng` fourni (spec 12). Les etapes d'un appel gardent
   leur ordre (c'est une conversation) ; les listes de la main courante
   (categories, lieux, moyens) restent dans l'ordre de la maquette.
-- radio, patrouilles, acces : ordre fixe, identique pour tous, avec ce qu'il faut
-  au retour immediat du jeu (`pour_moi`, `priorite`, types d'incidents, `ok`).
+- radio, patrouilles, acces : ordre fixe, identique pour tous. Jamais la reponse
+  attendue : ni `pour_moi` (radio) ni `ok` (acces) ; le retour au candidat
+  pendant l'epreuve est neutre (« pris », « decision enregistree »). La
+  `priorite` d'un message radio part : elle est dite dans le message.
+- voix : chaque ligne parlee (message radio, replique d'un appelant, fiche de
+  main courante) porte `audio` (fichier de static/audio/formation, avec sa
+  version) d'apres le manifeste formation/voix_pcorg.json ecrit par
+  scripts/formation_voix.py ; un message radio porte aussi `duree_ms`, qui
+  allonge son creneau d'affichage (correction.radio_affichages_ms).
 """
 import copy
 import json
 import os
 
-_CHEMIN = os.path.join(os.path.dirname(os.path.abspath(__file__)), "banque_pcorg.json")
+_DOSSIER = os.path.dirname(os.path.abspath(__file__))
+_CHEMIN = os.path.join(_DOSSIER, "banque_pcorg.json")
+CHEMIN_VOIX = os.path.join(_DOSSIER, "voix_pcorg.json")
 _cache = None
 
-_SECRETS = ("points", "ans", "a", "ok")
+_SECRETS = ("points", "ans", "a", "ok", "pour_moi")
+
+
+def charger_voix():
+    """Manifeste des voix {cle: {fichier, v, duree_ms, ...}} ; vide sans manifeste."""
+    try:
+        with open(CHEMIN_VOIX, encoding="utf-8") as f:
+            return json.load(f).get("lignes", {})
+    except FileNotFoundError:
+        return {}
+
+
+def _audio(voix, cle):
+    v = voix.get(cle)
+    return "%s?v=%s" % (v["fichier"], v["v"]) if v else None
+
+
+def _avec_voix(b, voix):
+    """Ajoute `audio` (et `duree_ms` a la radio) aux lignes parlees de la banque."""
+    for m in b["radio"] + b["entrainement"]["radio"]:
+        if m["id"] in voix:
+            m["audio"] = _audio(voix, m["id"])
+            m["duree_ms"] = int(voix[m["id"]]["duree_ms"])
+    for f in b["mc"]["fiches"]:
+        if f["id"] in voix:
+            f["audio"] = _audio(voix, f["id"])
+    for a in b["appel"]:
+        for e in a["etapes"]:
+            if e["id"] in voix:
+                e["audio"] = _audio(voix, e["id"])
+            for c in e["choix"]:
+                if c.get("reaction") and c["id"] + "_r" in voix:
+                    c["audio_reaction"] = _audio(voix, c["id"] + "_r")
+    return b
 
 
 def _banque():
-    """Banque en cache, a ne pas modifier (usage interne du module)."""
+    """Banque en cache, voix comprises, a ne pas modifier (usage interne du module)."""
     global _cache
     if _cache is None:
         with open(_CHEMIN, encoding="utf-8") as f:
-            _cache = json.load(f)
+            _cache = _avec_voix(json.load(f), charger_voix())
     return _cache
+
+
+def voix_epreuve(epreuve):
+    """Fichiers audio d'une epreuve (noms versionnes seulement, aucun texte) :
+    le navigateur les charge pendant la lecture des regles."""
+    b = _banque()
+    if epreuve == "radio":
+        lignes = b["radio"] + b["entrainement"]["radio"]
+    elif epreuve == "mc":
+        lignes = b["mc"]["fiches"]
+    elif epreuve == "appel":
+        lignes = []
+        for a in b["appel"]:
+            for e in a["etapes"]:
+                lignes.append(e)
+                lignes += [{"audio": c.get("audio_reaction")} for c in e["choix"]]
+    else:
+        return []
+    return sorted({x["audio"] for x in lignes if x.get("audio")})
+
+
+def recharger():
+    """Oublie le cache (apres regeneration des voix ou dans les tests)."""
+    global _cache
+    _cache = None
 
 
 def charger():
@@ -74,11 +141,11 @@ def enonce(epreuve, rng):
     """Enonce de `epreuve` pour le candidat (dict pret a serialiser)."""
     b = charger()
     if epreuve == "radio":
-        return {"messages": b["radio"]}
+        return {"messages": _sans_secrets(b["radio"]), "secteur": b["radio_secteur"]}
     if epreuve == "patrouilles":
         return b["patrouilles"]
     if epreuve == "acces":
-        return b["acces"]
+        return _sans_secrets(b["acces"])
     if epreuve == "appel":
         appels = []
         for a in _melange(b["appel"], rng):

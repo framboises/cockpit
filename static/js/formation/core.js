@@ -9,7 +9,9 @@
  *   action(epreuve, donnees) envoi immediat, file de reemission, t_ms = performance.now() - t0
  *   epreuves                 registre {id: {intro(el, enonce, coef), jouer(el, enonce, coef, fini)}}
  *                            (intro est appele avant /debut : enonce vaut null)
- *   son                      {actif, bip(), chirp()}, coupe par defaut (bouton « Son »)
+ *   son                      {actif, bip(), chirp()}, actif par defaut (bouton « Son » pour couper)
+ *   voix                     {precharger(fichiers), jouer(fichier), couper()} : voix ElevenLabs
+ *                            pregenerees (static/audio/formation), le texte s'affiche toujours aussi
  *   groupe()                 minuteurs et ecouteurs arretes ensemble (toutArreter a la fin d'une epreuve)
  *   entete(lead, chrono)     en-tete de l'ecran courant ; chrono(totalMs, depart, groupe, fin) compte a rebours
  * Aucun score ni aucune bonne reponse n'est affiche par le coeur.
@@ -69,7 +71,7 @@
 
   var actx = null;
   F.son = {
-    actif: false,
+    actif: true,  // le test est parle (voix) : son actif, bouton « Son » pour le couper
     bip: function (freq, dur, type, vol) {
       if (!F.son.actif) return;
       try {
@@ -87,6 +89,58 @@
     chirp: function () {
       F.son.bip(1250, 0.05);
       setTimeout(function () { F.son.bip(900, 0.05); }, 70);
+    }
+  };
+
+  // ------------------------------------------------------------ voix
+  // Fichiers mp3 generes une fois (scripts/formation_voix.py), decodes a l'avance
+  // pendant la lecture des regles. Une voix absente, en retard (plus de 1,5 s apres
+  // son heure) ou son coupe : rien ne joue, le texte affiche suffit pour repondre.
+  var AUDIO_BASE = (function () {
+    var src = document.currentScript && document.currentScript.src;
+    return src ? src.replace(/js\/formation\/core\.js.*$/, "audio/formation/") : "/static/audio/formation/";
+  })();
+  var tampons = {}, voixEnCours = null;
+  function contexte() {
+    actx = actx || new (window.AudioContext || window.webkitAudioContext)();
+    if (actx.state === "suspended") actx.resume();
+    return actx;
+  }
+  // Le navigateur n'autorise le son qu'apres un geste : chaque clic reveille le contexte.
+  document.addEventListener("pointerdown", function () { try { contexte(); } catch (e) { /* sans son */ } }, true);
+  document.addEventListener("keydown", function () { try { contexte(); } catch (e) { /* sans son */ } }, true);
+  F.voix = {
+    precharger: function (fichiers) {
+      (fichiers || []).forEach(function (f) {
+        if (!f || tampons[f]) return;
+        tampons[f] = fetch(AUDIO_BASE + f, {credentials: "same-origin"}).then(function (r) {
+          return r.ok ? r.arrayBuffer() : null;
+        }).then(function (b) {
+          if (!b) return null;
+          return new Promise(function (ok) { contexte().decodeAudioData(b, ok, function () { ok(null); }); });
+        }).catch(function () { return null; });
+      });
+    },
+    jouer: function (f) {
+      F.voix.couper();
+      if (!f || !F.son.actif) return;
+      if (!tampons[f]) F.voix.precharger([f]);
+      var demande = {t: performance.now()};
+      voixEnCours = demande;
+      tampons[f].then(function (buf) {
+        if (!buf || voixEnCours !== demande || !F.son.actif || performance.now() - demande.t > 1500) return;
+        try {
+          var c = contexte(), src = c.createBufferSource();
+          src.buffer = buf;
+          src.connect(c.destination);
+          src.start();
+          demande.src = src;
+        } catch (e) { /* sans son : le texte suffit */ }
+      });
+    },
+    couper: function () {
+      if (voixEnCours && voixEnCours.src) { try { voixEnCours.src.stop(); } catch (e) { /* deja fini */ } }
+      voixEnCours = null;
     }
   };
 
@@ -341,13 +395,14 @@
 
   // Rappel permanent (texte fixe, aucune donnee) : qui est qui sur le canal Sud-Est.
   var QUI_FAIT_QUOI = "<details class=\"qfq\" open><summary>Qui fait quoi</summary><ul>" +
-    "<li><b>Vous</b> : PC Org Sud-Est, l'opérateur du PC Organisation sur le canal Sud-Est.</li>" +
+    "<li><b>Vous</b> : PC Org (indicatif radio), l'opérateur du PC Organisation chargé du secteur Sud-Est.</li>" +
     "<li><b>Patrouille</b> 1, 2, 3… : sécurité (bagarre, intrusion, personne agressive).</li>" +
     "<li><b>Tango</b> 1, 2… : technique (barrière, éclairage, électricité).</li>" +
     "<li><b>Secours</b> 1, 2… : blessés, malaises.</li>" +
     "<li><b>Moto</b> 1, 2… : circulation, parkings.</li>" +
-    "<li><b>Placiers du Houx</b>, <b>Porte Est</b>, <b>Camping du Houx</b>, <b>Chef de poste Tribune 40</b> :" +
-    "équipes de terrain du secteur Sud-Est. Elles aussi vous appellent.</li></ul></details>";
+    "<li><b>Placiers du Houx</b>, <b>Camping du Houx</b>, <b>Porte Est</b> : postes fixes du secteur Sud-Est." +
+    " Eux aussi vous appellent.</li>" +
+    "<li><b>Chef de poste Tribune 40</b>, <b>Porte Nord</b>… : postes d'autres secteurs.</li></ul></details>";
 
   var stage = null, etat = null, courant = null, avisMontre = false;
 
@@ -546,7 +601,8 @@
       "<li>Une connexion stable : de préférence filaire ou un bon Wi-Fi. Évitez le partage de connexion 4G.</li>" +
       "<li>Batterie branchée, notifications coupées.</li>" +
       "<li>Environ 25 minutes devant vous, sans interruption.</li>" +
-      "<li>Le son est conseillé mais facultatif : bouton « Son » en haut de l'écran.</li></ul></div>" +
+      "<li>Le test est parlé (radio, appels) : un casque ou des haut-parleurs, volume réglé. Le texte " +
+      "s'affiche aussi à l'écran.</li></ul></div>" +
       "<label class=\"accord\"><input type=\"checkbox\" id=\"f-accord\"><span>J'ai compris que je ne peux " +
       "passer ce test qu'une seule fois. Je le fais seul, sur un ordinateur, dans un endroit calme, et j'ai " +
       "devant moi environ 25 minutes sans interruption.</span></label>" +
@@ -595,10 +651,10 @@
              "environ 25 minutes.");
     corps.innerHTML =
       "<div class=\"rules\"><h3>Votre poste cette nuit</h3><ul>" +
-      "<li>Vous êtes l'opérateur Sud-Est du PC Organisation, sur le canal Sud-Est. Votre indicatif radio : " +
-      "<b>PC Org Sud-Est</b>. Vous parlez par radio aux équipes de terrain.</li>" +
-      "<li>Un message radio commence toujours par le destinataire, puis l'émetteur : « PC Org Sud-Est de " +
-      "Patrouille 2 » veut dire que Patrouille 2 vous appelle.</li>" +
+      "<li>Vous êtes l'opérateur du PC Organisation chargé du <b>secteur Sud-Est</b>, sur le canal Sud-Est. " +
+      "Votre indicatif radio : <b>PC Org</b>. Vous parlez par radio aux équipes de terrain.</li>" +
+      "<li>Procédure radio : <b>Appelé de Appelant, parlez</b>. « PC Org de Patrouille 2, parlez » veut " +
+      "dire que Patrouille 2 appelle le PC Org.</li>" +
       "<li>Qui fait quoi : rappelé en haut de chaque épreuve, inutile de l'apprendre par cœur.</li>" +
       "<li>Une personne qui ne répond plus est toujours une urgence vitale.</li></ul></div>" +
       "<div class=\"rules\"><h3>Avant de commencer</h3><ul>" +
@@ -607,8 +663,21 @@
       "<li>Certaines épreuves sont chronométrées. Faites de votre mieux, la perfection n'est pas attendue.</li>" +
       "<li>Chaque épreuve démarre quand vous cliquez sur « Commencer » : prenez le temps de lire ses règles " +
       "avant.</li>" +
-      "<li>Activez le son si vous le souhaitez (bouton « Son » en haut de l'écran).</li></ul></div>" +
+      "<li>Le test est parlé : vérifiez votre son maintenant. Le texte s'affiche aussi à l'écran ; le bouton " +
+      "« Son » en haut de l'écran coupe les voix.</li></ul></div>" +
+      "<div class=\"row\"><button class=\"btn ghost\" type=\"button\" id=\"f-essai-son\">Tester le son</button>" +
+      "<span class=\"enreg\" id=\"f-essai-texte\" role=\"status\"></span></div>" +
       "<div class=\"row\"><button class=\"btn big\" type=\"button\" id=\"f-poste\">Prendre mon poste</button></div>";
+    document.getElementById("f-essai-son").onclick = function () {
+      if (!F.son.actif) {
+        F.son.actif = true;
+        var b = document.getElementById("f-son");
+        if (b) b.setAttribute("aria-pressed", "true");
+      }
+      F.voix.jouer("essai.mp3");
+      document.getElementById("f-essai-texte").textContent =
+        "« PC Org de Patrouille 2, parlez. Essai radio, comment me recevez-vous ? »";
+    };
     document.getElementById("f-poste").onclick = function () {
       F.son.chirp();
       introEpreuve("radio");
@@ -644,6 +713,10 @@
     corps.innerHTML = avis;
     corps.appendChild(zone);
     mod.intro(zone, null, coef());
+    // voix de l'epreuve chargees pendant la lecture des regles (noms de fichiers seulement)
+    F.api("/api/voix/" + id).then(function (r) {
+      if (r.status === 200 && r.data && r.data.ok) F.voix.precharger(r.data.fichiers);
+    });
     var row = document.createElement("div");
     row.className = "row actions";
     row.innerHTML = "<button class=\"btn big\" type=\"button\" id=\"f-go\">Commencer l'épreuve</button>";
@@ -801,10 +874,11 @@
     if (!stage) return;
     var son = document.getElementById("f-son");
     if (son) {
+      son.setAttribute("aria-pressed", String(F.son.actif));
       son.onclick = function () {
         F.son.actif = !F.son.actif;
         son.setAttribute("aria-pressed", String(F.son.actif));
-        if (F.son.actif) F.son.chirp();
+        if (F.son.actif) F.son.chirp(); else F.voix.couper();
       };
     }
     var e = null;

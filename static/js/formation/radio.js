@@ -1,17 +1,27 @@
 /* Epreuve 1 : le canal radio (maquette test_pcorg.html, RENDER.radio).
+ * Indicatif PC Org, procedure « Appele de Appelant, parlez » ; le candidat prend
+ * les appels a PC Org des postes fixes du Sud-Est, et des moyens mobiles
+ * (Patrouille, Tango, Moto) quand le message porte sur un lieu du Sud-Est.
  * Horaires calcules sur le temps ecoule depuis le debut (comme correction.py) :
- * message k affiche de debut_k a fin_k, en ms de jeu x coef. Une prise envoie
- * {type: "prise", msg, t_ms}. Retour immediat garde (pris, pris a tort, manque).
- * Entrainement : 2 messages, rien n'est enregistre, rejouable. */
+ * message k affiche de debut_k a fin_k, en ms de jeu x coef ; le creneau d'un
+ * message vaut sa cadence, allongee a duree_ms + MARGE_VOIX si sa voix est plus
+ * longue. La voix part a l'affichage, le texte s'affiche en meme temps.
+ * Une prise envoie {type: "prise", msg, t_ms}. Pendant l'epreuve, retour neutre
+ * (« pris », « passé ») : l'enonce ne porte pas la reponse. Entrainement :
+ * 2 messages avec retour juste / faux, rien n'est enregistre, rejouable. */
 (function () {
   "use strict";
   var F = window.Formation;
-  var PREMIER = 800, CADENCE = 8000, CADENCE_PRIO = 6400, SEUIL_PRIO = 2000;
+  var PREMIER = 800, CADENCE = 8000, CADENCE_PRIO = 6400, SEUIL_PRIO = 2000, MARGE_VOIX = 1500;
+  // Meme liste que radio_secteur de formation/banque_pcorg.json.
+  var POSTES_FIXES = "Placiers du Houx, Camping du Houx, Porte Est";
+  var LIEUX = "Camping du Houx (allées H), Porte Est, parkings P4 et P5, rue des Sapins";
 
   function horaires(messages) {
     var t = PREMIER, out = [];
     messages.forEach(function (m) {
       var c = m.priorite ? CADENCE_PRIO : CADENCE;
+      if (typeof m.duree_ms === "number") c = Math.max(c, m.duree_ms + MARGE_VOIX);
       out.push({debut: t, fin: t + c});
       t += c;
     });
@@ -20,24 +30,33 @@
 
   function regles(coef) {
     return "<div class=\"rules\"><h3>Règles</h3><ul>" +
-      "<li>Vous êtes l'opérateur Sud-Est du PC Organisation, sur le canal Sud-Est. Votre indicatif radio : " +
-      "<b>PC Org Sud-Est</b>.</li>" +
-      "<li>Un message radio commence toujours par le destinataire, puis l'émetteur : « PC Org Sud-Est de " +
-      "Patrouille 2 » veut dire que Patrouille 2 vous appelle. Prenez uniquement les messages qui commencent " +
-      "par « PC Org Sud-Est de… », quelle que soit l'équipe qui appelle.</li>" +
-      "<li>Pour prendre un message : bouton <b>Je prends</b> ou barre d'espace.</li>" +
-      "<li>Un message qui ne vous est pas adressé : ne faites rien. C'est le silence radio.</li>" +
+      "<li>Vous êtes l'opérateur du PC Organisation chargé du <b>secteur Sud-Est</b>, sur le canal Sud-Est. " +
+      "Votre indicatif radio : <b>PC Org</b>.</li>" +
+      "<li>Procédure radio : <b>Appelé de Appelant, parlez</b>. « PC Org de Patrouille 2, parlez » veut dire " +
+      "que Patrouille 2 appelle le PC Org. Le message suit.</li>" +
+      "<li>Le PC Org a plusieurs opérateurs, un par secteur : tous les appels « PC Org de… » ne sont pas pour " +
+      "vous. Prenez seulement :<ul>" +
+      "<li>les appels des <b>postes fixes du Sud-Est</b> : " + POSTES_FIXES + ", quel que soit le message ;</li>" +
+      "<li>les appels d'une <b>Patrouille</b>, d'un <b>Tango</b> ou d'une <b>Moto</b> seulement si le message " +
+      "concerne un <b>lieu du Sud-Est</b> : " + LIEUX + ".</li></ul></li>" +
+      "<li>Un appel d'un autre secteur, ou un échange entre deux équipes (« Tango 2 de Tango 1… ») : ne faites " +
+      "rien. C'est le silence radio.</li>" +
+      "<li>Pour prendre un message : bouton <b>Je prends</b> ou barre d'espace, pendant qu'il est affiché.</li>" +
       "<li>Un message <b>PRIORITÉ</b> pour vous doit être pris en moins de " + F.secondes(SEUIL_PRIO / 1000 * coef) +
-      " secondes.</li></ul></div>";
+      " secondes.</li>" +
+      "<li>Les messages sont dits à voix haute et affichés en même temps.</li></ul></div>";
   }
 
   // Deroule le canal dans `el`. opts : {t0, groupe, envoyer(action)|null, fin()}
   function canal(el, messages, coef, opts) {
     var g = opts.groupe, t0 = opts.t0, h = horaires(messages), pris = {};
-    el.innerHTML = "<div class=\"radio\"><div class=\"radio-top\"><span>CANAL SUD-EST · VOUS : PC ORG SUD-EST</span>" +
+    var juge = !opts.envoyer;  // entrainement : retour juste / faux ; epreuve : retour neutre
+    el.innerHTML = "<div class=\"radio\"><div class=\"radio-top\"><span>CANAL SUD-EST · VOUS : PC ORG</span>" +
       "<div class=\"wave\" aria-hidden=\"true\">" + new Array(15).join("<i></i>") + "</div></div>" +
       "<div class=\"live\" aria-live=\"polite\">Écoute du canal…</div>" +
-      "<button class=\"take\" type=\"button\">Je prends</button><ul class=\"log\"></ul></div>";
+      "<button class=\"take\" type=\"button\">Je prends</button>" +
+      "<p class=\"rappel\">Pour vous : " + POSTES_FIXES + " ; Patrouille, Tango ou Moto si le lieu est au Sud-Est (" +
+      LIEUX + ").</p><ul class=\"log\"></ul></div>";
     var wave = el.querySelector(".wave"), live = el.querySelector(".live");
     var bouton = el.querySelector(".take"), journal = el.querySelector(".log");
 
@@ -62,7 +81,10 @@
       var m = messages[k];
       var dt = (t - h[k].debut * coef) / 1000;
       if (opts.envoyer) opts.envoyer({type: "prise", msg: m.id, t_ms: t});
-      if (m.pour_moi) {
+      if (!juge) {
+        noter("Pris · " + m.texte, "na");
+        F.son.bip(1000, 0.05);
+      } else if (m.pour_moi) {
         noter("Pris (" + F.secondes(dt) + " s) · " + m.texte, "ok");
         F.son.bip(1400, 0.05);
       } else {
@@ -86,13 +108,14 @@
       live.textContent = m.texte;
       live.classList.toggle("prio", !!m.priorite);
       wave.classList.add("on");
-      F.son.chirp();
-      g.later(function () { wave.classList.remove("on"); }, 1500);
+      F.voix.jouer(m.audio);
+      g.later(function () { wave.classList.remove("on"); }, typeof m.duree_ms === "number" ? m.duree_ms : 1500);
     };
     var clore = function (k) {
       if (pris[k]) return;
       var m = messages[k];
-      if (m.pour_moi) noter("Manqué · " + m.texte, "ko");
+      if (!juge) noter("Passé · " + m.texte, "na");
+      else if (m.pour_moi) noter("Manqué · " + m.texte, "ko");
       else noter("Laissé passer · " + m.texte, "na");
     };
     var depuis = function (msJeu) { return t0 + msJeu * coef - performance.now(); };
@@ -102,6 +125,7 @@
     });
     var derniere = h[h.length - 1].fin;
     g.later(function () {
+      F.voix.couper();
       live.textContent = "Fin du trafic radio.";
       live.classList.remove("prio");
       bouton.disabled = true;
@@ -150,7 +174,7 @@
       entrainement(el.lastChild, coef);
     },
     jouer: function (el, enonce, coef, fini) {
-      F.entete("Vous êtes PC Org Sud-Est. Prenez les messages qui commencent par « PC Org Sud-Est de… ».", true);
+      F.entete("Vous êtes PC Org, secteur Sud-Est. Prenez les appels du Sud-Est, laissez passer les autres.", true);
       var g = F.groupe();
       var total = canal(el, enonce.messages, coef, {
         t0: F.t0, groupe: g, fin: fini,

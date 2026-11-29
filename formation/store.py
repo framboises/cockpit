@@ -85,7 +85,8 @@ Important : vous ne pouvez passer ce test qu'une seule fois, sans possibilité d
 Avant de commencer :
 - installez-vous seul, au calme, sur un ordinateur (pas de téléphone) ;
 - utilisez une connexion stable, branchez votre ordinateur et coupez les notifications ;
-- prévoyez 25 minutes sans interruption ; le son est conseillé mais facultatif.
+- prévoyez 25 minutes sans interruption ;
+- le test est parlé (radio, appels) : prévoyez un casque ou des haut-parleurs, le texte s'affiche aussi à l'écran.
 
 Vous avez besoin d'un temps aménagé ? Répondez à ce message avant de commencer le test.
 

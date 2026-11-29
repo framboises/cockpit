@@ -73,25 +73,46 @@ def test_radio_une_seule_prise_par_message():
 
 
 def test_radio_indicatif_pc_org():
+    """Indicatif PC Org (decision du 29/11) et procedure « Appele de Appelant,
+    parlez ». Pour le candidat : un appel a PC Org d'un indicatif fixe du
+    secteur, ou d'un moyen mobile (Patrouille, Tango, Moto) dont le message
+    porte sur un lieu du secteur Sud-Est."""
     b = banque.charger()
+    sect = b["radio_secteur"]
+    lieux = ("Porte Est", "allée H", "emplacement H", "P4", "P5", "rue des Sapins")
     for m in b["radio"] + b["entrainement"]["radio"]:
-        pour_moi = m["texte"].startswith(("PC Org Sud-Est de ", "PRIORITÉ, PRIORITÉ. PC Org Sud-Est de "))
-        assert pour_moi is m["pour_moi"], m["id"]
+        t = m["texte"].replace("PRIORITÉ, PRIORITÉ. ", "")
+        appele, reste = t.split(" de ", 1)
+        appelant, contenu = reste.split(", parlez. ", 1)
+        a_pc_org = appele == "PC Org"
+        attendu = a_pc_org and (appelant in sect["indicatifs_fixes"] or any(l in contenu for l in lieux))
+        assert attendu is m["pour_moi"], m["id"]
+        assert m["priorite"] is m["texte"].startswith("PRIORITÉ, PRIORITÉ. "), m["id"]
     txt = json.dumps(b, ensure_ascii=False)
-    # indicatif complet partout (decision du 23/11) : jamais « PC Org » seul
-    assert txt.count("PC Org") == txt.count("PC Org Sud-Est")
-    for ancien in ("PC Est", "PC Orga", "PC Nord", "PC Sud", "PC Village"):
+    for ancien in ("PC Org Sud-Est", "PC Est", "PC Orga", "PC Nord", "PC Sud", "PC Village"):
         assert ancien not in txt, ancien
 
 
 def test_radio_affichages_cadence():
+    """Creneau = cadence (8 s, 6,4 s PRIORITE), allonge a la voix + 1,5 s."""
     aff = correction.radio_affichages_ms()
-    assert aff["r01"] == (800, 8800)
-    assert aff["r05"] == (800 + 4 * 8000, 800 + 4 * 8000 + 6400)
-    assert aff["r14"][1] == correction.duree_min_ms("radio", 1.0) == 800 + 2 * 54400
+    t = 800
+    for m in banque._banque()["radio"]:
+        c = 6400 if m["priorite"] else 8000
+        if "duree_ms" in m:
+            c = max(c, m["duree_ms"] + 1500)
+        assert aff[m["id"]] == (t, t + c), m["id"]
+        t += c
 
 
-# ---------------------------------------------------------------- appel
+def test_enonce_radio_et_acces_sans_reponse():
+    import random
+    r = banque.enonce("radio", random.Random(1))
+    assert r["messages"] and all("pour_moi" not in m for m in r["messages"])
+    assert all("priorite" in m for m in r["messages"])
+    a = banque.enonce("acces", random.Random(1))
+    assert a["badges"] and all("ok" not in x for x in a["badges"])
+
 
 def _meilleurs_choix_appel():
     out = []
@@ -356,8 +377,10 @@ def test_sans_reponse_zero():
 
 
 def test_durees():
-    assert correction.duree_min_ms("radio", 1.33) == round(109600 * 1.33)
-    assert correction.duree_max_ms("radio", 1.0) == 114600
+    fin_radio = max(f for _, f in correction.radio_affichages_ms().values())
+    assert fin_radio >= 109600  # 14 creneaux de base, allonges par les voix
+    assert correction.duree_min_ms("radio", 1.33) == round(fin_radio * 1.33)
+    assert correction.duree_max_ms("radio", 1.0) == fin_radio + 5000
     inc = banque.charger()["patrouilles"]["INCIDENTS"]
     assert correction.duree_min_ms("patrouilles", 1.0) == inc[-1]["t"] * 1000
     fin = max(i["t"] + i["dl"] for i in inc)
@@ -393,8 +416,9 @@ def test_ordre_fixe_temps_reel():
         assert banque.enonce(ep, random.Random(1)) == banque.enonce(ep, random.Random(99)), ep
     radio = banque.enonce("radio", random.Random(5))["messages"]
     assert [m["id"] for m in radio] == ["r%02d" % i for i in range(1, 15)]
-    assert all("pour_moi" in m and "priorite" in m for m in radio)
-    assert all("ok" in b for b in banque.enonce("acces", random.Random(5))["badges"])
+    # jamais la reponse attendue (corrige du 29/11) : retour neutre pendant l'epreuve
+    assert all("pour_moi" not in m and "priorite" in m for m in radio)
+    assert all("ok" not in b for b in banque.enonce("acces", random.Random(5))["badges"])
 
 
 def test_ordre_melange_questions():

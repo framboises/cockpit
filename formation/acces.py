@@ -88,6 +88,21 @@ def est_bloque(db, email, ip, now):
             or _compte(db, cle_email, now - FENETRE_JOUR) >= PLAFOND_EMAIL_JOUR)
 
 
+def etat_blocage(db, email, now):
+    """Echecs d'identification comptes pour la seule cle e-mail du candidat."""
+    cle = _cles(email, "")[0]
+    n15 = _compte(db, cle, now - FENETRE_ECHECS)
+    n24 = _compte(db, cle, now - FENETRE_JOUR)
+    return {"echecs_15min": n15, "echecs_24h": n24,
+            "bloque": n15 >= SEUIL_ECHECS or n24 >= PLAFOND_EMAIL_JOUR}
+
+
+def debloquer(db, email):
+    """Supprime les echecs de la cle e-mail (jamais ceux des IP) ; renvoie le nombre supprime."""
+    cle = _cles(email, "")[0]
+    return db["essais_connexion"].delete_many({"cle": cle}).deleted_count
+
+
 def _paire(db, email, tel4):
     e = normaliser_email(email) if isinstance(email, str) else None
     t4 = tel4.strip() if isinstance(tel4, str) else ""

@@ -35,7 +35,7 @@
         if (k >= fiches.length) { fini(); return; }
         var m = fiches[k], envoye = false, averti = false;
         F.entete("Message " + (k + 1) + " / " + fiches.length + ".");
-        el.innerHTML = "<div class=\"msg\"><span class=\"from\">" + esc(m.de) + " → PC Org Sud-Est</span>" +
+        el.innerHTML = "<div class=\"msg\"><span class=\"from\">" + esc(m.de) + " → PC Org</span>" +
           "<span class=\"ty typing\"></span></div>" +
           "<form class=\"mc\" autocomplete=\"off\" novalidate>" +
           "<label>Catégorie<select name=\"cat\">" + options(noms) + "</select></label>" +
@@ -46,6 +46,7 @@
           "<div class=\"row actions\"><button class=\"btn\" type=\"button\">Enregistrer la fiche</button></div>" +
           "<p class=\"enreg\" role=\"status\"></p>";
         var ty = el.querySelector(".ty"), form = el.querySelector("form");
+        F.voix.jouer(m.audio);  // le message est dit pendant qu'il s'affiche
         var bouton = el.querySelector(".actions .btn"), enreg = el.querySelector(".enreg");
         if (F.reduit) {
           ty.textContent = m.texte;

@@ -3,7 +3,9 @@
  * l'appel, chaque choix mene a `suite` (etape suivante) ou clot l'appel sur la
  * `reaction` de l'appelant. Chaque choix envoie {type: "reponse", question:
  * id de l'etape, choix}. Aucun retour juste / faux : « Réponse enregistrée ».
- * Pas de compte a rebours visible (spec 12). */
+ * Pas de compte a rebours visible (spec 12). Chaque replique de l'appelant est
+ * dite (voix pregeneree, `audio` / `audio_reaction`, son de ligne telephonique)
+ * et affichee en meme temps. */
 (function () {
   "use strict";
   var F = window.Formation;
@@ -30,17 +32,18 @@
         var conv = el.querySelector(".call"), opts = el.querySelector(".choices"), enreg = el.querySelector(".enreg");
         F.son.bip(660, 0.2, "sine", 0.06);
         g.later(function () { F.son.bip(660, 0.2, "sine", 0.06); }, 350);
-        var bulle = function (texte, qui) {
+        var bulle = function (texte, qui, audio) {
+          if (qui === "them") F.voix.jouer(audio); else F.voix.couper();
           var d = document.createElement("div");
           d.className = "bub " + qui;
           var sm = document.createElement("small");
-          sm.textContent = qui === "them" ? "Appelant" : "Vous, PC Org Sud-Est";
+          sm.textContent = qui === "them" ? "Appelant" : "Vous, PC Org";
           d.appendChild(sm);
           d.appendChild(document.createTextNode(texte));
           conv.appendChild(d);
         };
         // Fin de l'appel : derniere reaction de l'appelant, puis appel suivant.
-        var raccrocher = function (reaction) {
+        var raccrocher = function (reaction, reactionAudio) {
           var suite = function () {
             var f = document.createElement("p");
             f.className = "fin-appel";
@@ -49,12 +52,12 @@
             c++;
             g.later(appel, 1800);
           };
-          if (reaction) { bulle(reaction, "them"); g.later(suite, 1600); } else suite();
+          if (reaction) { bulle(reaction, "them", reactionAudio); g.later(suite, 1600); } else suite();
         };
         var etape = function () {
           if (!cur) { raccrocher(null); return; }
           var e = cur;
-          bulle(e.appelant, "them");
+          bulle(e.appelant, "them", e.audio);
           opts.innerHTML = "";
           enreg.textContent = "";
           var repondu = false;
@@ -72,7 +75,7 @@
               enreg.textContent = "Réponse enregistrée.";
               var suivante = ch.suite && Object.prototype.hasOwnProperty.call(parId, ch.suite) ? parId[ch.suite] : null;
               if (suivante) { cur = suivante; g.later(etape, 900); }
-              else g.later(function () { raccrocher(ch.reaction); }, 700);
+              else g.later(function () { raccrocher(ch.reaction, ch.audio_reaction); }, 700);
             };
             opts.appendChild(b);
           });

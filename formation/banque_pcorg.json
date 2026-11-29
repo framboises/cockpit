@@ -1,88 +1,88 @@
 {
- "version": 2,
+ "version": 3,
  "source": "maquette test_pcorg.html (PC ORG REBOOT, 2026)",
  "radio": [
   {
    "id": "r01",
-   "texte": "PC Org Sud-Est de Patrouille 2 : en position Porte Est, rien à signaler.",
+   "texte": "PC Org de Patrouille 2, parlez. En position Porte Est, rien à signaler.",
    "pour_moi": true,
    "priorite": false
   },
   {
    "id": "r02",
-   "texte": "Tango 2 de Tango 1 : barriérage allée 12 terminé, je te rejoins.",
+   "texte": "Tango 2 de Tango 1, parlez. Barriérage allée 12 terminé, je te rejoins.",
    "pour_moi": false,
    "priorite": false
   },
   {
    "id": "r03",
-   "texte": "PC Org Sud-Est de Placiers du Houx : un véhicule bloque l'allée H, je demande une dépanneuse.",
+   "texte": "PC Org de Placiers du Houx, parlez. Un véhicule bloque l'allée H, je demande une dépanneuse.",
    "pour_moi": true,
    "priorite": false
   },
   {
    "id": "r04",
-   "texte": "Patrouille 2 de PC Org Sud-Est : bien reçu, restez en position.",
+   "texte": "PC Org de Patrouille 1, parlez. Attroupement devant la Porte Nord, je reste sur place.",
    "pour_moi": false,
    "priorite": false
   },
   {
    "id": "r05",
-   "texte": "PRIORITÉ, PRIORITÉ. Secours 2 de Secours 1 : malaise grave tribune T5, rejoins-moi.",
+   "texte": "PRIORITÉ, PRIORITÉ. Secours 2 de Secours 1, parlez. Malaise grave tribune T5, rejoins-moi.",
    "pour_moi": false,
    "priorite": true
   },
   {
    "id": "r06",
-   "texte": "PC Org Sud-Est de Porte Est : un groupe demande où partent les navettes.",
+   "texte": "PC Org de Porte Est, parlez. Un groupe demande où partent les navettes.",
    "pour_moi": true,
    "priorite": false
   },
   {
    "id": "r07",
-   "texte": "Moto 2 de Moto 1 : parking P4 complet, je bascule sur le P5.",
+   "texte": "PC Org de Moto 1, parlez. Parking P2 complet, je bascule sur le P3.",
    "pour_moi": false,
    "priorite": false
   },
   {
    "id": "r08",
-   "texte": "PRIORITÉ, PRIORITÉ. PC Org Sud-Est de Placiers du Houx : un barbecue a mis le feu à une tente, emplacement H40 !",
+   "texte": "PRIORITÉ, PRIORITÉ. PC Org de Placiers du Houx, parlez. Un barbecue a mis le feu à une tente, emplacement H40 !",
    "pour_moi": true,
    "priorite": true
   },
   {
    "id": "r09",
-   "texte": "Patrouille 3 de Patrouille 1 : je quitte la porte 2 pour une ronde, tu prends le relais.",
+   "texte": "Patrouille 3 de Patrouille 1, parlez. Je quitte la porte 2 pour une ronde, tu prends le relais.",
    "pour_moi": false,
    "priorite": false
   },
   {
    "id": "r10",
-   "texte": "Tango 1 de PC Org Sud-Est : intervention allée 12 annulée.",
+   "texte": "PC Org de Tango 3, parlez. Barrière couchée au Tertre Rouge, je m'en occupe.",
    "pour_moi": false,
    "priorite": false
   },
   {
    "id": "r11",
-   "texte": "PC Org Sud-Est de Tango 2 : panne d'éclairage rue des Sapins, je prends en charge.",
+   "texte": "PC Org de Tango 2, parlez. Panne d'éclairage rue des Sapins, je prends en charge.",
    "pour_moi": true,
    "priorite": false
   },
   {
    "id": "r12",
-   "texte": "PC Org Sud-Est de Patrouille 2 : personne en état d'ivresse au camping H, je reste avec elle.",
+   "texte": "PC Org de Patrouille 3, parlez. Personne en état d'ivresse au parking P4, je reste avec elle.",
    "pour_moi": true,
    "priorite": false
   },
   {
    "id": "r13",
-   "texte": "Patrouille 3 de Chef de poste Tribune 40 : un spectateur cherche sa voiture, tu peux passer ?",
+   "texte": "Patrouille 3 de Chef de poste Tribune 40, parlez. Un spectateur cherche sa voiture, tu peux passer ?",
    "pour_moi": false,
    "priorite": false
   },
   {
    "id": "r14",
-   "texte": "PC Org Sud-Est de Camping du Houx : bagarre entre deux groupes, emplacement H12, je demande du renfort.",
+   "texte": "PC Org de Camping du Houx, parlez. Bagarre entre deux groupes, emplacement H12, je demande du renfort.",
    "pour_moi": true,
    "priorite": false
   }
@@ -545,7 +545,7 @@
    {
     "id": "m1",
     "de": "Tango 1",
-    "texte": "PC Org Sud-Est de Tango 1, 22 h 41 : la barrière de l'allée 12 au Grand Paddock est réparée, je quitte les lieux.",
+    "texte": "PC Org de Tango 1, parlez. À 22 h 41, la barrière de l'allée 12 au Grand Paddock est réparée, je quitte les lieux.",
     "ans": {
      "cat": "Technique",
      "zone": "Grand Paddock",
@@ -556,7 +556,7 @@
    {
     "id": "m2",
     "de": "Moto 1",
-    "texte": "PC Org Sud-Est de Moto 1, 22 h 53 : un véhicule est garé sur l'accès pompiers du Parking Sud, propriétaire introuvable, je demande l'enlèvement.",
+    "texte": "PC Org de Moto 1, parlez. À 22 h 53, un véhicule est garé sur l'accès pompiers du Parking Sud, propriétaire introuvable, je demande l'enlèvement.",
     "ans": {
      "cat": "Fourrière",
      "zone": "Parking Sud",
@@ -567,7 +567,7 @@
    {
     "id": "m3",
     "de": "Patrouille 2",
-    "texte": "PC Org Sud-Est de Patrouille 2, 23 h 02 : deux personnes en altercation devant la buvette de Maison Blanche, situation calmée, pas de blessé.",
+    "texte": "PC Org de Patrouille 2, parlez. À 23 h 02, deux personnes en altercation devant la buvette de Maison Blanche, situation calmée, pas de blessé.",
     "ans": {
      "cat": "Sécurité",
      "zone": "Maison Blanche",
@@ -1676,13 +1676,13 @@
   "radio": [
    {
     "id": "e01",
-    "texte": "PC Org Sud-Est de Patrouille 4 : arrivée au parking P2, rien à signaler.",
+    "texte": "PC Org de Patrouille 4, parlez. Arrivée au parking P5, rien à signaler.",
     "pour_moi": true,
     "priorite": false
    },
    {
     "id": "e02",
-    "texte": "Tango 3 de PC Org Sud-Est : bien reçu, terminé.",
+    "texte": "PC Org de Patrouille 1, parlez. Arrivée au Village, rien à signaler.",
     "pour_moi": false,
     "priorite": false
    }
@@ -1703,5 +1703,18 @@
     }
    ]
   }
+ },
+ "radio_secteur": {
+  "indicatifs_fixes": [
+   "Placiers du Houx",
+   "Camping du Houx",
+   "Porte Est"
+  ],
+  "lieux": [
+   "Camping du Houx (allées H)",
+   "Porte Est",
+   "parkings P4 et P5",
+   "rue des Sapins"
+  ]
  }
 }

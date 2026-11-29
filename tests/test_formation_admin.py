@@ -18,7 +18,7 @@ from flask_wtf.csrf import CSRFProtect, generate_csrf
 from pymongo import MongoClient
 from pymongo.errors import PyMongoError
 
-from formation import store
+from formation import acces, store
 
 EN_TETE = (["forms_id", "nom", "prenom", "email", "statut", "debut", "duree_s"]
            + store.EPREUVES + ["global", "amenagement", "reprises", "drapeaux"])
@@ -276,6 +276,50 @@ def test_reinitialiser_sans_motif_400(env):
     assert _post(env.client, url, {"motif": "encore"}).status_code == 404
     l = env.client.get("/api/formation/admin/candidats").get_json()["candidats"][0]
     assert l["statut"] == "non_commence"
+
+
+# --- Deblocage d'identification -----------------------------------------------------
+
+def _echecs(db, cle, n, t=None):
+    t = t or datetime.now(timezone.utc)
+    db["essais_connexion"].insert_many(
+        [{"campagne": store.CAMPAGNE, "cle": cle, "t": t} for _ in range(n)])
+
+
+def test_blocage_visible_et_debloquer(env):
+    a = _cand(env.db, "a@x.fr")
+    d = env.client.get("/api/formation/admin/tentative/%s" % a).get_json()
+    assert d["blocage"] == {"echecs_15min": 0, "echecs_24h": 0, "bloque": False}
+    _echecs(env.db, "email:a@x.fr", 5)
+    _echecs(env.db, "ip:10.0.0.1", 3)
+    _echecs(env.db, "email:autre@x.fr", 2)
+    d = env.client.get("/api/formation/admin/tentative/%s" % a).get_json()
+    assert d["blocage"] == {"echecs_15min": 5, "echecs_24h": 5, "bloque": True}
+    r = _post(env.client, "/api/formation/admin/candidat/%s/debloquer" % a)
+    assert r.status_code == 200 and r.get_json() == {"ok": True, "supprimes": 5}
+    assert env.db["essais_connexion"].count_documents({"cle": "email:a@x.fr"}) == 0
+    assert env.db["essais_connexion"].count_documents({"cle": "ip:10.0.0.1"}) == 3
+    assert env.db["essais_connexion"].count_documents({"cle": "email:autre@x.fr"}) == 2
+    j = env.db["journal_admin"].find_one({"action": "deblocage"})
+    assert j["auteur"] == "doa@aco.fr" and j["details"] == {"candidat_id": a, "supprimes": 5}
+    d = env.client.get("/api/formation/admin/tentative/%s" % a).get_json()
+    assert d["blocage"]["bloque"] is False and len(d["journal"]) == 1
+
+
+def test_debloquer_leve_le_plafond_24h(env):
+    a = _cand(env.db, "a@x.fr")
+    now = datetime.now(timezone.utc)
+    _echecs(env.db, "email:a@x.fr", 20, now - timedelta(hours=3))
+    assert acces.essayer(env.db, "a@x.fr", "5678", "10.1.1.1", now)[0] == "bloque"
+    _post(env.client, "/api/formation/admin/candidat/%s/debloquer" % a)
+    assert acces.essayer(env.db, "a@x.fr", "5678", "10.2.2.2", now)[0] == "ok"
+
+
+def test_debloquer_csrf_et_inconnu(env):
+    a = _cand(env.db, "a@x.fr")
+    assert env.client.post("/api/formation/admin/candidat/%s/debloquer" % a, json={}).status_code == 400
+    r = _post(env.client, "/api/formation/admin/candidat/%s/debloquer" % ObjectId())
+    assert r.status_code == 404 and r.get_json()["error"] == "candidat_introuvable"
 
 
 # --- Statistiques et exports --------------------------------------------------------

@@ -423,7 +423,8 @@
     }
     if (ep === "radio") {
       (enonce.messages || []).forEach(function (m) {
-        ol.appendChild(el("li", null, [m.texte, m.pour_moi ? el("span", {"class": "fa-tag", text: "pour PC Org"}) : null,
+        var pm = c[m.id] ? c[m.id].pour_moi : m.pour_moi;  // reponse lue dans le corrige, plus dans l'enonce
+        ol.appendChild(el("li", null, [m.texte, pm ? el("span", {"class": "fa-tag", text: "pour PC Org"}) : null,
           m.priorite ? el("span", {"class": "fa-tag", text: "PRIORITÉ"}) : null]));
       });
     } else if (ep === "appel") {
@@ -452,7 +453,7 @@
       ol.appendChild(el("p", {"class": "fa-muted", text: "Heure " + enonce.heure + ", couleurs admises : " + (enonce.couleurs || []).join(", ")}));
       (enonce.badges || []).forEach(function (b) {
         ol.appendChild(el("li", null, [b.col + " " + b.num + " jusqu'à " + b.until,
-          el("span", {"class": "fa-tag", text: b.ok ? "à laisser entrer" : "à refuser"})]));
+          el("span", {"class": "fa-tag", text: (c[b.id] ? c[b.id].ok : b.ok) ? "à laisser entrer" : "à refuser"})]));
       });
     }
     return ol;
@@ -510,6 +511,25 @@
       corps.appendChild(dl([["E-mail", c.email], ["Id Forms", c.forms_id === null ? "" : String(c.forms_id)],
         ["Réponse Forms", fmtDate(c.forms_repondu_le)], ["Fictif", c.fictif ? "oui" : ""]]));
 
+      // Identification (blocage anti-bruteforce)
+      var bl = d.blocage || {echecs_15min: 0, echecs_24h: 0, bloque: false};
+      var ligneId = el("div", {"class": "fa-actions-d"}, [
+        el("span", {"class": bl.bloque ? "fa-ko" : "fa-muted", text: "Identification : " + (bl.bloque
+          ? "Bloqué (" + bl.echecs_15min + " échecs en 15 min, " + bl.echecs_24h + " sur 24 h)"
+          : "Non bloqué")})]);
+      if (bl.echecs_24h > 0) {
+        var bDeb = el("button", {"class": "fa-btn", onclick: function () {
+          bDeb.disabled = true;
+          api("POST", "/candidat/" + encodeURIComponent(id) + "/debloquer", {}).then(function (r) {
+            if (!r.ok) { bDeb.disabled = false; toast("error", message(r)); return; }
+            toast("success", "Candidat débloqué.");
+            ouvrirDetail(id);
+          });
+        }}, [icone("lock_open"), "Débloquer"]);
+        ligneId.appendChild(bDeb);
+      }
+      corps.appendChild(ligneId);
+
       // Amenagement
       var chk = el("input", {type: "checkbox", id: "fa-d-amen"});
       chk.checked = !!c.amenagement;
@@ -555,7 +575,8 @@
         corps.appendChild(el("ul", null, d.journal.map(function (j) {
           var det = j.details || {};
           var txt = j.action === "amenagement" ? "aménagement " + (det.apres ? "activé" : "retiré")
-            : j.action === "reinitialisation" ? "réinitialisation : " + det.motif : j.action;
+            : j.action === "reinitialisation" ? "réinitialisation : " + det.motif
+            : j.action === "deblocage" ? "déblocage de l'identification (" + det.supprimes + " échecs supprimés)" : j.action;
           return el("li", {text: fmtDate(j.t) + " - " + j.auteur + " - " + txt});
         })));
       }
