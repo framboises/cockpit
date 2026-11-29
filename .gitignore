@@ -57,3 +57,5 @@ google-services.json
 *.keystore
 # Local secrets written by `elevenlabs onboard`
 /.env
+# mp3 en clair des voix du test PC Organisation (publies chiffres)
+/formation/.voix/

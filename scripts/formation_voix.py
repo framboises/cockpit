@@ -8,10 +8,17 @@ comme fichiers statiques : ElevenLabs n'est jamais appele pendant le test.
 
 Lignes parlees : messages radio (epreuve et entrainement), repliques des
 appelants du 38 17 (etapes et reactions, cle `<choix>_r`), fiches de main
-courante, et l'essai de son de la prise de poste. Chaque emetteur radio garde
-sa voix (CASTING). Les fichiers vont dans static/audio/formation/<cle>.mp3,
-le manifeste dans formation/voix_pcorg.json (fichier, version, duree_ms, hash
-de ce qui a ete demande : une ligne inchangee n'est pas regeneree).
+courante, appels radio des incidents des patrouilles, et l'essai de son de la
+prise de poste. Chaque emetteur radio garde sa voix (CASTING, POSTES_ZONE).
+
+Fichiers publies CHIFFRES (AES-GCM, une cle par fichier) : static/audio/formation/
+<empreinte du chiffre>.bin = iv (12 octets) + chiffre. Le navigateur les precharge
+pendant la lecture des regles mais ne peut les lire qu'avec la cle, envoyee dans
+l'enonce au demarrage de l'epreuve (/debut). Noms impossibles a deviner. Seul
+l'essai de son est publie en clair (essai.mp3). Le manifeste formation/voix_pcorg.json
+(jamais servi) garde fichier, cle, duree_ms et l'empreinte de ce qui a ete demande :
+une ligne inchangee n'est ni regeneree ni rechiffree. Les mp3 en clair restent dans
+formation/.voix/ (cache local, ignore par git).
 
 Cle : ELEVENLABS_API_KEY dans l'environnement ou dans le .env du depot (ecrit
 par `npx @elevenlabs/cli onboard`, jamais commite). Effets audio : ffmpeg.
@@ -31,6 +38,7 @@ sys.path.insert(0, RACINE)
 from formation import banque  # noqa: E402
 
 SORTIE = os.path.join(RACINE, "static", "audio", "formation")
+CACHE = os.path.join(RACINE, "formation", ".voix")  # mp3 en clair, jamais publies ni commites
 MODELE = "eleven_v4"
 TRAITEMENT = "3"  # a changer si les filtres ffmpeg changent : tout est regenere
 
@@ -60,6 +68,11 @@ CASTING = {
     "Chef de poste Tribune 40": "victoria_j",
 }
 APPELANTS = {"a1": ("victoria_j", "[panicked]"), "a2": ("darlene", "[worried, on the verge of tears]")}
+# Appels radio des incidents des patrouilles : le chef de poste de la zone appelle.
+POSTES_ZONE = {
+    "Village": "clemence", "Grand Paddock": "alain", "Tribunes": "nicolas", "Parking Sud": "sarah",
+    "Maison Blanche": "franck", "Camping Nord": "sarah_n", "Accès Est": "kevin", "Zone Est": "olivier",
+}
 ESSAI = ("essai", "PC Org de Patrouille 2, parlez. Essai radio, comment me recevez-vous ?", "maxime")
 
 FILTRES = {
@@ -124,6 +137,8 @@ def lignes():
             for c in e["choix"]:
                 if c.get("reaction"):
                     out.append((c["id"] + "_r", ton + " " + dit(c["reaction"]), voix, "tel"))
+    for i in b["patrouilles"]["INCIDENTS"] + b["entrainement"]["patrouilles"]["INCIDENTS"]:
+        out.append((i["id"], dit(banque.appel_incident(i)), POSTES_ZONE[i["zone"]], "radio"))
     out.append((ESSAI[0], ESSAI[1], ESSAI[2], "radio"))
     return out
 
@@ -152,9 +167,31 @@ def _duree_ms(chemin):
     return int(round(float(r.stdout.strip()) * 1000))
 
 
-def _version(chemin):
-    with open(chemin, "rb") as f:
-        return hashlib.sha1(f.read()).hexdigest()[:8]
+def _chiffrer(clair, cle):
+    """iv + AES-GCM(clair) ; nom de fichier = empreinte du resultat."""
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+    iv = os.urandom(12)
+    data = iv + AESGCM(cle).encrypt(iv, clair, None)
+    return hashlib.sha256(data).hexdigest()[:20] + ".bin", data
+
+
+def _publier(cle_ligne, chemin_clair, prec):
+    """Publie la ligne : essai en clair, le reste chiffre (cle reprise si inchangee)."""
+    import base64
+    with open(chemin_clair, "rb") as f:
+        clair = f.read()
+    if cle_ligne == ESSAI[0]:
+        with open(os.path.join(SORTIE, "essai.mp3"), "wb") as f:
+            f.write(clair)
+        return {"fichier": "essai.mp3"}
+    if prec and prec.get("cle") and prec.get("fichier", "").endswith(".bin") \
+            and os.path.exists(os.path.join(SORTIE, prec["fichier"])):
+        return {"fichier": prec["fichier"], "cle": prec["cle"]}
+    cle = os.urandom(16)
+    nom, data = _chiffrer(clair, cle)
+    with open(os.path.join(SORTIE, nom), "wb") as f:
+        f.write(data)
+    return {"fichier": nom, "cle": base64.b64encode(cle).decode("ascii")}
 
 
 def generer(force=False, seulement=None):
@@ -162,6 +199,7 @@ def generer(force=False, seulement=None):
     _cle_api()
     client = ElevenLabs(api_key=os.environ["ELEVENLABS_API_KEY"])
     os.makedirs(SORTIE, exist_ok=True)
+    os.makedirs(CACHE, exist_ok=True)
     try:
         with open(banque.CHEMIN_VOIX, encoding="utf-8") as f:
             manifeste = json.load(f)
@@ -171,31 +209,35 @@ def generer(force=False, seulement=None):
     nouvelles, faites = {}, 0
     for cle, texte, voix, filtre in lignes():
         emp = _empreinte(texte, voix, filtre)
-        fichier = cle + ".mp3"
-        dest = os.path.join(SORTIE, fichier)
+        clair = os.path.join(CACHE, cle + ".mp3")
+        ancien_public = os.path.join(SORTIE, cle + ".mp3")  # avant le chiffrement (29/11)
+        if not os.path.exists(clair) and os.path.exists(ancien_public) and cle != ESSAI[0]:
+            os.replace(ancien_public, clair)
         prec = anciennes.get(cle)
-        a_faire = force or prec is None or prec.get("empreinte") != emp or not os.path.exists(dest)
+        a_faire = force or prec is None or prec.get("empreinte") != emp or not os.path.exists(clair)
         if seulement is not None:
             a_faire = cle in seulement
-        if not a_faire and prec is not None:
-            nouvelles[cle] = prec
-            continue
-        audio = client.text_to_speech.convert(text=texte, voice_id=VOIX[voix], model_id=MODELE,
-                                              language_code="fr", output_format="mp3_44100_128")
-        with tempfile.NamedTemporaryFile(suffix=".mp3", delete=False) as tmp:
-            for morceau in audio:
-                tmp.write(morceau)
-        try:
-            _ffmpeg(tmp.name, dest, filtre)
-        finally:
-            os.unlink(tmp.name)
-        nouvelles[cle] = {"fichier": fichier, "v": _version(dest), "duree_ms": _duree_ms(dest),
-                          "voix": voix, "filtre": filtre, "empreinte": emp, "texte": texte}
-        faites += 1
-        print("%-10s %5d ms  %-10s %s" % (cle, nouvelles[cle]["duree_ms"], voix, texte))
-    # fichiers orphelins (ligne retiree de la banque) : supprimes
+        if a_faire:
+            audio = client.text_to_speech.convert(text=texte, voice_id=VOIX[voix], model_id=MODELE,
+                                                  language_code="fr", output_format="mp3_44100_128")
+            with tempfile.NamedTemporaryFile(suffix=".mp3", delete=False) as tmp:
+                for morceau in audio:
+                    tmp.write(morceau)
+            try:
+                _ffmpeg(tmp.name, clair, filtre)
+            finally:
+                os.unlink(tmp.name)
+            prec = None  # nouveau son : nouvelle cle, nouveau fichier
+            faites += 1
+        ligne = {"duree_ms": _duree_ms(clair), "voix": voix, "filtre": filtre, "empreinte": emp, "texte": texte}
+        ligne.update(_publier(cle, clair, prec))
+        nouvelles[cle] = ligne
+        if a_faire:
+            print("%-10s %5d ms  %-10s %s" % (cle, ligne["duree_ms"], voix, texte))
+    # fichiers publies orphelins (ligne retiree ou rechiffree) : supprimes
+    publies = {v["fichier"] for v in nouvelles.values()}
     for nom in os.listdir(SORTIE):
-        if nom.endswith(".mp3") and nom[:-4] not in nouvelles:
+        if nom not in publies:
             os.unlink(os.path.join(SORTIE, nom))
     with open(banque.CHEMIN_VOIX, "w", encoding="utf-8") as f:
         json.dump({"modele": MODELE, "lignes": dict(sorted(nouvelles.items()))}, f,
@@ -222,7 +264,7 @@ def verifier():
         texte = None
         for _essai in range(3):
             try:
-                with open(os.path.join(SORTIE, v["fichier"]), "rb") as f:
+                with open(os.path.join(CACHE, cle + ".mp3"), "rb") as f:
                     texte = client.speech_to_text.convert(file=f, model_id="scribe_v3", language_code="fr").text
                 break
             except Exception as e:  # coupure reseau : on reessaie

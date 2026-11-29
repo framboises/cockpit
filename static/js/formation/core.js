@@ -93,14 +93,18 @@
   };
 
   // ------------------------------------------------------------ voix
-  // Fichiers mp3 generes une fois (scripts/formation_voix.py), decodes a l'avance
-  // pendant la lecture des regles. Une voix absente, en retard (plus de 1,5 s apres
-  // son heure) ou son coupe : rien ne joue, le texte affiche suffit pour repondre.
+  // Fichiers generes une fois (scripts/formation_voix.py) et publies CHIFFRES
+  // (AES-GCM, iv 12 octets en tete) : prechargement des octets pendant la lecture
+  // des regles (GET /api/voix/<epreuve>, noms seulement), cle recue avec l'enonce
+  // (/debut) puis dechiffrement + decodage aussitot (preparerEnonce). Une voix
+  // est {f, k} ; une chaine (essai.mp3) est un fichier en clair. Absente, en
+  // retard (plus de 1,5 s apres son heure) ou son coupe : rien ne joue, le texte
+  // affiche suffit pour repondre.
   var AUDIO_BASE = (function () {
     var src = document.currentScript && document.currentScript.src;
     return src ? src.replace(/js\/formation\/core\.js.*$/, "audio/formation/") : "/static/audio/formation/";
   })();
-  var tampons = {}, voixEnCours = null;
+  var octets = {}, prets = {}, voixEnCours = null, fileVoix = [], RETARD_MAX = 1500, ATTENTE_FILE_MAX = 8000;
   function contexte() {
     actx = actx || new (window.AudioContext || window.webkitAudioContext)();
     if (actx.state === "suspended") actx.resume();
@@ -109,36 +113,98 @@
   // Le navigateur n'autorise le son qu'apres un geste : chaque clic reveille le contexte.
   document.addEventListener("pointerdown", function () { try { contexte(); } catch (e) { /* sans son */ } }, true);
   document.addEventListener("keydown", function () { try { contexte(); } catch (e) { /* sans son */ } }, true);
+  function telecharger(f) {
+    if (!octets[f]) {
+      octets[f] = fetch(AUDIO_BASE + f, {credentials: "same-origin"}).then(function (r) {
+        return r.ok ? r.arrayBuffer() : null;
+      }).catch(function () { return null; });
+    }
+    return octets[f];
+  }
+  function b64(s) {
+    var bin = atob(s), out = new Uint8Array(bin.length);
+    for (var i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+    return out;
+  }
+  function decoder(buf) {
+    if (!buf) return null;
+    return new Promise(function (ok) { contexte().decodeAudioData(buf, ok, function () { ok(null); }); });
+  }
+  function nomVoix(v) { return typeof v === "string" ? v : (v && v.f) || null; }
+  // Promesse du son decode (AudioBuffer ou null), mise en cache.
+  function preparer(v) {
+    var f = nomVoix(v);
+    if (!f) return Promise.resolve(null);
+    if (!prets[f]) {
+      prets[f] = telecharger(f).then(function (buf) {
+        if (!buf) return null;
+        if (typeof v === "string") return decoder(buf);
+        if (!(window.crypto && crypto.subtle) || !v.k) return null;
+        var data = new Uint8Array(buf);
+        return crypto.subtle.importKey("raw", b64(v.k), {name: "AES-GCM"}, false, ["decrypt"]).then(function (cle) {
+          return crypto.subtle.decrypt({name: "AES-GCM", iv: data.slice(0, 12)}, cle, data.slice(12));
+        }).then(decoder);
+      }).catch(function () { return null; });
+    }
+    return prets[f];
+  }
+  function lancer(buf, fin) {
+    var c = contexte(), src = c.createBufferSource();
+    src.buffer = buf;
+    src.connect(c.destination);
+    src.onended = fin || null;
+    src.start();
+    return src;
+  }
+  function suivantFile() {
+    if (voixEnCours || !fileVoix.length) return;
+    var x = fileVoix.shift();
+    if (performance.now() - x.t > ATTENTE_FILE_MAX) { suivantFile(); return; }
+    var demande = {};
+    voixEnCours = demande;
+    preparer(x.v).then(function (buf) {
+      if (voixEnCours !== demande) return;
+      if (!buf || !F.son.actif) { voixEnCours = null; suivantFile(); return; }
+      try {
+        demande.src = lancer(buf, function () {
+          if (voixEnCours === demande) { voixEnCours = null; suivantFile(); }
+        });
+      } catch (e) { voixEnCours = null; suivantFile(); }
+    });
+  }
   F.voix = {
-    precharger: function (fichiers) {
-      (fichiers || []).forEach(function (f) {
-        if (!f || tampons[f]) return;
-        tampons[f] = fetch(AUDIO_BASE + f, {credentials: "same-origin"}).then(function (r) {
-          return r.ok ? r.arrayBuffer() : null;
-        }).then(function (b) {
-          if (!b) return null;
-          return new Promise(function (ok) { contexte().decodeAudioData(b, ok, function () { ok(null); }); });
-        }).catch(function () { return null; });
-      });
+    precharger: function (fichiers) { (fichiers || []).forEach(telecharger); },
+    // Toutes les voix d'un enonce, des sa reception : dechiffrees et decodees a l'avance.
+    preparerEnonce: function (enonce) {
+      (function parcourir(x) {
+        if (Array.isArray(x)) { x.forEach(parcourir); return; }
+        if (!x || typeof x !== "object") return;
+        if (x.audio && typeof x.audio === "object" && x.audio.f) preparer(x.audio);
+        if (x.audio_reaction && x.audio_reaction.f) preparer(x.audio_reaction);
+        Object.keys(x).forEach(function (k) { if (k !== "audio" && k !== "audio_reaction") parcourir(x[k]); });
+      })(enonce);
     },
-    jouer: function (f) {
+    // Joue tout de suite (coupe la voix en cours) : radio, appelant, main courante.
+    jouer: function (v) {
       F.voix.couper();
-      if (!f || !F.son.actif) return;
-      if (!tampons[f]) F.voix.precharger([f]);
+      if (!nomVoix(v) || !F.son.actif) return;
       var demande = {t: performance.now()};
       voixEnCours = demande;
-      tampons[f].then(function (buf) {
-        if (!buf || voixEnCours !== demande || !F.son.actif || performance.now() - demande.t > 1500) return;
+      preparer(v).then(function (buf) {
+        if (!buf || voixEnCours !== demande || !F.son.actif || performance.now() - demande.t > RETARD_MAX) return;
         try {
-          var c = contexte(), src = c.createBufferSource();
-          src.buffer = buf;
-          src.connect(c.destination);
-          src.start();
-          demande.src = src;
+          demande.src = lancer(buf, function () { if (voixEnCours === demande) voixEnCours = null; });
         } catch (e) { /* sans son : le texte suffit */ }
       });
     },
+    // A la suite des autres (appels simultanes des patrouilles) ; trop attendu (8 s) : abandonne.
+    file: function (v) {
+      if (!nomVoix(v) || !F.son.actif) return;
+      fileVoix.push({v: v, t: performance.now()});
+      suivantFile();
+    },
     couper: function () {
+      fileVoix = [];
       if (voixEnCours && voixEnCours.src) { try { voixEnCours.src.stop(); } catch (e) { /* deja fini */ } }
       voixEnCours = null;
     }
@@ -759,6 +825,8 @@
       if (perdue) return;
       if (r.status === 200 && r.data && r.data.ok) {
         F.toutArreter();  // entrainement eventuel
+        F.voix.couper();
+        F.voix.preparerEnonce(r.data.enonce);  // cles recues : dechiffrement et decodage aussitot
         // Reponse precedente perdue : le serveur renvoie le meme enonce et le temps deja ecoule.
         var ecoule = typeof r.data.ecoule_ms === "number" && r.data.ecoule_ms > 0 ? r.data.ecoule_ms : 0;
         F.t0 = performance.now() - ecoule;

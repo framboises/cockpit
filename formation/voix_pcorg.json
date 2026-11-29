@@ -1,554 +1,931 @@
 {
  "modele": "eleven_v4",
  "lignes": {
+  "E1": {
+   "duree_ms": 5740,
+   "voix": "clemence",
+   "filtre": "radio",
+   "empreinte": "71f8cfdce3e8",
+   "texte": "PC Org de Chef de poste Village, parlez. Personne qui escalade une barrière.",
+   "fichier": "77c801f9e993dc428162.bin",
+   "cle": "D/KIMeemgaFSsV9dsT6haA=="
+  },
+  "I1": {
+   "duree_ms": 5500,
+   "voix": "franck",
+   "filtre": "radio",
+   "empreinte": "dec0146232e2",
+   "texte": "PC Org de Chef de poste Maison Blanche, parlez. Rixe devant la buvette.",
+   "fichier": "6e6d55b679c3f6f710f7.bin",
+   "cle": "gNw3eY6PFJhaeMoHGIitHg=="
+  },
+  "I10": {
+   "duree_ms": 5500,
+   "voix": "olivier",
+   "filtre": "radio",
+   "empreinte": "6989b9013646",
+   "texte": "PC Org de Chef de poste Zone Est, parlez. Bousculade devant la buvette.",
+   "fichier": "37a12d60902a7812c2fe.bin",
+   "cle": "wt0LO8m1WmGllWtfRzv+5g=="
+  },
+  "I11": {
+   "duree_ms": 5180,
+   "voix": "clemence",
+   "filtre": "radio",
+   "empreinte": "3c27287ee9f3",
+   "texte": "PC Org de Chef de poste Village, parlez. Vol à l'arraché près des stands.",
+   "fichier": "a896901da79ea14589ad.bin",
+   "cle": "jdRjuUILIgaExJghQcI59A=="
+  },
+  "I12": {
+   "duree_ms": 5260,
+   "voix": "kevin",
+   "filtre": "radio",
+   "empreinte": "6cdb8a895cf4",
+   "texte": "PC Org de Chef de poste Accès Est, parlez. Véhicule garé sur l'accès pompiers.",
+   "fichier": "c094aa6299ed8df92254.bin",
+   "cle": "cwn7iIcD4k4k+ctEPpty2A=="
+  },
+  "I13": {
+   "duree_ms": 6380,
+   "voix": "sarah_n",
+   "filtre": "radio",
+   "empreinte": "5de5e167ce60",
+   "texte": "PC Org de Chef de poste Camping Nord, parlez. Bagarre au camping, emplacement H 12.",
+   "fichier": "23f55b856a7f52ae3071.bin",
+   "cle": "WcWuWHah1qwzWQ3//IoJGw=="
+  },
+  "I14": {
+   "duree_ms": 5580,
+   "voix": "nicolas",
+   "filtre": "radio",
+   "empreinte": "73f609c92c9a",
+   "texte": "PC Org de Chef de poste Tribunes, parlez. Chute dans les escaliers de la T 23.",
+   "fichier": "cfe5ed27e29cfc421bd5.bin",
+   "cle": "90BEIcDen9IATgvIQkm6pw=="
+  },
+  "I15": {
+   "duree_ms": 5740,
+   "voix": "sarah",
+   "filtre": "radio",
+   "empreinte": "3125fd65a380",
+   "texte": "PC Org de Chef de poste Parking Sud, parlez. Éclairage en panne sur le parking.",
+   "fichier": "86af96117e5d4a53e73a.bin",
+   "cle": "GfOmBxKNk2Ur6D0jhKYPMQ=="
+  },
+  "I16": {
+   "duree_ms": 5820,
+   "voix": "olivier",
+   "filtre": "radio",
+   "empreinte": "c6537b959f63",
+   "texte": "PC Org de Chef de poste Zone Est, parlez. Spectateur agressif à la buvette.",
+   "fichier": "cd3ac707b54f674d0f4b.bin",
+   "cle": "yk1eBeJu48Flmmh9ADYm2A=="
+  },
+  "I17": {
+   "duree_ms": 5820,
+   "voix": "alain",
+   "filtre": "radio",
+   "empreinte": "2687950977a3",
+   "texte": "PC Org de Chef de poste Grand Paddock, parlez. Foule qui bloque l'allée des stands.",
+   "fichier": "27400f808fb0da7eb5e3.bin",
+   "cle": "usodrB9uroEbN3c+DaYxSQ=="
+  },
+  "I18": {
+   "duree_ms": 5820,
+   "voix": "clemence",
+   "filtre": "radio",
+   "empreinte": "49d158f2e6f2",
+   "texte": "PC Org de Chef de poste Village, parlez. Personne tombée, plaie à la tête.",
+   "fichier": "7bde8700181a730b6c49.bin",
+   "cle": "Esm0aljRh90znrzak7Ny+g=="
+  },
+  "I19": {
+   "duree_ms": 5020,
+   "voix": "franck",
+   "filtre": "radio",
+   "empreinte": "461a2cd63d78",
+   "texte": "PC Org de Chef de poste Maison Blanche, parlez. Vol dans une loge.",
+   "fichier": "ab2bee9fda5ea6f5c828.bin",
+   "cle": "HQ4l+kEbNNwDdVteXLXHbg=="
+  },
+  "I2": {
+   "duree_ms": 5580,
+   "voix": "alain",
+   "filtre": "radio",
+   "empreinte": "2c7d1df2ca1d",
+   "texte": "PC Org de Chef de poste Grand Paddock, parlez. Barrière couchée allée 12.",
+   "fichier": "71b4fc92ed1c3bb6d7ce.bin",
+   "cle": "hNDgrRKCwm9wPdeVfPIhLQ=="
+  },
+  "I20": {
+   "duree_ms": 5660,
+   "voix": "nicolas",
+   "filtre": "radio",
+   "empreinte": "9234383443c6",
+   "texte": "PC Org de Chef de poste Tribunes, parlez. Fuite d'eau dans les sanitaires de la T 23.",
+   "fichier": "80f19c75dd402b99a125.bin",
+   "cle": "rLCsMeL80NTSOrjQGk3kIw=="
+  },
+  "I21": {
+   "duree_ms": 5340,
+   "voix": "sarah_n",
+   "filtre": "radio",
+   "empreinte": "c51372ba744f",
+   "texte": "PC Org de Chef de poste Camping Nord, parlez. Malaise cardiaque sous une tente.",
+   "fichier": "296b31f0501f3120aec6.bin",
+   "cle": "UPfgCvMkbDK3OH4UNedLOQ=="
+  },
+  "I22": {
+   "duree_ms": 4780,
+   "voix": "kevin",
+   "filtre": "radio",
+   "empreinte": "846352131416",
+   "texte": "PC Org de Chef de poste Accès Est, parlez. Portique d'accès en panne.",
+   "fichier": "9b5a5f7bef56e23f96e5.bin",
+   "cle": "IobfWcOi6h5F9Z5vtSty4w=="
+  },
+  "I23": {
+   "duree_ms": 7340,
+   "voix": "sarah",
+   "filtre": "radio",
+   "empreinte": "9a8dae41ac48",
+   "texte": "PC Org de Chef de poste Parking Sud, parlez. Barrière du parking bloquée ouverte, voitures sans contrôle.",
+   "fichier": "edf57483b92ad047b730.bin",
+   "cle": "ldy8FCBpEADR+R63rHSddA=="
+  },
+  "I24": {
+   "duree_ms": 5740,
+   "voix": "kevin",
+   "filtre": "radio",
+   "empreinte": "032c1e41773f",
+   "texte": "PC Org de Chef de poste Accès Est, parlez. Car de supporters arrêté en double file.",
+   "fichier": "c2f0a07a0760786c2db6.bin",
+   "cle": "2z/imBpZevRtVVaNxrsh9A=="
+  },
+  "I25": {
+   "duree_ms": 5820,
+   "voix": "clemence",
+   "filtre": "radio",
+   "empreinte": "aae13ba9142a",
+   "texte": "PC Org de Chef de poste Village, parlez. Groupe qui escalade la grille du Village.",
+   "fichier": "8b15a36e7c3111f72f89.bin",
+   "cle": "R3YmNwLx3vKDQA9ed5wV1g=="
+  },
+  "I26": {
+   "duree_ms": 6300,
+   "voix": "franck",
+   "filtre": "radio",
+   "empreinte": "40720bd404e8",
+   "texte": "PC Org de Chef de poste Maison Blanche, parlez. Personne ivre qui importune des familles.",
+   "fichier": "95b5d221ed1f58bec16c.bin",
+   "cle": "VoHjvHWQ6HpjpKCsx7LJQg=="
+  },
+  "I27": {
+   "duree_ms": 5740,
+   "voix": "sarah",
+   "filtre": "radio",
+   "empreinte": "911635b5b6d5",
+   "texte": "PC Org de Chef de poste Parking Sud, parlez. Piéton renversé par une voiture.",
+   "fichier": "a530cf75cf0a632aa593.bin",
+   "cle": "FE2cmDAljRSpSOIPo/9tJQ=="
+  },
+  "I28": {
+   "duree_ms": 5420,
+   "voix": "sarah",
+   "filtre": "radio",
+   "empreinte": "8f181c3d093a",
+   "texte": "PC Org de Chef de poste Parking Sud, parlez. Sortie du parking saturée.",
+   "fichier": "df0858feea8662576aa2.bin",
+   "cle": "+gEagW/bEGzzex16b/kJvQ=="
+  },
+  "I29": {
+   "duree_ms": 5260,
+   "voix": "olivier",
+   "filtre": "radio",
+   "empreinte": "f3d75cd987d7",
+   "texte": "PC Org de Chef de poste Zone Est, parlez. Vol de caisse à la buvette.",
+   "fichier": "331cd2388aa17f6c965a.bin",
+   "cle": "IMPcSSxfZ2U8ofMnY5wLLw=="
+  },
+  "I3": {
+   "duree_ms": 5980,
+   "voix": "nicolas",
+   "filtre": "radio",
+   "empreinte": "3792d20d8b1f",
+   "texte": "PC Org de Chef de poste Tribunes, parlez. Spectateur inconscient en bas de la T 23.",
+   "fichier": "e55b00600ed19c1291aa.bin",
+   "cle": "gOydDqwSK94AdAJU9xOAKQ=="
+  },
+  "I30": {
+   "duree_ms": 5420,
+   "voix": "franck",
+   "filtre": "radio",
+   "empreinte": "5affe5500a2b",
+   "texte": "PC Org de Chef de poste Maison Blanche, parlez. Groupe électrogène en panne.",
+   "fichier": "157dc0b8eac1f584588d.bin",
+   "cle": "u8NX3bhMuSVs9wrIJ7xwng=="
+  },
+  "I31": {
+   "duree_ms": 6060,
+   "voix": "nicolas",
+   "filtre": "radio",
+   "empreinte": "ed55fdb7c49f",
+   "texte": "PC Org de Chef de poste Tribunes, parlez. Rampe d'éclairage qui pend au-dessus d'une allée.",
+   "fichier": "1ac65024fa862ce38acd.bin",
+   "cle": "RphAxbFxLHKC6E4d9mNkcg=="
+  },
+  "I32": {
+   "duree_ms": 5500,
+   "voix": "kevin",
+   "filtre": "radio",
+   "empreinte": "e8f8b03f5cc4",
+   "texte": "PC Org de Chef de poste Accès Est, parlez. Intrusion en piste depuis l'Accès Est.",
+   "fichier": "f703e558e3347e3b8447.bin",
+   "cle": "mcUUTz7H6RX+gIflI/tYAw=="
+  },
+  "I33": {
+   "duree_ms": 5660,
+   "voix": "alain",
+   "filtre": "radio",
+   "empreinte": "03574e1cf632",
+   "texte": "PC Org de Chef de poste Grand Paddock, parlez. Brûlure au stand de restauration.",
+   "fichier": "8074a8d6cab2c965aff6.bin",
+   "cle": "M8Z3GOv2VPNwrYPylYyyGQ=="
+  },
+  "I34": {
+   "duree_ms": 5180,
+   "voix": "clemence",
+   "filtre": "radio",
+   "empreinte": "c0fd01b0cc88",
+   "texte": "PC Org de Chef de poste Village, parlez. Bagarre générale au Village.",
+   "fichier": "df31b580168bfc2636ed.bin",
+   "cle": "LBijBYZdB7zJORcKVh79Dw=="
+  },
+  "I35": {
+   "duree_ms": 5020,
+   "voix": "sarah_n",
+   "filtre": "radio",
+   "empreinte": "d57bd2ca14d8",
+   "texte": "PC Org de Chef de poste Camping Nord, parlez. Intrusion dans le camping.",
+   "fichier": "deca2f78ac329de23dce.bin",
+   "cle": "2AQdC+oEEK1zrixlgrmWfg=="
+  },
+  "I36": {
+   "duree_ms": 6380,
+   "voix": "alain",
+   "filtre": "radio",
+   "empreinte": "0f611072dd3b",
+   "texte": "PC Org de Chef de poste Grand Paddock, parlez. Vendeur à la sauvette qui refuse de partir.",
+   "fichier": "eb77d6c76e39496ad0a2.bin",
+   "cle": "xst+674rSrVFkL6edTaPKg=="
+  },
+  "I37": {
+   "duree_ms": 5500,
+   "voix": "kevin",
+   "filtre": "radio",
+   "empreinte": "b032e83684f7",
+   "texte": "PC Org de Chef de poste Accès Est, parlez. Spectateur à terre, ne répond plus.",
+   "fichier": "d8f91aec2f7b3fe49a96.bin",
+   "cle": "4hiLxx0vNur/zUjI3b8uqA=="
+  },
+  "I38": {
+   "duree_ms": 5660,
+   "voix": "alain",
+   "filtre": "radio",
+   "empreinte": "eb4234334f54",
+   "texte": "PC Org de Chef de poste Grand Paddock, parlez. Panneau d'affichage arraché par le vent.",
+   "fichier": "b81f161e498ab39eaaaa.bin",
+   "cle": "t9372q6o1nUKQthOqP2FYA=="
+  },
+  "I39": {
+   "duree_ms": 6220,
+   "voix": "olivier",
+   "filtre": "radio",
+   "empreinte": "8f543a590b2b",
+   "texte": "PC Org de Chef de poste Zone Est, parlez. Navette bloquée par des véhicules mal garés.",
+   "fichier": "43227f2efc86bb939c63.bin",
+   "cle": "EspU/hY81+42w679FFs57A=="
+  },
+  "I4": {
+   "duree_ms": 4780,
+   "voix": "kevin",
+   "filtre": "radio",
+   "empreinte": "67f51a7d850e",
+   "texte": "PC Org de Chef de poste Accès Est, parlez. Intrusion par la clôture.",
+   "fichier": "356c6edd6e37e00af37b.bin",
+   "cle": "AnKCA43E+CefKQ0R+2J+gQ=="
+  },
+  "I40": {
+   "duree_ms": 4860,
+   "voix": "kevin",
+   "filtre": "radio",
+   "empreinte": "56556d96403c",
+   "texte": "PC Org de Chef de poste Accès Est, parlez. Rixe à la sortie Est.",
+   "fichier": "0e964e82a0846ae45d98.bin",
+   "cle": "DqJLewSpPw0EwEwqjO/GJQ=="
+  },
+  "I41": {
+   "duree_ms": 5500,
+   "voix": "clemence",
+   "filtre": "radio",
+   "empreinte": "6f897ea7d8cc",
+   "texte": "PC Org de Chef de poste Village, parlez. Spectateur évanoui au Village.",
+   "fichier": "342b9ee8b40924476042.bin",
+   "cle": "0V/Fmodxv2LtuIT7g/teBQ=="
+  },
+  "I5": {
+   "duree_ms": 5500,
+   "voix": "sarah",
+   "filtre": "radio",
+   "empreinte": "e31406d1f6fe",
+   "texte": "PC Org de Chef de poste Parking Sud, parlez. Bouchon à l'entrée du parking.",
+   "fichier": "a2a83252afb4df5398b0.bin",
+   "cle": "zzG7XQsGbPLkbEUZ8Nemmw=="
+  },
+  "I6": {
+   "duree_ms": 5340,
+   "voix": "sarah_n",
+   "filtre": "radio",
+   "empreinte": "61a3574f3dff",
+   "texte": "PC Org de Chef de poste Camping Nord, parlez. Coupure électrique au bloc sanitaire.",
+   "fichier": "5dc2f2e075b45d9f5e36.bin",
+   "cle": "BCeFqf/d/PUzGeYVD1llgQ=="
+  },
+  "I7": {
+   "duree_ms": 5580,
+   "voix": "nicolas",
+   "filtre": "radio",
+   "empreinte": "eaf4324dda38",
+   "texte": "PC Org de Chef de poste Tribunes, parlez. Portail de secours bloqué sous la T 5.",
+   "fichier": "2a217647d3a2962ad5b6.bin",
+   "cle": "TetVbV9U5nGC/0jqQDRmJQ=="
+  },
+  "I8": {
+   "duree_ms": 5500,
+   "voix": "clemence",
+   "filtre": "radio",
+   "empreinte": "df3532ed3feb",
+   "texte": "PC Org de Chef de poste Village, parlez. Enfant blessé près de la grande roue.",
+   "fichier": "21087b95d33079a8d286.bin",
+   "cle": "IPbCsoUoVuxbxB3en2V48g=="
+  },
+  "I9": {
+   "duree_ms": 6220,
+   "voix": "olivier",
+   "filtre": "radio",
+   "empreinte": "eea6930f5829",
+   "texte": "PC Org de Chef de poste Zone Est, parlez. Malaise dans la file d'attente de la buvette.",
+   "fichier": "912854d1479bd3654899.bin",
+   "cle": "OIQwG/NYk381+ldLrWf2Xw=="
+  },
   "a1r1": {
-   "fichier": "a1r1.mp3",
-   "v": "5545a5a8",
    "duree_ms": 3760,
    "voix": "victoria_j",
    "filtre": "tel",
    "empreinte": "51c3ee224401",
-   "texte": "[panicked] Kévin… Mais on s'en fiche, il bouge plus, faut venir vite !"
+   "texte": "[panicked] Kévin… Mais on s'en fiche, il bouge plus, faut venir vite !",
+   "fichier": "d4be644dbd7dbaccb802.bin",
+   "cle": "LdT23Sd/3t3rrkrIkaleag=="
   },
   "a1r2": {
-   "fichier": "a1r2.mp3",
-   "v": "264ccbaa",
    "duree_ms": 4400,
    "voix": "victoria_j",
    "filtre": "tel",
    "empreinte": "9b1171d653b9",
-   "texte": "[panicked] J'en sais rien, moi ! Il est par terre, il bouge plus, vous envoyez quelqu'un ou pas ?"
+   "texte": "[panicked] J'en sais rien, moi ! Il est par terre, il bouge plus, vous envoyez quelqu'un ou pas ?",
+   "fichier": "b46c3d3927439cc66021.bin",
+   "cle": "Yc0Ka+z5B6YcKXWRjGHotA=="
   },
   "a1r2c2_r": {
-   "fichier": "a1r2c2_r.mp3",
-   "v": "0b484d60",
    "duree_ms": 3200,
    "voix": "victoria_j",
    "filtre": "tel",
    "empreinte": "dd1e707bed7f",
-   "texte": "[panicked] Mais… vous rigolez ? Allô ? Allô ?"
+   "texte": "[panicked] Mais… vous rigolez ? Allô ? Allô ?",
+   "fichier": "0c2a23ba368e16688c0b.bin",
+   "cle": "tu8mPwjWJypTpDmpLtrNvA=="
   },
   "a1r3": {
-   "fichier": "a1r3.mp3",
-   "v": "6a377556",
    "duree_ms": 5360,
    "voix": "victoria_j",
    "filtre": "tel",
    "empreinte": "5e871c08bd4b",
-   "texte": "[panicked] Je suis calme ! Je suis devant la tribune T 23, en bas des escaliers, et il bouge plus !"
+   "texte": "[panicked] Je suis calme ! Je suis devant la tribune T 23, en bas des escaliers, et il bouge plus !",
+   "fichier": "d5b9a77331602e1cf81d.bin",
+   "cle": "SFIsmxHwXqUnuWU0LHXP9Q=="
   },
   "a1r4": {
-   "fichier": "a1r4.mp3",
-   "v": "3044d137",
    "duree_ms": 4800,
    "voix": "victoria_j",
    "filtre": "tel",
    "empreinte": "87cbc8539e47",
-   "texte": "[panicked] Je vois pas de sang… Mais il me répond pas quand je lui parle, et il respire bizarrement !"
+   "texte": "[panicked] Je vois pas de sang… Mais il me répond pas quand je lui parle, et il respire bizarrement !",
+   "fichier": "f2b18dac85d177353c64.bin",
+   "cle": "UY+adUOCL6qfbSSbUBghLw=="
   },
   "a1r4c1_r": {
-   "fichier": "a1r4c1_r.mp3",
-   "v": "9774f220",
    "duree_ms": 4560,
    "voix": "victoria_j",
    "filtre": "tel",
    "empreinte": "e686c0813eb7",
-   "texte": "[panicked] D'accord, je reste à côté de lui… Ça y est, je vois les secouristes arriver !"
+   "texte": "[panicked] D'accord, je reste à côté de lui… Ça y est, je vois les secouristes arriver !",
+   "fichier": "ef524084147627be2cf2.bin",
+   "cle": "PbpSHWbrun0VM3SoHT1HUw=="
   },
   "a1r4c2_r": {
-   "fichier": "a1r4c2_r.mp3",
-   "v": "3d9d7e11",
    "duree_ms": 5040,
    "voix": "victoria_j",
    "filtre": "tel",
    "empreinte": "58c5ee90647c",
-   "texte": "[panicked] D'accord… Allô ? Il a raccroché… Je fais quoi, moi, en attendant ?"
+   "texte": "[panicked] D'accord… Allô ? Il a raccroché… Je fais quoi, moi, en attendant ?",
+   "fichier": "00fd90651abda811292a.bin",
+   "cle": "xZCCDer3rJXjGrNCfT0tFQ=="
   },
   "a1r4c4_r": {
-   "fichier": "a1r4c4_r.mp3",
-   "v": "0154e859",
    "duree_ms": 3920,
    "voix": "victoria_j",
    "filtre": "tel",
    "empreinte": "7a8ea0b905f8",
-   "texte": "[panicked] Cinq minutes ?! Mais il respire mal ! Allô ? Allô ?"
+   "texte": "[panicked] Cinq minutes ?! Mais il respire mal ! Allô ? Allô ?",
+   "fichier": "40124d4bb9ba89eaac37.bin",
+   "cle": "5GQYccVtiLeCLm+HCobgYw=="
   },
   "a1r5": {
-   "fichier": "a1r5.mp3",
-   "v": "88b8faa0",
    "duree_ms": 4080,
    "voix": "victoria_j",
    "filtre": "tel",
    "empreinte": "636faf0a57db",
-   "texte": "[panicked] Mais j'en sais rien, cinq minutes ? Qu'est-ce que ça change, il bouge plus !"
+   "texte": "[panicked] Mais j'en sais rien, cinq minutes ? Qu'est-ce que ça change, il bouge plus !",
+   "fichier": "78c622c8b28947072b6d.bin",
+   "cle": "FNypwCAH8iet7SX2vfNJ/A=="
   },
   "a1r5c2_r": {
-   "fichier": "a1r5c2_r.mp3",
-   "v": "dced97a6",
    "duree_ms": 3520,
    "voix": "victoria_j",
    "filtre": "tel",
    "empreinte": "099eddff9660",
-   "texte": "[panicked] Une patrouille ? Mais il lui faut un médecin ! Dépêchez-vous !"
+   "texte": "[panicked] Une patrouille ? Mais il lui faut un médecin ! Dépêchez-vous !",
+   "fichier": "60643a9cd372c51cdda4.bin",
+   "cle": "FekRFsLbloQUvzOECsXsnA=="
   },
   "a1r6": {
-   "fichier": "a1r6.mp3",
-   "v": "fed5eaef",
    "duree_ms": 4160,
    "voix": "victoria_j",
    "filtre": "tel",
    "empreinte": "bc42a8bdca8a",
-   "texte": "[panicked] Une patrouille ?! Mais il respire mal, il lui faut des secours, vite !"
+   "texte": "[panicked] Une patrouille ?! Mais il respire mal, il lui faut des secours, vite !",
+   "fichier": "d9705a7504ac01a8b848.bin",
+   "cle": "x9/cLe6HG+IPMRWBW/48+w=="
   },
   "a1r6c1_r": {
-   "fichier": "a1r6c1_r.mp3",
-   "v": "82ac3038",
    "duree_ms": 3120,
    "voix": "victoria_j",
    "filtre": "tel",
    "empreinte": "bbbd71ddf510",
-   "texte": "[panicked] Merci… je reste avec lui, ils arrivent."
+   "texte": "[panicked] Merci… je reste avec lui, ils arrivent.",
+   "fichier": "c1c6c7f74287a1849ba5.bin",
+   "cle": "CXp4lPcid7Np1+QbQB5ozg=="
   },
   "a1r6c2_r": {
-   "fichier": "a1r6c2_r.mp3",
-   "v": "9634d1db",
    "duree_ms": 3200,
    "voix": "victoria_j",
    "filtre": "tel",
    "empreinte": "41a20144a616",
-   "texte": "[panicked] Mais c'est pas possible… Il respire de plus en plus mal !"
+   "texte": "[panicked] Mais c'est pas possible… Il respire de plus en plus mal !",
+   "fichier": "29bf1db158a6be269312.bin",
+   "cle": "YFCCuM6y6hoLe1UeIqb4UA=="
   },
   "a1s1": {
-   "fichier": "a1s1.mp3",
-   "v": "5e229400",
    "duree_ms": 3920,
    "voix": "victoria_j",
    "filtre": "tel",
    "empreinte": "13c71b1a9cc4",
-   "texte": "[panicked] Allô ? Allô ! Y'a un monsieur qui est tombé, il bouge plus !"
+   "texte": "[panicked] Allô ? Allô ! Y'a un monsieur qui est tombé, il bouge plus !",
+   "fichier": "58b4066b30f8e021a11d.bin",
+   "cle": "gMaFSNEtNBdyji+459UYsw=="
   },
   "a1s2": {
-   "fichier": "a1s2.mp3",
-   "v": "ec26b2d1",
    "duree_ms": 3040,
    "voix": "victoria_j",
    "filtre": "tel",
    "empreinte": "7c19c90655d9",
-   "texte": "[panicked] Devant la tribune T 23, en bas des escaliers."
+   "texte": "[panicked] Devant la tribune T 23, en bas des escaliers.",
+   "fichier": "733fad0e7e558aae2f0b.bin",
+   "cle": "LJ7xg8a2davr9XrR/FTptQ=="
   },
   "a1s3": {
-   "fichier": "a1s3.mp3",
-   "v": "7ca29d43",
    "duree_ms": 3600,
    "voix": "victoria_j",
    "filtre": "tel",
    "empreinte": "14c29c0e44c4",
-   "texte": "[panicked] Non… il répond pas. Il respire bizarrement."
+   "texte": "[panicked] Non… il répond pas. Il respire bizarrement.",
+   "fichier": "6f2d0ca4b09bfa08f7d6.bin",
+   "cle": "TfLGZF8i0LJ0xr+/lalwdQ=="
   },
   "a1s3c1_r": {
-   "fichier": "a1s3c1_r.mp3",
-   "v": "5e9e6555",
    "duree_ms": 4720,
    "voix": "victoria_j",
    "filtre": "tel",
    "empreinte": "e686c0813eb7",
-   "texte": "[panicked] D'accord, je reste à côté de lui… Ça y est, je vois les secouristes arriver !"
+   "texte": "[panicked] D'accord, je reste à côté de lui… Ça y est, je vois les secouristes arriver !",
+   "fichier": "80fc09aec1fe15eef116.bin",
+   "cle": "gk+lMC+aERD07oo+hP/fxg=="
   },
   "a1s3c2_r": {
-   "fichier": "a1s3c2_r.mp3",
-   "v": "7c50fc60",
    "duree_ms": 5040,
    "voix": "victoria_j",
    "filtre": "tel",
    "empreinte": "58c5ee90647c",
-   "texte": "[panicked] D'accord… Allô ? Il a raccroché… Je fais quoi, moi, en attendant ?"
+   "texte": "[panicked] D'accord… Allô ? Il a raccroché… Je fais quoi, moi, en attendant ?",
+   "fichier": "a2d7bd86d00a0a719db4.bin",
+   "cle": "ic4mJ6KD7C4Di4kAxB7sxQ=="
   },
   "a1s3c4_r": {
-   "fichier": "a1s3c4_r.mp3",
-   "v": "fd3b6a08",
    "duree_ms": 4080,
    "voix": "victoria_j",
    "filtre": "tel",
    "empreinte": "7a8ea0b905f8",
-   "texte": "[panicked] Cinq minutes ?! Mais il respire mal ! Allô ? Allô ?"
+   "texte": "[panicked] Cinq minutes ?! Mais il respire mal ! Allô ? Allô ?",
+   "fichier": "351c3d120d2132925c88.bin",
+   "cle": "BpyDhCLe+p9auwed2cTObg=="
   },
   "a2r1": {
-   "fichier": "a2r1.mp3",
-   "v": "28aa4b66",
    "duree_ms": 5840,
    "voix": "darlene",
    "filtre": "tel",
    "empreinte": "aede6de359b6",
-   "texte": "[worried, on the verge of tears] Une robe jaune… Elle a six ans, les cheveux bouclés. Je vous en supplie, aidez-moi !"
+   "texte": "[worried, on the verge of tears] Une robe jaune… Elle a six ans, les cheveux bouclés. Je vous en supplie, aidez-moi !",
+   "fichier": "2aa38d93ea75f3302b0a.bin",
+   "cle": "5J98QdG3/qts3X9Lt5CJVQ=="
   },
   "a2r2": {
-   "fichier": "a2r2.mp3",
-   "v": "75081724",
    "duree_ms": 4400,
    "voix": "darlene",
    "filtre": "tel",
    "empreinte": "751ef5464311",
-   "texte": "[worried, on the verge of tears] Évidemment que je l'ai cherchée ! Ça fait dix minutes que je tourne partout !"
+   "texte": "[worried, on the verge of tears] Évidemment que je l'ai cherchée ! Ça fait dix minutes que je tourne partout !",
+   "fichier": "67bf413ef727f5b373bc.bin",
+   "cle": "JFsykPW6jd27Iah9oLolBw=="
   },
   "a2r2c2_r": {
-   "fichier": "a2r2c2_r.mp3",
-   "v": "ff6c06eb",
    "duree_ms": 3120,
    "voix": "darlene",
    "filtre": "tel",
    "empreinte": "c8e1a344acf7",
-   "texte": "[worried, on the verge of tears] Attendre ?! C'est ma fille ! Allô ?"
+   "texte": "[worried, on the verge of tears] Attendre ?! C'est ma fille ! Allô ?",
+   "fichier": "81cf4e08608dc788ba7a.bin",
+   "cle": "YfRLP0/Pd7RMDmSlIjelMw=="
   },
   "a2r3": {
-   "fichier": "a2r3.mp3",
-   "v": "df27537c",
    "duree_ms": 2560,
    "voix": "darlene",
    "filtre": "tel",
    "empreinte": "450bb7b2099e",
-   "texte": "[worried, on the verge of tears] Au village, devant la grande roue."
+   "texte": "[worried, on the verge of tears] Au village, devant la grande roue.",
+   "fichier": "a69ae8c99ac0cde53dec.bin",
+   "cle": "w2MDRfOZdlou9iPVoP+mug=="
   },
   "a2r3c1_r": {
-   "fichier": "a2r3c1_r.mp3",
-   "v": "68ab0252",
    "duree_ms": 4160,
    "voix": "darlene",
    "filtre": "tel",
    "empreinte": "0e4a38edc953",
-   "texte": "[worried, on the verge of tears] D'accord, je bouge pas d'ici. Merci, merci…"
+   "texte": "[worried, on the verge of tears] D'accord, je bouge pas d'ici. Merci, merci…",
+   "fichier": "b19c36d8af5529b753fa.bin",
+   "cle": "Jfk7SEYl3bhyk50fvO+SLQ=="
   },
   "a2r3c2_r": {
-   "fichier": "a2r3c2_r.mp3",
-   "v": "9bd1f89c",
    "duree_ms": 4080,
    "voix": "darlene",
    "filtre": "tel",
    "empreinte": "0b3db11b9e12",
-   "texte": "[worried, on the verge of tears] Le point info… Il est où ? Bon, j'y vais…"
+   "texte": "[worried, on the verge of tears] Le point info… Il est où ? Bon, j'y vais…",
+   "fichier": "3940a83230bbd7ffae48.bin",
+   "cle": "8JyMyI41vLErZe+XTbGM/Q=="
   },
   "a2r3c3_r": {
-   "fichier": "a2r3c3_r.mp3",
-   "v": "62e7f025",
    "duree_ms": 3360,
    "voix": "darlene",
    "filtre": "tel",
    "empreinte": "16c122b392ef",
-   "texte": "[worried, on the verge of tears] Vous rigolez ? Elle a six ans ! Allô ?"
+   "texte": "[worried, on the verge of tears] Vous rigolez ? Elle a six ans ! Allô ?",
+   "fichier": "ba201bc464ca859c0aa6.bin",
+   "cle": "cEHb1FfLVGfb63zRvClMAA=="
   },
   "a2r3c4_r": {
-   "fichier": "a2r3c4_r.mp3",
-   "v": "523e544a",
    "duree_ms": 3680,
    "voix": "darlene",
    "filtre": "tel",
    "empreinte": "cb7b90bd2639",
-   "texte": "[worried, on the verge of tears] Dans dix minutes ?! Mais il peut lui arriver n'importe quoi !"
+   "texte": "[worried, on the verge of tears] Dans dix minutes ?! Mais il peut lui arriver n'importe quoi !",
+   "fichier": "1dd3078f9eba118aba40.bin",
+   "cle": "VukF7YjuAmsWvXXRs7uV0Q=="
   },
   "a2r4": {
-   "fichier": "a2r4.mp3",
-   "v": "81e3808e",
    "duree_ms": 5120,
    "voix": "darlene",
    "filtre": "tel",
    "empreinte": "721244d13df3",
-   "texte": "[worried, on the verge of tears] Merci… Et moi, je fais quoi ? Je la cherche ou je reste ici ?"
+   "texte": "[worried, on the verge of tears] Merci… Et moi, je fais quoi ? Je la cherche ou je reste ici ?",
+   "fichier": "1354b72140e74f6561f6.bin",
+   "cle": "8xQYGq82uByoRWai8lnIEA=="
   },
   "a2r4c1_r": {
-   "fichier": "a2r4c1_r.mp3",
-   "v": "e8b51430",
    "duree_ms": 4480,
    "voix": "darlene",
    "filtre": "tel",
    "empreinte": "9e77f691e8db",
-   "texte": "[worried, on the verge of tears] Au village, devant la grande roue. D'accord, je bouge pas."
+   "texte": "[worried, on the verge of tears] Au village, devant la grande roue. D'accord, je bouge pas.",
+   "fichier": "6d46067c4d98adb3d87b.bin",
+   "cle": "RyGlv5PO1Hl2tKu+Yjqiyw=="
   },
   "a2r4c2_r": {
-   "fichier": "a2r4c2_r.mp3",
-   "v": "cb4f00de",
    "duree_ms": 2960,
    "voix": "darlene",
    "filtre": "tel",
    "empreinte": "1d295a45bd5f",
-   "texte": "[worried, on the verge of tears] Mais… vous ne savez même pas où je suis !"
+   "texte": "[worried, on the verge of tears] Mais… vous ne savez même pas où je suis !",
+   "fichier": "132d9dc01a0d54c29e7e.bin",
+   "cle": "YrzwB4bcbbY6uBZGa6qV0Q=="
   },
   "a2r5": {
-   "fichier": "a2r5.mp3",
-   "v": "217df9b8",
    "duree_ms": 8000,
    "voix": "darlene",
    "filtre": "tel",
    "empreinte": "ef0978110625",
-   "texte": "[worried, on the verge of tears] 06 12 34 56 78… Mais ma fille, vous faites quoi pour ma fille ?"
+   "texte": "[worried, on the verge of tears] 06 12 34 56 78… Mais ma fille, vous faites quoi pour ma fille ?",
+   "fichier": "1e13c3e11abdd44882b4.bin",
+   "cle": "nZHM136dvj0uUsZLsfKd4Q=="
   },
   "a2r5c2_r": {
-   "fichier": "a2r5c2_r.mp3",
-   "v": "e76f8dd4",
    "duree_ms": 3760,
    "voix": "darlene",
    "filtre": "tel",
    "empreinte": "4dc21bbcc3e7",
-   "texte": "[worried, on the verge of tears] Vous me rappelez ? Mais personne ne sait à quoi elle ressemble !"
+   "texte": "[worried, on the verge of tears] Vous me rappelez ? Mais personne ne sait à quoi elle ressemble !",
+   "fichier": "fe94f45a82e56282db7a.bin",
+   "cle": "m6d/sXT60fssmJEY/qsKHA=="
   },
   "a2r6": {
-   "fichier": "a2r6.mp3",
-   "v": "3fa81f79",
    "duree_ms": 4560,
    "voix": "darlene",
    "filtre": "tel",
    "empreinte": "6140b95532b3",
-   "texte": "[worried, on the verge of tears] Non, jamais ! Pourquoi vous me demandez ça ? Elle a six ans !"
+   "texte": "[worried, on the verge of tears] Non, jamais ! Pourquoi vous me demandez ça ? Elle a six ans !",
+   "fichier": "6d6cffaf3d08915deee3.bin",
+   "cle": "+QaKv1twm7QE4lmPfU1O7g=="
   },
   "a2r6c2_r": {
-   "fichier": "a2r6c2_r.mp3",
-   "v": "56143b7c",
    "duree_ms": 3840,
    "voix": "darlene",
    "filtre": "tel",
    "empreinte": "61061b0eeb56",
-   "texte": "[worried, on the verge of tears] Mais elle a six ans ! Je vous en prie, faites quelque chose !"
+   "texte": "[worried, on the verge of tears] Mais elle a six ans ! Je vous en prie, faites quelque chose !",
+   "fichier": "1515e0e28b895603266f.bin",
+   "cle": "FjpMLk4t19L/AHkbY00npQ=="
   },
   "a2s1": {
-   "fichier": "a2s1.mp3",
-   "v": "4eeb0779",
    "duree_ms": 3840,
    "voix": "darlene",
    "filtre": "tel",
    "empreinte": "bdb4a3caa1d3",
-   "texte": "[worried, on the verge of tears] Bonjour, j'ai perdu ma fille, je la trouve plus du tout !"
+   "texte": "[worried, on the verge of tears] Bonjour, j'ai perdu ma fille, je la trouve plus du tout !",
+   "fichier": "f0cd123a68b7073667fa.bin",
+   "cle": "ldhrUWL+bRdVkinwgw+LBw=="
   },
   "a2s2": {
-   "fichier": "a2s2.mp3",
-   "v": "b992557c",
    "duree_ms": 2640,
    "voix": "darlene",
    "filtre": "tel",
    "empreinte": "450bb7b2099e",
-   "texte": "[worried, on the verge of tears] Au village, devant la grande roue."
+   "texte": "[worried, on the verge of tears] Au village, devant la grande roue.",
+   "fichier": "a817ce6a93a1ba91dc42.bin",
+   "cle": "ltbqzr+d2Kr6wpMg+U7a6A=="
   },
   "a2s3": {
-   "fichier": "a2s3.mp3",
-   "v": "82593dcb",
    "duree_ms": 3680,
    "voix": "darlene",
    "filtre": "tel",
    "empreinte": "0b5a91612cea",
-   "texte": "[worried, on the verge of tears] Elle a 6 ans, une robe jaune, les cheveux bouclés."
+   "texte": "[worried, on the verge of tears] Elle a 6 ans, une robe jaune, les cheveux bouclés.",
+   "fichier": "ed63128d35ca8ba88b55.bin",
+   "cle": "Th9NTAU8+zijaXZklfjegg=="
   },
   "a2s3c1_r": {
-   "fichier": "a2s3c1_r.mp3",
-   "v": "5dbdc9f1",
    "duree_ms": 4320,
    "voix": "darlene",
    "filtre": "tel",
    "empreinte": "0e4a38edc953",
-   "texte": "[worried, on the verge of tears] D'accord, je bouge pas d'ici. Merci, merci…"
+   "texte": "[worried, on the verge of tears] D'accord, je bouge pas d'ici. Merci, merci…",
+   "fichier": "a6a82d968caea3b7c252.bin",
+   "cle": "7Rg7Sryv0pu1Yd9cx2lHFw=="
   },
   "a2s3c2_r": {
-   "fichier": "a2s3c2_r.mp3",
-   "v": "ed44b03a",
    "duree_ms": 4000,
    "voix": "darlene",
    "filtre": "tel",
    "empreinte": "0b3db11b9e12",
-   "texte": "[worried, on the verge of tears] Le point info… Il est où ? Bon, j'y vais…"
+   "texte": "[worried, on the verge of tears] Le point info… Il est où ? Bon, j'y vais…",
+   "fichier": "b2204497aada1c0efbad.bin",
+   "cle": "LPN9oq1OD8h9up8fqinvdQ=="
   },
   "a2s3c3_r": {
-   "fichier": "a2s3c3_r.mp3",
-   "v": "33f6de78",
    "duree_ms": 3280,
    "voix": "darlene",
    "filtre": "tel",
    "empreinte": "16c122b392ef",
-   "texte": "[worried, on the verge of tears] Vous rigolez ? Elle a six ans ! Allô ?"
+   "texte": "[worried, on the verge of tears] Vous rigolez ? Elle a six ans ! Allô ?",
+   "fichier": "1de3cb8473f26b2d19dd.bin",
+   "cle": "JC+Rdd8UubEvaBLbKmt8KQ=="
   },
   "a2s3c4_r": {
-   "fichier": "a2s3c4_r.mp3",
-   "v": "68f7eab2",
    "duree_ms": 3680,
    "voix": "darlene",
    "filtre": "tel",
    "empreinte": "cb7b90bd2639",
-   "texte": "[worried, on the verge of tears] Dans dix minutes ?! Mais il peut lui arriver n'importe quoi !"
+   "texte": "[worried, on the verge of tears] Dans dix minutes ?! Mais il peut lui arriver n'importe quoi !",
+   "fichier": "b3c4f840d5d0dc04b6ef.bin",
+   "cle": "H5QwXFRFgI/JYv7qfGtOXw=="
   },
   "e01": {
-   "fichier": "e01.mp3",
-   "v": "d5761350",
    "duree_ms": 5500,
    "voix": "nicolas",
    "filtre": "radio",
    "empreinte": "8fdeb9ee1349",
-   "texte": "PC Org de Patrouille 4, parlez. Arrivée au parking P 5, rien à signaler."
+   "texte": "PC Org de Patrouille 4, parlez. Arrivée au parking P 5, rien à signaler.",
+   "fichier": "24da62dd0473557291bb.bin",
+   "cle": "kETr0mYrzPXEhTAhV8X37Q=="
   },
   "e02": {
-   "fichier": "e02.mp3",
-   "v": "7beccb57",
    "duree_ms": 5260,
    "voix": "franck",
    "filtre": "radio",
    "empreinte": "b9b55cf795d3",
-   "texte": "PC Org de Patrouille 1, parlez. Arrivée au Village, rien à signaler."
+   "texte": "PC Org de Patrouille 1, parlez. Arrivée au Village, rien à signaler.",
+   "fichier": "9a444e2463f48c9acf16.bin",
+   "cle": "r+ANHatXWIXFqlR0Yc2JwQ=="
   },
   "essai": {
-   "fichier": "essai.mp3",
-   "v": "dad2afc2",
-   "duree_ms": 5020,
+   "duree_ms": 4940,
    "voix": "maxime",
    "filtre": "radio",
    "empreinte": "7b9195254a06",
-   "texte": "PC Org de Patrouille 2, parlez. Essai radio, comment me recevez-vous ?"
+   "texte": "PC Org de Patrouille 2, parlez. Essai radio, comment me recevez-vous ?",
+   "fichier": "essai.mp3"
   },
   "m1": {
-   "fichier": "m1.mp3",
-   "v": "0ae8e467",
    "duree_ms": 8460,
    "voix": "alain",
    "filtre": "radio",
    "empreinte": "954cd1e4fdf7",
-   "texte": "PC Org de Tango 1, parlez. À 22 heures 41, la barrière de l'allée 12 au Grand Paddock est réparée, je quitte les lieux."
+   "texte": "PC Org de Tango 1, parlez. À 22 heures 41, la barrière de l'allée 12 au Grand Paddock est réparée, je quitte les lieux.",
+   "fichier": "ea1e44615a0f1c4e4fcb.bin",
+   "cle": "VDBDRreY3uPLY5TLNcQZJA=="
   },
   "m2": {
-   "fichier": "m2.mp3",
-   "v": "7c73e1d7",
    "duree_ms": 10300,
    "voix": "sarah",
    "filtre": "radio",
    "empreinte": "2ac92762a41f",
-   "texte": "PC Org de Moto 1, parlez. À 22 heures 53, un véhicule est garé sur l'accès pompiers du Parking Sud, propriétaire introuvable, je demande l'enlèvement."
+   "texte": "PC Org de Moto 1, parlez. À 22 heures 53, un véhicule est garé sur l'accès pompiers du Parking Sud, propriétaire introuvable, je demande l'enlèvement.",
+   "fichier": "2d252f54011d6bdc36a8.bin",
+   "cle": "iJylddSOvfX8Ts9147FIaw=="
   },
   "m3": {
-   "fichier": "m3.mp3",
-   "v": "6ecf76fc",
    "duree_ms": 8940,
    "voix": "maxime",
    "filtre": "radio",
    "empreinte": "707447905e94",
-   "texte": "PC Org de Patrouille 2, parlez. À 23 heures 02, deux personnes en altercation devant la buvette de Maison Blanche, situation calmée, pas de blessé."
+   "texte": "PC Org de Patrouille 2, parlez. À 23 heures 02, deux personnes en altercation devant la buvette de Maison Blanche, situation calmée, pas de blessé.",
+   "fichier": "e382344992a1348aceac.bin",
+   "cle": "b+KEJGbL21BjPviPsr4qUw=="
   },
   "r01": {
-   "fichier": "r01.mp3",
-   "v": "f84fafb5",
    "duree_ms": 5660,
    "voix": "maxime",
    "filtre": "radio",
    "empreinte": "f4f7120cf84e",
-   "texte": "PC Org de Patrouille 2, parlez. En position Porte Est, rien à signaler."
+   "texte": "PC Org de Patrouille 2, parlez. En position Porte Est, rien à signaler.",
+   "fichier": "7ed01de5f78856958a30.bin",
+   "cle": "CsLg2hwvQ5NphEuYNYldLQ=="
   },
   "r02": {
-   "fichier": "r02.mp3",
-   "v": "13b78918",
    "duree_ms": 5500,
    "voix": "alain",
    "filtre": "radio",
    "empreinte": "8a60a5c74a05",
-   "texte": "Tango 2 de Tango 1, parlez. Barriérage allée 12 terminé, je te rejoins."
+   "texte": "Tango 2 de Tango 1, parlez. Barriérage allée 12 terminé, je te rejoins.",
+   "fichier": "d6671d016a7dc4df0b15.bin",
+   "cle": "iYrKNCvXBGUkOzmSvPyU7g=="
   },
   "r03": {
-   "fichier": "r03.mp3",
-   "v": "bd61351f",
    "duree_ms": 6220,
    "voix": "victoria",
    "filtre": "radio",
    "empreinte": "f850a1d786b2",
-   "texte": "PC Org de Placiers du Hou, parlez. Un véhicule bloque l'allée H, je demande une dépanneuse."
+   "texte": "PC Org de Placiers du Hou, parlez. Un véhicule bloque l'allée H, je demande une dépanneuse.",
+   "fichier": "42bf2f7e789c6683268f.bin",
+   "cle": "+IQKsJN0tnXr6CXe37hOvw=="
   },
   "r04": {
-   "fichier": "r04.mp3",
-   "v": "857eb00c",
    "duree_ms": 5980,
    "voix": "franck",
    "filtre": "radio",
    "empreinte": "308845f4a562",
-   "texte": "PC Org de Patrouille 1, parlez. Attroupement devant la Porte Nord, je reste sur place."
+   "texte": "PC Org de Patrouille 1, parlez. Attroupement devant la Porte Nord, je reste sur place.",
+   "fichier": "f7e21bf9e00c25cb0111.bin",
+   "cle": "jdlOmDgyZLEqEfdABo+Z1Q=="
   },
   "r05": {
-   "fichier": "r05.mp3",
-   "v": "a2559646",
    "duree_ms": 7100,
    "voix": "victoria",
    "filtre": "radio",
    "empreinte": "ab73a5c5372c",
-   "texte": "PRIORITÉ ! PRIORITÉ ! Secours 2 de Secours 1, parlez. Malaise grave tribune T 5, rejoins-moi."
+   "texte": "PRIORITÉ ! PRIORITÉ ! Secours 2 de Secours 1, parlez. Malaise grave tribune T 5, rejoins-moi.",
+   "fichier": "dd3f829b88eba9a11e7c.bin",
+   "cle": "a9BVhJ7LVVBQD9nHxHJGEA=="
   },
   "r06": {
-   "fichier": "r06.mp3",
-   "v": "0cd740f0",
    "duree_ms": 5260,
    "voix": "clemence",
    "filtre": "radio",
    "empreinte": "a52bd7d179eb",
-   "texte": "PC Org de Porte Est, parlez. Un groupe demande où partent les navettes."
+   "texte": "PC Org de Porte Est, parlez. Un groupe demande où partent les navettes.",
+   "fichier": "3b21ed566ea85a12c991.bin",
+   "cle": "wBNYPuOr4zglZpdJ5h9LJg=="
   },
   "r07": {
-   "fichier": "r07.mp3",
-   "v": "02cbed81",
    "duree_ms": 5820,
    "voix": "sarah",
    "filtre": "radio",
    "empreinte": "c5034feb4657",
-   "texte": "PC Org de Moto 1, parlez. Parking P 2 complet, je bascule sur le P 3."
+   "texte": "PC Org de Moto 1, parlez. Parking P 2 complet, je bascule sur le P 3.",
+   "fichier": "15bf5339de69bcde85a5.bin",
+   "cle": "9SuSvCEU4KN706oBYG75dA=="
   },
   "r08": {
-   "fichier": "r08.mp3",
-   "v": "9709d9b1",
    "duree_ms": 8060,
    "voix": "victoria",
    "filtre": "radio",
    "empreinte": "57dc6f988dd0",
-   "texte": "PRIORITÉ ! PRIORITÉ ! PC Org de Placiers du Hou, parlez. Un barbecue a mis le feu à une tente, emplacement H 40 !"
+   "texte": "PRIORITÉ ! PRIORITÉ ! PC Org de Placiers du Hou, parlez. Un barbecue a mis le feu à une tente, emplacement H 40 !",
+   "fichier": "91a0f7d963a26f7beef6.bin",
+   "cle": "SLFGcIySznkAXgDO+guLgA=="
   },
   "r09": {
-   "fichier": "r09.mp3",
-   "v": "1e1e8282",
    "duree_ms": 5500,
    "voix": "franck",
    "filtre": "radio",
    "empreinte": "84db63c49b78",
-   "texte": "Patrouille 3 de Patrouille 1, parlez. Je quitte la porte 2 pour une ronde, tu prends le relais."
+   "texte": "Patrouille 3 de Patrouille 1, parlez. Je quitte la porte 2 pour une ronde, tu prends le relais.",
+   "fichier": "95ef862ef79bc2e7b401.bin",
+   "cle": "OhJ7sDi2296lEzeJYAoMJg=="
   },
   "r10": {
-   "fichier": "r10.mp3",
-   "v": "6263256e",
    "duree_ms": 5340,
    "voix": "darlene",
    "filtre": "radio",
    "empreinte": "a8ce23e3d079",
-   "texte": "PC Org de Tango 3, parlez. Barrière couchée au Tertre Rouge, je m'en occupe."
+   "texte": "PC Org de Tango 3, parlez. Barrière couchée au Tertre Rouge, je m'en occupe.",
+   "fichier": "43303ece8cec4ca69dc3.bin",
+   "cle": "rnKj1mU0fRqS8I7qEkbluw=="
   },
   "r11": {
-   "fichier": "r11.mp3",
-   "v": "f89c3708",
    "duree_ms": 5740,
    "voix": "olivier",
    "filtre": "radio",
    "empreinte": "d034d49ac1ed",
-   "texte": "PC Org de Tango 2, parlez. Panne d'éclairage rue des Sapins, je prends en charge."
+   "texte": "PC Org de Tango 2, parlez. Panne d'éclairage rue des Sapins, je prends en charge.",
+   "fichier": "3f6de2a55f1d3b00b10b.bin",
+   "cle": "wPnPXSsaohDAVgf0rWDE3A=="
   },
   "r12": {
-   "fichier": "r12.mp3",
-   "v": "dde33af7",
    "duree_ms": 5820,
    "voix": "kevin",
    "filtre": "radio",
    "empreinte": "ba1ce1c4c10c",
-   "texte": "PC Org de Patrouille 3, parlez. Personne en état d'ivresse au parking P 4, je reste avec elle."
+   "texte": "PC Org de Patrouille 3, parlez. Personne en état d'ivresse au parking P 4, je reste avec elle.",
+   "fichier": "7dfc2196131bf87d3688.bin",
+   "cle": "E7UY9PAAOCuMHJa04zFc2Q=="
   },
   "r13": {
-   "fichier": "r13.mp3",
-   "v": "718b73ab",
    "duree_ms": 6220,
    "voix": "victoria_j",
    "filtre": "radio",
    "empreinte": "d0f79fbcdd85",
-   "texte": "Patrouille 3 de Chef de poste Tribune 40, parlez. Un spectateur cherche sa voiture, tu peux passer ?"
+   "texte": "Patrouille 3 de Chef de poste Tribune 40, parlez. Un spectateur cherche sa voiture, tu peux passer ?",
+   "fichier": "38fe9b8ed4cc2349fbfd.bin",
+   "cle": "b1GbKPbYv8z7i/vSBUrnNw=="
   },
   "r14": {
-   "fichier": "r14.mp3",
-   "v": "bc75ad8c",
    "duree_ms": 6700,
    "voix": "sarah_n",
    "filtre": "radio",
    "empreinte": "cb49907ec2d9",
-   "texte": "PC Org de Camping du Hou, parlez. Bagarre entre deux groupes, emplacement H 12, je demande du renfort."
+   "texte": "PC Org de Camping du Hou, parlez. Bagarre entre deux groupes, emplacement H 12, je demande du renfort.",
+   "fichier": "ca7554c43df773fa183b.bin",
+   "cle": "taekYDfQuFZ3QiBoX1MvpQ=="
   }
  }
 }

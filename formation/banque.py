@@ -15,10 +15,13 @@ incidents I1..I8, badges b01..b10, logique l1 / choix l1c1, situations s1 / s1c1
   pendant l'epreuve est neutre (« pris », « decision enregistree »). La
   `priorite` d'un message radio part : elle est dite dans le message.
 - voix : chaque ligne parlee (message radio, replique d'un appelant, fiche de
-  main courante) porte `audio` (fichier de static/audio/formation, avec sa
-  version) d'apres le manifeste formation/voix_pcorg.json ecrit par
-  scripts/formation_voix.py ; un message radio porte aussi `duree_ms`, qui
-  allonge son creneau d'affichage (correction.radio_affichages_ms).
+  main courante, appel radio d'un incident des patrouilles) porte `audio` =
+  {f: fichier chiffre de static/audio/formation, k: sa cle AES-GCM} d'apres le
+  manifeste formation/voix_pcorg.json (scripts/formation_voix.py). La cle ne part
+  qu'avec l'enonce (/debut) ; avant, `voix_epreuve` ne donne que les noms des
+  fichiers a precharger. Un message radio porte aussi `duree_ms`, qui allonge
+  son creneau d'affichage (correction.radio_affichages_ms) ; un incident porte
+  `appel`, le texte de l'appel radio qui le signale.
 """
 import copy
 import json
@@ -43,7 +46,12 @@ def charger_voix():
 
 def _audio(voix, cle):
     v = voix.get(cle)
-    return "%s?v=%s" % (v["fichier"], v["v"]) if v else None
+    return {"f": v["fichier"], "k": v["cle"]} if v and v.get("cle") else None
+
+
+def appel_incident(inc):
+    """Appel radio qui signale un incident des patrouilles : le chef de poste de la zone."""
+    return "PC Org de Chef de poste %s, parlez. %s." % (inc["zone"], inc["txt"].rstrip("."))
 
 
 def _avec_voix(b, voix):
@@ -55,6 +63,10 @@ def _avec_voix(b, voix):
     for f in b["mc"]["fiches"]:
         if f["id"] in voix:
             f["audio"] = _audio(voix, f["id"])
+    for i in b["patrouilles"]["INCIDENTS"] + b["entrainement"]["patrouilles"]["INCIDENTS"]:
+        i["appel"] = appel_incident(i)
+        if i["id"] in voix:
+            i["audio"] = _audio(voix, i["id"])
     for a in b["appel"]:
         for e in a["etapes"]:
             if e["id"] in voix:
@@ -82,6 +94,8 @@ def voix_epreuve(epreuve):
         lignes = b["radio"] + b["entrainement"]["radio"]
     elif epreuve == "mc":
         lignes = b["mc"]["fiches"]
+    elif epreuve == "patrouilles":
+        lignes = b["patrouilles"]["INCIDENTS"] + b["entrainement"]["patrouilles"]["INCIDENTS"]
     elif epreuve == "appel":
         lignes = []
         for a in b["appel"]:
@@ -90,7 +104,7 @@ def voix_epreuve(epreuve):
                 lignes += [{"audio": c.get("audio_reaction")} for c in e["choix"]]
     else:
         return []
-    return sorted({x["audio"] for x in lignes if x.get("audio")})
+    return sorted({x["audio"]["f"] for x in lignes if x.get("audio")})
 
 
 def recharger():

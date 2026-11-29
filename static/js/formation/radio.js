@@ -159,6 +159,7 @@
         bouton.disabled = false;
         if (r.status === 200 && r.data && r.data.ok && r.data.contenu && r.data.contenu.length) {
           contenu = r.data.contenu;
+          F.voix.preparerEnonce(contenu);
           lancer();
         } else if (r.status !== 401) {
           zone.innerHTML = "<p class=\"erreur\">Entraînement indisponible pour le moment.</p>";

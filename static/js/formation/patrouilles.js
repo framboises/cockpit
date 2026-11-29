@@ -76,6 +76,7 @@
       // sp : temps sur place (s), comme patrouilles.sur_place_ms
       var sp = typeof x.sp === "number" && isFinite(x.sp) && x.sp >= 0 ? x.sp * 1000 : SUR_PLACE_MS;
       var inc = {id: x.id, type: x.type, txt: x.txt, zone: x.zone, pos: [x.pos[0], x.pos[1]],
+                 appel: x.appel || "", audio: x.audio || null,
                  T: t, D: t + x.dl * 1000, sp: sp, moyen: null, arrivee: null, plus_proche: null, relais: false,
                  bloque: 0, faux: null, mauvais: []};  // faux : {moyen, arrivee} du mauvais moyen en route
       e.incs.push(inc);
@@ -223,8 +224,9 @@
 
   function regles() {
     return "<div class=\"rules\"><h3>Règles</h3><ul>" +
-      "<li>Vous êtes PC Org, l'opérateur du secteur Sud-Est : vous coordonnez les moyens sur le terrain. Un incident apparaît sur le plan avec " +
-      "un compte à rebours.</li>" +
+      "<li>Vous êtes PC Org, l'opérateur du secteur Sud-Est : vous coordonnez les moyens sur le terrain. Chaque incident " +
+      "vous est signalé par un appel radio du chef de poste de la zone (« PC Org de Chef de poste Village, parlez… ») : " +
+      "il apparaît en même temps sur le plan avec un compte à rebours, et le dernier appel reste affiché à droite.</li>" +
       "<li>Pour envoyer un moyen : cliquez sur l'incident puis sur le moyen, ou sur le moyen puis sur " +
       "l'incident. Vous pouvez aussi faire glisser le moyen sur l'incident. Un second clic annule la " +
       "sélection. Touches <b>1</b>, <b>2</b>, <b>3</b>… : choisir un moyen, dans l'ordre de la liste.</li>" +
@@ -278,12 +280,15 @@
     var vu = {};  // dernier etat affiche de chaque incident (sons, annonces)
 
     zone.innerHTML = "<div class=\"ops\"><div class=\"ops-plan\"><div class=\"map\"></div>" + legende() +
-      "</div><div class=\"side\"><div><h3>Incidents</h3><div class=\"list ilist\"></div></div>" +
+      "</div><div class=\"side\"><div class=\"appel-radio\"><span class=\"from\">Radio · dernier appel</span>" +
+      "<span class=\"txt\">Écoute du canal…</span></div>" +
+      "<div><h3>Incidents</h3><div class=\"list ilist\"></div></div>" +
       "<div><h3>Moyens</h3><div class=\"list ulist\"></div></div></div></div>" +
       "<p class=\"sr\" role=\"status\" aria-live=\"polite\"></p>";
     var map = zone.querySelector(".map"), ilist = zone.querySelector(".ilist");
     var ulist = zone.querySelector(".ulist"), annonce = zone.querySelector(".sr");
     var annoncer = function (t) { annonce.textContent = t; };
+    var dernierAppel = zone.querySelector(".appel-radio .txt");
     var pct = function (p) { return {left: (p[1] + 0.5) / pl.cl * 100 + "%", top: (p[0] + 0.5) / pl.rw * 100 + "%"}; };
     var tJeu = function () { return (performance.now() - t0) / coef; };
 
@@ -554,8 +559,10 @@
         if (st !== avant) {
           vu[inc.id] = st;
           if (st === "ouvert" && avant === "attente") {
-            F.son.chirp();
-            annoncer("Nouvel incident " + inc.id + ", " + inc.type + " : " + inc.txt + ", " + inc.zone + ".");
+            // l'incident est signale par un appel radio : voix (a la suite des autres) et texte
+            if (inc.appel) dernierAppel.textContent = inc.appel;
+            if (inc.audio) F.voix.file(inc.audio); else F.son.chirp();
+            annoncer("Nouvel incident " + inc.id + ", " + inc.type + " : " + (inc.appel || inc.txt + ", " + inc.zone + "."));
           } else if (st === "traite") {
             F.son.bip(1500, 0.06);
           } else if (st === "manque") {
@@ -696,6 +703,7 @@
         var d = r.data;
         if (r.status === 200 && d && d.ok && d.contenu && d.contenu.UNITS && d.contenu.INCIDENTS) {
           contenu = d.contenu;
+          F.voix.preparerEnonce(contenu);
           lancer();
         } else if (r.status !== 401) {
           zone.innerHTML = "<p class=\"erreur\">Entraînement indisponible pour le moment.</p>";

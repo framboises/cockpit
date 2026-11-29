@@ -42,7 +42,7 @@ def test_prononciation():
 
 def test_enonces_portent_les_voix():
     r = banque.enonce("radio", random.Random(1))
-    assert all(m.get("audio") and isinstance(m.get("duree_ms"), int) for m in r["messages"])
+    assert all(m["audio"]["f"] and m["audio"]["k"] and isinstance(m.get("duree_ms"), int) for m in r["messages"])
     a = banque.enonce("appel", random.Random(1))
     for ap in a["appels"]:
         for e in ap["etapes"]:
@@ -50,9 +50,32 @@ def test_enonces_portent_les_voix():
             for c in e["choix"]:
                 assert ("reaction" in c) is ("audio_reaction" in c), c["id"]
     assert all(f.get("audio") for f in banque.enonce("mc", random.Random(1))["fiches"])
+    p = banque.enonce("patrouilles", random.Random(1))
+    for i in p["INCIDENTS"]:
+        assert i["audio"]["k"] and i["appel"] == "PC Org de Chef de poste %s, parlez. %s." % (i["zone"], i["txt"]), i["id"]
 
 
 def test_voix_epreuve_noms_seulement():
-    f = banque.voix_epreuve("radio")
-    assert f and all(x.endswith(tuple("0123456789abcdef")) and ".mp3?v=" in x for x in f)
+    """Avant /debut : des noms de fichiers chiffres, impossibles a deviner, sans cle."""
+    for ep in ("radio", "appel", "mc", "patrouilles"):
+        f = banque.voix_epreuve(ep)
+        assert f and all(x.endswith(".bin") and len(x) == 24 for x in f), ep
+    ids = [m["id"] for m in banque.charger()["radio"]]
+    assert not any(i in x for x in banque.voix_epreuve("radio") for i in ids)
     assert banque.voix_epreuve("logique") == []
+
+
+def test_fichiers_publies_chiffres():
+    """Seul l'essai de son est publie en clair ; un fichier se dechiffre avec sa cle en mp3."""
+    import base64
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+    man = _manifeste()
+    publies = sorted(os.listdir(AUDIO))
+    assert [x for x in publies if not x.endswith(".bin")] == ["essai.mp3"]
+    assert set(publies) == {v["fichier"] for v in man.values()}
+    v = man["r01"]
+    with open(os.path.join(AUDIO, v["fichier"]), "rb") as f:
+        data = f.read()
+    assert data[:3] != b"ID3" and data[:2] != b"\xff\xfb"
+    clair = AESGCM(base64.b64decode(v["cle"])).decrypt(data[:12], data[12:], None)
+    assert clair[:3] == b"ID3" or clair[0] == 0xFF
