@@ -4,6 +4,8 @@ Le module n'ecrit jamais dans la base `titan` / `titan_dev` : tout vit dans
 `cockpit_formation` (prod) ou `cockpit_formation_dev` (dev).
 """
 import os
+import re
+import unicodedata
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 
@@ -25,6 +27,16 @@ DECISIONS = ("convoque", "complementaire", "non_retenu")
 TYPES_DECISION = ("convocation", "complementaire", "refus")
 DECISION_DU_TYPE = {"convocation": "convoque", "complementaire": "complementaire", "refus": "non_retenu"}
 TYPES_ENVOI = ("invitation", "relance") + TYPES_DECISION
+
+# Voeux de creneau de selection lus dans le questionnaire Forms (importer.voeu_code) :
+# premier choix (dont « janvier ») et deuxieme choix (dont « aucun »). Un creneau des
+# reglages peut porter un des VOEUX_CRENEAU (champ `voeu`) : la repartition automatique
+# y place les convoques qui ont ce voeu.
+VOEUX_CRENEAU = ("sam_matin", "sam_am", "dim_matin", "dim_am", "janvier")
+VOEUX = VOEUX_CRENEAU + ("aucun",)
+LIBELLES_VOEU = {"sam_matin": "Samedi 12 matin", "sam_am": "Samedi 12 après-midi",
+                 "dim_matin": "Dimanche 13 matin", "dim_am": "Dimanche 13 après-midi",
+                 "janvier": "Session de janvier", "aucun": "Aucun autre créneau"}
 
 _PARIS = ZoneInfo("Europe/Paris")
 _db_tests = None
@@ -163,7 +175,7 @@ def _defauts():
         "expediteur_nom": "PC Organisation - ACO",
         "gabarit": dict(GABARIT_DEFAUT),
         "gabarits_decision": {t: dict(g) for t, g in GABARITS_DECISION_DEFAUT.items()},
-        # Creneaux de selection : [{id, libelle (texte de l'e-mail), places}]
+        # Creneaux de selection : [{id, libelle (texte de l'e-mail), places, voeu}]
         "creneaux": [],
         "campagne_arretee": False,
     }
@@ -198,6 +210,45 @@ def libelle_creneau(reg, creneau_id):
         if c.get("id") == creneau_id:
             return c.get("libelle")
     return None
+
+
+def _simple(v):
+    """Minuscules, sans accents, ponctuation -> espaces (comparaison par mots-cles)."""
+    t = "" if v is None else str(v)
+    t = "".join(ch for ch in unicodedata.normalize("NFKD", t) if not unicodedata.combining(ch)).lower()
+    return " ".join(re.sub(r"[^a-z0-9]+", " ", t).split())
+
+
+def voeu_du_libelle(libelle):
+    """Voeu deduit du libelle d'un creneau (fonction pure) : mois de janvier -> "janvier" ;
+    sinon samedi / dimanche + heure (« 8h30 », « 8 h 30 », « 14 h ») avant 12 h -> matin,
+    a partir de 12 h -> apres-midi (a defaut d'heure : « matin » / « après-midi »). Rien
+    de reconnu ou ambigu -> None."""
+    t = " %s " % _simple(libelle)
+    if " janvier " in t:
+        return "janvier"
+    sam, dim = " samedi " in t, " dimanche " in t
+    if sam == dim:
+        return None
+    h = re.search(r"(?<![0-9])(\d{1,2}) ?h(?: ?\d{2})?(?![a-z0-9])", t)
+    if h and int(h.group(1)) < 24:
+        matin = int(h.group(1)) < 12
+    elif (" matin " in t) != (" apres midi " in t):
+        matin = " matin " in t
+    else:
+        return None
+    return ("sam_" if sam else "dim_") + ("matin" if matin else "am")
+
+
+def voeu_creneau(creneau):
+    """Voeu effectif d'un creneau des reglages : le voeu choisi par le responsable, aucun
+    s'il a choisi « aucun », sinon (rien choisi) celui deduit du libelle."""
+    v = (creneau or {}).get("voeu")
+    if v == "aucun":
+        return None
+    if v in VOEUX_CRENEAU:
+        return v
+    return voeu_du_libelle((creneau or {}).get("libelle"))
 
 
 def journal(db, action, auteur, **details):

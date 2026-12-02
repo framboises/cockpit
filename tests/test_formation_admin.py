@@ -22,7 +22,7 @@ from formation import acces, store
 
 EN_TETE = (["forms_id", "nom", "prenom", "email", "statut", "debut", "duree_s"]
            + store.EPREUVES + ["global", "amenagement", "reprises", "drapeaux", "valide_d_office",
-                               "decision", "creneau"])
+                               "decision", "creneau", "voeu1", "voeu2"])
 
 
 @pytest.fixture(autouse=True)
@@ -670,3 +670,216 @@ def test_export_decision_et_creneau(env):
                                          .get_data().decode("utf-8-sig")), delimiter=";"))
     ligne = dict(zip(EN_TETE, lignes[1]))
     assert ligne["decision"] == "convoque" and ligne["creneau"] == "samedi 12 décembre 2026 à 9 h 00"
+
+    assert ligne["voeu1"] == "" and ligne["voeu2"] == ""
+
+
+# --- Voeux de creneau, repartition automatique, export par creneau (02/12) -------------
+
+def test_voeux_dans_les_lignes_la_fiche_et_les_exports(env):
+    import openpyxl
+    a = _cand(env.db, "a@x.fr", forms_id=17)
+    env.db["candidats"].update_one({"_id": ObjectId(a)}, {"$set": {"voeu1": "sam_matin", "voeu2": "aucun"}})
+    _cand(env.db, "b@x.fr", forms_id=18)
+    lignes = {l["email"]: l for l in env.client.get("/api/formation/admin/candidats").get_json()["candidats"]}
+    assert (lignes["a@x.fr"]["voeu1"], lignes["a@x.fr"]["voeu2"]) == ("sam_matin", "aucun")
+    assert (lignes["b@x.fr"]["voeu1"], lignes["b@x.fr"]["voeu2"]) == (None, None)
+    d = env.client.get("/api/formation/admin/tentative/%s" % a).get_json()
+    assert (d["candidat"]["voeu1"], d["candidat"]["voeu2"]) == ("sam_matin", "aucun")
+    rows = list(csv.reader(io.StringIO(env.client.get("/api/formation/admin/export.csv")
+                                       .get_data().decode("utf-8-sig")), delimiter=";"))
+    par = {r[0]: dict(zip(EN_TETE, r)) for r in rows[1:]}
+    assert par["17"]["voeu1"] == "Samedi 12 matin" and par["17"]["voeu2"] == "Aucun autre créneau"
+    ws = openpyxl.load_workbook(io.BytesIO(env.client.get("/api/formation/admin/export.xlsx").get_data())).worksheets[0]
+    xl = {r[0]: dict(zip(EN_TETE, r)) for r in list(ws.iter_rows(values_only=True))[1:]}
+    assert xl[17]["voeu1"] == "Samedi 12 matin" and xl[18]["voeu1"] is None
+
+
+def test_creneau_lie_a_un_voeu(env):
+    url = "/api/formation/admin/reglages"
+    r = _post(env.client, url, {"creneaux": [
+        {"id": "s1", "libelle": "samedi matin", "places": 2, "voeu": "sam_matin"},
+        {"id": "j1", "libelle": "janvier", "places": 2, "voeu": "janvier"},
+        {"id": "x1", "libelle": "sans voeu", "places": 2, "voeu": None},
+        {"id": "x2", "libelle": "voeu vide", "places": 2}]}, "put")
+    assert r.status_code == 200, r.get_json()
+    assert [c["voeu"] for c in r.get_json()["creneaux"]] == ["sam_matin", "janvier", None, None]
+    assert [c["voeu"] for c in env.client.get(url).get_json()["creneaux"]] == ["sam_matin", "janvier", None, None]
+    assert store.reglages(env.db)["creneaux"][0]["voeu"] == "sam_matin"
+    # « aucun » choisi explicitement : aucune deduction du libelle
+    r = _post(env.client, url, {"creneaux": [
+        {"id": "s1", "libelle": "samedi 12 décembre 2026 à 8h30", "places": 2},
+        {"id": "s2", "libelle": "samedi 12 décembre 2026 à 14h00", "places": 2, "voeu": "aucun"},
+        {"id": "j1", "libelle": "samedi 30 janvier 2027 à 8h30", "places": 2, "voeu": "dim_am"}]}, "put")
+    assert r.status_code == 200, r.get_json()
+    cr = r.get_json()["creneaux"]
+    assert [(c["voeu"], c["voeu_deduit"], c["voeu_effectif"]) for c in cr] == [
+        (None, "sam_matin", "sam_matin"), ("aucun", "sam_am", None), ("dim_am", "janvier", "dim_am")]
+    for mauvais in ("lundi", 3, True):
+        r = _post(env.client, url, {"creneaux": [{"id": "s1", "libelle": "x", "places": 1, "voeu": mauvais}]}, "put")
+        assert r.status_code == 400 and r.get_json()["error"] == "voeu_inconnu", mauvais
+    assert len(store.reglages(env.db)["creneaux"]) == 3
+
+
+CRENEAUX_VOEUX = [
+    {"id": "s1", "libelle": "Samedi 12 décembre matin", "places": 2, "voeu": "sam_matin"},
+    {"id": "s2", "libelle": "Samedi 12 décembre après-midi", "places": 1, "voeu": "sam_am"},
+    {"id": "d2", "libelle": "Dimanche 13 décembre après-midi", "places": 3, "voeu": "dim_am"},
+    {"id": "j1", "libelle": "Session de janvier", "places": 5, "voeu": "janvier"},
+    {"id": "z1", "libelle": "Créneau libre", "places": 5, "voeu": None}]
+
+
+def _convoque(db, email, nom, v1, v2, note=None, prenom="A", creneau=None, fictif=False, dispense=False,
+              decision="convoque"):
+    cid = _cand(db, email, nom=nom, prenom=prenom, forms_id=abs(hash(email)) % 100000, fictif=fictif)
+    db["candidats"].update_one({"_id": ObjectId(cid)}, {"$set": {
+        "voeu1": v1, "voeu2": v2, "decision": decision, "creneau": creneau, "dispense": dispense}})
+    if note is not None:
+        _tentative(db, cid, "terminee", scores={e: note for e in store.EPREUVES})
+    return cid
+
+
+def _repartition(db):
+    db["reglages"].update_one({"_id": store.CAMPAGNE}, {"$set": {"creneaux": CRENEAUX_VOEUX}}, upsert=True)
+    ids = {
+        # s1 : 2 places, deja une prise par un vrai candidat -> 1 libre ; la place du fictif ne compte pas
+        "deja": _convoque(db, "deja@x.fr", "Deja", "dim_am", None, 10, creneau="s1"),
+        "fic": _convoque(db, "fic@x.fr", "Fictif", "sam_matin", None, 99, creneau="s1", fictif=True),
+        "fic2": _convoque(db, "fic2@x.fr", "Fictif2", "sam_matin", None, 99, fictif=True),
+        "a90": _convoque(db, "a90@x.fr", "Zed", "sam_matin", "sam_am", 90),
+        "b80": _convoque(db, "b80@x.fr", "Yves", "sam_matin", "sam_am", 80),   # s1 plein -> s2
+        "c70": _convoque(db, "c70@x.fr", "Xavier", "sam_matin", "sam_am", 70),  # s1 et s2 pleins
+        "d60": _convoque(db, "d60@x.fr", "Wagner", "janvier", "aucun", 60),
+        "e50": _convoque(db, "e50@x.fr", "Victor", "dim_matin", None, 50),     # aucun creneau dim_matin
+        "f40": _convoque(db, "f40@x.fr", "Ursule", None, None, 40),            # sans voeu
+        "sans": _convoque(db, "sans@x.fr", "Albert", "sam_matin", "dim_am", None),  # sans score : a la fin
+        "comp": _convoque(db, "comp@x.fr", "Comp", "sam_matin", None, 95, decision="complementaire"),
+        "disp": _convoque(db, "disp@x.fr", "Disp", "sam_matin", None, 95, decision=None, dispense=True),
+    }
+    return ids
+
+
+def test_repartir_par_score_apercu_puis_appliquer(env):
+    ids = _repartition(env.db)
+    url = "/api/formation/admin/creneaux/repartir"
+    r = _post(env.client, url, {"ordre": "score", "appliquer": False})
+    assert r.status_code == 200, r.get_json()
+    d = r.get_json()
+    assert d["appliquer"] is False and d["ordre"] == "score"
+    par = {c["id"]: c for c in d["creneaux"]}
+    assert (par["s1"]["avant"], par["s1"]["ajoutes"], par["s1"]["places"]) == (1, 1, 2)
+    assert (par["s2"]["avant"], par["s2"]["ajoutes"]) == (0, 1)
+    assert (par["d2"]["avant"], par["d2"]["ajoutes"]) == (0, 1)   # sans (2e voeu dim_am)
+    assert (par["j1"]["avant"], par["j1"]["ajoutes"]) == (0, 1)
+    assert par["z1"]["ajoutes"] == 0 and par["s1"]["voeu"] == "sam_matin"
+    assert d["places"] == 4 and d["candidats"] == 7
+    np = {x["id"]: x for x in d["non_places"]}
+    assert set(np) == {ids["c70"], ids["e50"], ids["f40"]}
+    assert np[ids["c70"]]["motif"] == "complet" and np[ids["c70"]]["voeu1"] == "sam_matin"
+    assert np[ids["e50"]]["motif"] == "voeu_sans_creneau"
+    assert np[ids["f40"]]["motif"] == "sans_voeu"
+    assert np[ids["c70"]]["nom"] == "Xavier" and np[ids["c70"]]["global"] == 70
+    # apercu : rien n'est ecrit
+    assert env.db["candidats"].count_documents({"creneau": {"$ne": None}}) == 2
+    assert env.db["journal_admin"].count_documents({"action": "repartition_creneaux"}) == 0
+    r = _post(env.client, url, {"ordre": "score", "appliquer": True}).get_json()
+    assert r["appliquer"] is True and r["places"] == 4
+    cr = {k: env.db["candidats"].find_one({"_id": ObjectId(v)}).get("creneau") for k, v in ids.items()}
+    assert cr == {"deja": "s1", "fic": "s1", "fic2": None, "a90": "s1", "b80": "s2", "c70": None,
+                  "d60": "j1", "e50": None, "f40": None, "sans": "d2", "comp": None, "disp": None}
+    j = env.db["journal_admin"].find_one({"action": "repartition_creneaux"})
+    assert j["auteur"] == "doa@aco.fr" and j["details"]["ordre"] == "score" and j["details"]["places"] == 4
+    # deuxieme passage : jamais de reattribution, plus de place pour c70
+    r = _post(env.client, url, {"ordre": "score", "appliquer": True}).get_json()
+    assert r["places"] == 0 and r["candidats"] == 3
+    assert {c["id"]: c["avant"] for c in r["creneaux"]}["s1"] == 2
+
+
+def test_repartir_par_ordre_alphabetique(env):
+    env.db["reglages"].update_one({"_id": store.CAMPAGNE}, {"$set": {"creneaux": [
+        {"id": "s1", "libelle": "Samedi matin", "places": 1, "voeu": "sam_matin"}]}}, upsert=True)
+    a = _convoque(env.db, "a@x.fr", "Martin", "sam_matin", None, 20, prenom="Zoé")
+    b = _convoque(env.db, "b@x.fr", "Martin", "sam_matin", None, 90, prenom="Anne")
+    c = _convoque(env.db, "c@x.fr", "Abel", "sam_matin", None, None)   # sans score : a la fin
+    r = _post(env.client, "/api/formation/admin/creneaux/repartir", {"ordre": "alpha", "appliquer": True}).get_json()
+    assert r["places"] == 1
+    assert env.db["candidats"].find_one({"_id": ObjectId(b)})["creneau"] == "s1"
+    assert [x["id"] for x in r["non_places"]] == [a, c]
+    r = _post(env.client, "/api/formation/admin/creneaux/repartir", {"ordre": "score", "appliquer": False}).get_json()
+    assert r["places"] == 0
+
+
+def test_repartir_parametres_et_csrf(env):
+    url = "/api/formation/admin/creneaux/repartir"
+    for corps in ({"ordre": "hasard", "appliquer": False}, {"ordre": "score", "appliquer": "oui"}, {}):
+        assert _post(env.client, url, corps).status_code == 400, corps
+    assert env.client.post(url, json={"ordre": "score", "appliquer": True}).status_code == 400  # sans CSRF
+    r = _post(env.client, url, {"ordre": "score", "appliquer": False})
+    assert r.status_code == 400 and r.get_json()["error"] == "aucun_creneau"
+
+
+def test_export_par_creneau(env):
+    import openpyxl
+    env.db["reglages"].update_one({"_id": store.CAMPAGNE}, {"$set": {"creneaux": [
+        {"id": "s1", "libelle": "Samedi 12/12 [matin] : 8 h 15 à 11 h 50, accueil Porte Est", "places": 3, "voeu": "sam_matin"},
+        {"id": "s2", "libelle": "Samedi 12/12 [matin] : 8 h 15 à 11 h 50, accueil Porte Ouest", "places": 2},
+        {"id": "s3", "libelle": "Sans créneau", "places": 2}]}}, upsert=True)
+    _convoque(env.db, "z@x.fr", "Zola", "sam_matin", "dim_am", 55, creneau="s1")
+    _convoque(env.db, "f@x.fr", "=HYPERLINK(1)", "sam_matin", None, 40, creneau="s1")
+    _convoque(env.db, "fic@x.fr", "Fictif", "sam_matin", None, 99, creneau="s1", fictif=True)
+    n = _convoque(env.db, "n@x.fr", "Nemo", "dim_am", None, 70)
+    env.db["candidats"].update_one({"_id": ObjectId(n)}, {"$set": {"tel": None, "tel_saisi": "06 12"}})
+    _convoque(env.db, "c1@x.fr", "Comp1", "sam_am", None, 30, decision="complementaire")
+    _convoque(env.db, "c2@x.fr", "Comp2", "janvier", "aucun", 45, decision="complementaire")
+    _convoque(env.db, "v@x.fr", "Valide", "dim_matin", None, None, decision=None, dispense=True)
+    _convoque(env.db, "r@x.fr", "Refus", "sam_matin", None, 10, decision="non_retenu")
+    r = env.client.get("/api/formation/admin/export/creneaux.xlsx")
+    assert r.status_code == 200 and "spreadsheetml" in r.headers["Content-Type"]
+    assert "attachment" in r.headers["Content-Disposition"]
+    wb = openpyxl.load_workbook(io.BytesIO(r.get_data()))
+    noms = wb.sheetnames
+    assert len(noms) == 6 and len(set(n.lower() for n in noms)) == 6
+    assert noms[3:] == ["Sans créneau", "Liste complémentaire", "Validés d'office"]
+    for nom in noms:
+        assert len(nom) <= 31 and not any(ch in nom for ch in "[]:*?/\\")
+    ws = wb[noms[0]]
+    assert ws["A1"].value.startswith("Samedi 12/12 [matin]") and ws["A1"].font.bold
+    assert ws["A2"].value == "2 / 3 places"
+    rows = list(ws.iter_rows(min_row=4, values_only=True))
+    assert list(rows[0]) == ["Nom", "Prénom", "Mobile", "E-mail", "Score global", "Vœu 1", "Vœu 2", "Émargement"]
+    assert [x[0] for x in rows[1:]] == ["=HYPERLINK(1)", "Zola"]
+    assert rows[2][2:7] == ("0612345678", "z@x.fr", 55, "Samedi 12 matin", "Dimanche 13 après-midi")
+    assert rows[2][7] is None
+    assert ws.cell(row=5, column=1).data_type == "s"   # jamais une formule
+    assert ws.freeze_panes == "A5"
+    assert wb[noms[1]]["A2"].value == "0 / 2 places" and wb[noms[2]]["A2"].value == "0 / 2 places"
+    sc = list(wb["Sans créneau"].iter_rows(min_row=4, values_only=True))
+    assert [x[0] for x in sc[1:]] == ["Nemo"] and sc[1][2] == "06 12"
+    lc = list(wb["Liste complémentaire"].iter_rows(min_row=4, values_only=True))
+    assert [x[1] for x in lc[1:]] == ["Comp2", "Comp1"]   # score decroissant
+    assert lc[0][0] == "Rang" and lc[1][0] == 1 and lc[1][6] == "Session de janvier"
+    vo = list(wb["Validés d'office"].iter_rows(min_row=4, values_only=True))
+    assert [x[0] for x in vo[1:]] == ["Valide"]
+
+
+def test_repartir_sur_les_creneaux_de_production_sans_voeu_explicite(env):
+    """Les 8 creneaux saisis en production (texte seul, 18 places) : voeu deduit du libelle ;
+    plusieurs creneaux du meme voeu (janvier) : le premier se remplit, puis le suivant."""
+    LIBELLES_PROD = ["samedi 12 décembre 2026 à 8h30", "samedi 12 décembre 2026 à 14h00",
+                     "dimanche 13 décembre 2026 à 8h30", "dimanche 13 décembre 2026 à 14h00",
+                     "samedi 30 janvier 2027 à 8h30", "samedi 30 janvier 2027 à 14h00",
+                     "dimanche 31 janvier 2027 à 8h30", "dimanche 31 janvier 2027 à 14h00"]
+    env.db["reglages"].update_one({"_id": store.CAMPAGNE}, {"$set": {"creneaux": [
+        {"id": "c%d" % i, "libelle": l, "places": 18} for i, l in enumerate(LIBELLES_PROD)]}}, upsert=True)
+    for i in range(20):
+        _convoque(env.db, "j%02d@x.fr" % i, "J%02d" % i, "janvier", "aucun", 100 - i)
+    _convoque(env.db, "s@x.fr", "Sam", "sam_am", None, 50)
+    _convoque(env.db, "d@x.fr", "Dim", "dim_matin", "sam_matin", 40)
+    g = env.client.get("/api/formation/admin/reglages").get_json()["creneaux"]
+    assert [c["voeu_effectif"] for c in g] == ["sam_matin", "sam_am", "dim_matin", "dim_am"] + ["janvier"] * 4
+    r = _post(env.client, "/api/formation/admin/creneaux/repartir", {"ordre": "score", "appliquer": True}).get_json()
+    aj = {c["id"]: c["ajoutes"] for c in r["creneaux"]}
+    assert aj == {"c0": 0, "c1": 1, "c2": 1, "c3": 0, "c4": 18, "c5": 2, "c6": 0, "c7": 0}
+    assert r["creneaux"][4]["voeu"] == "janvier" and r["non_places"] == []
+    assert env.db["candidats"].find_one({"email": "j00@x.fr"})["creneau"] == "c4"
+    assert env.db["candidats"].find_one({"email": "j19@x.fr"})["creneau"] == "c5"

@@ -112,3 +112,34 @@ def test_gabarits_de_decision_par_defaut(db):
     g = store.reglages(db)["gabarits_decision"]
     assert g["refus"] == {"objet": "O", "corps": "C"}
     assert g["convocation"] == store.GABARITS_DECISION_DEFAUT["convocation"]
+
+
+# Libelles exacts saisis en production (02/12), sans champ `voeu`
+LIBELLES_PROD = ["samedi 12 décembre 2026 à 8h30", "samedi 12 décembre 2026 à 14h00",
+                 "dimanche 13 décembre 2026 à 8h30", "dimanche 13 décembre 2026 à 14h00",
+                 "samedi 30 janvier 2027 à 8h30", "samedi 30 janvier 2027 à 14h00",
+                 "dimanche 31 janvier 2027 à 8h30", "dimanche 31 janvier 2027 à 14h00"]
+
+
+def test_voeu_du_libelle():
+    assert [store.voeu_du_libelle(l) for l in LIBELLES_PROD] == [
+        "sam_matin", "sam_am", "dim_matin", "dim_am", "janvier", "janvier", "janvier", "janvier"]
+    assert store.voeu_du_libelle("SAMEDI 12 DECEMBRE à 8 h 30") == "sam_matin"
+    assert store.voeu_du_libelle("Dimanche 13 décembre, 14 h") == "dim_am"
+    assert store.voeu_du_libelle("samedi 12 décembre à 11h59") == "sam_matin"
+    assert store.voeu_du_libelle("samedi 12 décembre à 12h00") == "sam_am"
+    assert store.voeu_du_libelle("Samedi 12 décembre, matin") == "sam_matin"
+    assert store.voeu_du_libelle("Dimanche après-midi") == "dim_am"
+    assert store.voeu_du_libelle("Session de JANVIER") == "janvier"
+    for l in (None, "", "samedi", "8h30", "samedi ou dimanche à 8h30", "accueil Porte Est", 12):
+        assert store.voeu_du_libelle(l) is None, l
+
+
+def test_voeu_d_un_creneau():
+    """Voeu explicite d'abord ; « aucun » = choisi « aucun » par le responsable (pas de
+    deduction) ; sans choix (null) : deduit du libelle."""
+    assert store.voeu_creneau({"libelle": LIBELLES_PROD[0], "voeu": None}) == "sam_matin"
+    assert store.voeu_creneau({"libelle": LIBELLES_PROD[0]}) == "sam_matin"
+    assert store.voeu_creneau({"libelle": LIBELLES_PROD[0], "voeu": "dim_am"}) == "dim_am"
+    assert store.voeu_creneau({"libelle": LIBELLES_PROD[0], "voeu": "aucun"}) is None
+    assert store.voeu_creneau({"libelle": "accueil", "voeu": None}) is None

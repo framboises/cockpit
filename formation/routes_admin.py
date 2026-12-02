@@ -12,6 +12,7 @@ import io
 import logging
 import math
 import re
+import unicodedata
 import zipfile
 from datetime import date, datetime, timezone
 from functools import wraps
@@ -31,7 +32,7 @@ STATUTS = ("non_commence", "en_cours", "terminee", "interrompue")
 PURGE_RAPPEL = date(2027, 1, 23)
 EXPORT_COLONNES = (["forms_id", "nom", "prenom", "email", "statut", "debut", "duree_s"]
                    + store.EPREUVES + ["global", "amenagement", "reprises", "drapeaux", "valide_d_office",
-                                      "decision", "creneau"])
+                                      "decision", "creneau", "voeu1", "voeu2"])
 FILTRES_DECISION = store.DECISIONS + ("aucune", "dispense")
 STATUTS_CLOS = ("terminee", "interrompue")
 _ADRESSE = re.compile(r"[^@\s,;<>\"]+@[^@\s,;<>\"]+\.[^@\s,;<>\"]+")
@@ -140,6 +141,10 @@ def _drapeaux(t):
     return out
 
 
+def _voeu(v):
+    return v if v in store.VOEUX else None
+
+
 def _arrondi(g):
     return None if g is None else round(g, 1)
 
@@ -172,6 +177,7 @@ def _lignes(db, fictifs=False):
                  "drapeaux": [], "dernier_envoi": envois.get(cid),
                  "decision": c.get("decision") if c.get("decision") in store.DECISIONS else None,
                  "decision_le": c.get("decision_le"), "creneau": c.get("creneau"),
+                 "voeu1": _voeu(c.get("voeu1")), "voeu2": _voeu(c.get("voeu2")),
                  "creneau_libelle": store.libelle_creneau(reg, c.get("creneau")) if c.get("creneau") else None}
         if t is not None:
             debut, fin = _utc(t.get("debut")), _utc(t.get("fin"))
@@ -244,6 +250,7 @@ def api_tentative(candidat_id):
                                   "mobile_douteux", "mobile_corrige", "dispense", "dispense_le",
                                   "decision", "decision_le", "creneau")}
     cand["id"] = candidat_id
+    cand["voeu1"], cand["voeu2"] = _voeu(c.get("voeu1")), _voeu(c.get("voeu2"))
     cand["creneau_libelle"] = store.libelle_creneau(reg, c.get("creneau")) if c.get("creneau") else None
     return jsonify({
         "ok": True, "candidat": _serial(cand),
@@ -342,12 +349,15 @@ def api_dispense(candidat_id):
 
 # --- Decisions apres le test ---------------------------------------------------------
 
-def _attribues(db):
-    """{creneau_id: nombre de candidats convoques sur ce creneau} (fictifs compris : une
-    place prise par un fictif de recette se voit)."""
+def _attribues(db, fictifs=True):
+    """{creneau_id: nombre de candidats convoques sur ce creneau} (fictifs compris par
+    defaut : une place prise par un fictif de recette se voit ; la repartition automatique
+    et l'export par creneau les excluent)."""
     out = {}
-    for c in db["candidats"].find({"campagne": store.CAMPAGNE, "decision": "convoque",
-                                   "creneau": {"$ne": None}}, {"creneau": 1}):
+    filtre = {"campagne": store.CAMPAGNE, "decision": "convoque", "creneau": {"$ne": None}}
+    if not fictifs:
+        filtre["fictif"] = {"$ne": True}
+    for c in db["candidats"].find(filtre, {"creneau": 1}):
         out[c["creneau"]] = out.get(c["creneau"], 0) + 1
     return out
 
@@ -356,6 +366,8 @@ def _creneaux_etat(db, reg):
     """Creneaux des reglages avec leur nombre de candidats attribues."""
     n = _attribues(db)
     return [{"id": c.get("id"), "libelle": c.get("libelle"), "places": c.get("places"),
+             "voeu": c.get("voeu") if c.get("voeu") in store.VOEUX else None,
+             "voeu_deduit": store.voeu_du_libelle(c.get("libelle")), "voeu_effectif": store.voeu_creneau(c),
              "attribues": n.get(c.get("id"), 0)} for c in reg.get("creneaux") or []]
 
 
@@ -432,6 +444,88 @@ def api_decisions_seuils():
     return jsonify(dict(out, ok=True, appliquer=appliquer, sans_test=sans_test))
 
 
+def _cle_nom(l):
+    """Tri par nom puis prenom, sans tenir compte de la casse ni des accents."""
+    def simple(t):
+        return "".join(ch for ch in unicodedata.normalize("NFKD", t or "") if not unicodedata.combining(ch)).casefold()
+    return (simple(l["nom"]), simple(l["prenom"]))
+
+
+MOTIFS_NON_PLACE = ("sans_voeu", "voeu_sans_creneau", "complet")
+
+
+@formation_admin_bp.post("/api/formation/admin/creneaux/repartir")
+@_role_required("admin")
+def api_repartir_creneaux():
+    """Repartition des convoques SANS creneau sur les creneaux lies a leurs voeux
+    (reglages.creneaux[].voeu). Vrais candidats non dispenses seulement ; un creneau deja
+    pose n'est jamais change. Ordre : score global decroissant (`_lignes`, celui affiche)
+    ou nom puis prenom, candidats sans score a la fin. Pour chacun : premier creneau (ordre
+    des reglages) du voeu 1 qui a encore de la place (places - attribues, fictifs exclus),
+    sinon du voeu 2, sinon non place (rapport). Jamais au-dela des places.
+    appliquer false : apercu sans ecriture."""
+    data = _json()
+    ordre, appliquer = data.get("ordre"), data.get("appliquer")
+    if ordre not in ("score", "alpha"):
+        return jsonify({"ok": False, "error": "ordre_invalide"}), 400
+    if not isinstance(appliquer, bool):
+        return jsonify({"ok": False, "error": "appliquer_invalide"}), 400
+    db = store.get_db()
+    creneaux = [c for c in store.reglages(db)["creneaux"] if c.get("id")]
+    if not creneaux:
+        return jsonify({"ok": False, "error": "aucun_creneau"}), 400
+    occupes = _attribues(db, fictifs=False)
+    restant = {c["id"]: c.get("places", 0) - occupes.get(c["id"], 0) for c in creneaux}
+    # voeu choisi dans les reglages, ou a defaut deduit du libelle (store.voeu_creneau)
+    voeu_de = {c["id"]: store.voeu_creneau(c) for c in creneaux}
+    voeux_lies = {v for v in voeu_de.values() if v}
+    a_placer = [l for l in _lignes(db)
+                if not l["dispense"] and l["decision"] == "convoque" and not l["creneau"]]
+    a_placer.sort(key=_cle_nom)
+    if ordre == "score":
+        a_placer.sort(key=lambda l: -l["global"] if l["global"] is not None else 0)
+    a_placer.sort(key=lambda l: l["global"] is None)  # tris stables : sans score a la fin
+
+    def chercher(voeu):
+        if voeu not in store.VOEUX_CRENEAU:
+            return None
+        return next((c["id"] for c in creneaux if voeu_de[c["id"]] == voeu and restant[c["id"]] > 0), None)
+
+    ajoutes = {c["id"]: 0 for c in creneaux}
+    attributions, non_places = [], []
+    for l in a_placer:
+        cid = chercher(l["voeu1"]) or chercher(l["voeu2"])
+        if cid:
+            restant[cid] -= 1
+            ajoutes[cid] += 1
+            attributions.append((l["id"], cid))
+            continue
+        utiles = [v for v in (l["voeu1"], l["voeu2"]) if v in store.VOEUX_CRENEAU]
+        motif = ("sans_voeu" if not utiles else "complet" if any(v in voeux_lies for v in utiles)
+                 else "voeu_sans_creneau")
+        non_places.append({"id": l["id"], "nom": l["nom"], "prenom": l["prenom"], "global": l["global"],
+                           "voeu1": l["voeu1"], "voeu2": l["voeu2"], "motif": motif})
+    if appliquer:
+        ecrits = []
+        for oid, cid in attributions:
+            # toujours sans creneau au moment de l'ecriture (un choix fait entre-temps reste)
+            r = db["candidats"].update_one(
+                {"_id": ObjectId(oid), "campagne": store.CAMPAGNE, "decision": "convoque",
+                 "creneau": None, "dispense": {"$ne": True}}, {"$set": {"creneau": cid}})
+            if r.modified_count:
+                ecrits.append({"candidat_id": oid, "creneau": cid})
+            else:
+                ajoutes[cid] -= 1
+        attributions = ecrits
+        store.journal(db, "repartition_creneaux", _auteur(), ordre=ordre, places=len(ecrits),
+                      non_places=len(non_places), attributions=ecrits)
+    rapport = [{"id": c["id"], "libelle": c.get("libelle"), "voeu": voeu_de[c["id"]],
+                "places": c.get("places"), "avant": occupes.get(c["id"], 0), "ajoutes": ajoutes[c["id"]]}
+               for c in creneaux]
+    return jsonify({"ok": True, "appliquer": appliquer, "ordre": ordre, "candidats": len(a_placer),
+                    "places": sum(ajoutes.values()), "creneaux": rapport, "non_places": _serial(non_places)})
+
+
 @formation_admin_bp.post("/api/formation/admin/candidat/<candidat_id>/reinitialiser")
 @_role_required("admin")
 def api_reinitialiser(candidat_id):
@@ -505,7 +599,8 @@ def _ligne_export(l):
             + [l["scores"][e] for e in store.EPREUVES]
             + [l["global"], "oui" if l["amenagement"] else "non", l["reprises"],
                ", ".join(l["drapeaux"]), "oui" if l.get("dispense") else "non",
-               l.get("decision"), l.get("creneau_libelle")])
+               l.get("decision"), l.get("creneau_libelle"),
+               store.LIBELLES_VOEU.get(l.get("voeu1")), store.LIBELLES_VOEU.get(l.get("voeu2"))])
 
 
 def _sans_formule(v):
@@ -563,6 +658,93 @@ def api_export_xlsx():
         "Cache-Control": "no-store"})
 
 
+_FEUILLES_FIXES = ("Sans créneau", "Liste complémentaire", "Validés d'office")
+_COLONNES_CRENEAU = ["Nom", "Prénom", "Mobile", "E-mail", "Score global", "Vœu 1", "Vœu 2"]
+
+
+def _nom_feuille(libelle, pris):
+    """Nom de feuille Excel : caracteres interdits remplaces, 31 caracteres, unique
+    (sans tenir compte de la casse, comme Excel)."""
+    base = re.sub(r"[\[\]:*?/\\]", "-", " ".join((libelle or "").split())).strip("' ") or "Créneau"
+    nom, n = base[:31].strip("' ") or "Créneau", 1
+    while nom.lower() in pris:
+        n += 1
+        suffixe = " (%d)" % n
+        nom = base[:31 - len(suffixe)].rstrip("' ") + suffixe
+    pris.add(nom.lower())
+    return nom
+
+
+def _feuille(wb, nom, titre, sous_titre, colonnes, lignes, largeurs):
+    from openpyxl.styles import Font
+    ws = wb.create_sheet(nom)
+    ws.append([titre])
+    ws.append([sous_titre])
+    ws.append([])
+    ws.append(colonnes)
+    ws["A1"].font = Font(bold=True, size=14)
+    for cell in ws[4]:
+        cell.font = Font(bold=True)
+    for ligne in lignes:
+        ws.append(ligne)
+        for cell in ws[ws.max_row]:
+            if cell.data_type == "f":  # texte commencant par = : jamais une formule
+                cell.data_type = "s"
+    for i, l in enumerate(largeurs):
+        ws.column_dimensions[chr(65 + i)].width = l
+    ws.freeze_panes = "A5"
+    return ws
+
+
+@formation_admin_bp.get("/api/formation/admin/export/creneaux.xlsx")
+@_role_required("admin")
+def api_export_creneaux():
+    """Classeur pour la selection : une feuille par creneau (convoques tries par nom, colonne
+    d'emargement), puis convoques sans creneau, liste complementaire (score decroissant,
+    pour appeler en cas de desistement) et valides d'office. Fictifs exclus."""
+    import openpyxl
+    db = store.get_db()
+    reg = store.reglages(db)
+    mobiles = {str(c["_id"]): c.get("tel") or c.get("tel_saisi") for c in db["candidats"].find(
+        {"campagne": store.CAMPAGNE, "fictif": {"$ne": True}}, {"tel": 1, "tel_saisi": 1})}
+    lignes = sorted(_lignes(db), key=_cle_nom)
+
+    def info(l):
+        return [l["nom"], l["prenom"], mobiles.get(l["id"]), l["email"], l["global"],
+                store.LIBELLES_VOEU.get(l["voeu1"]), store.LIBELLES_VOEU.get(l["voeu2"])]
+
+    largeurs = [22, 18, 16, 32, 13, 24, 24]
+    convoques = [l for l in lignes if not l["dispense"] and l["decision"] == "convoque"]
+    wb = openpyxl.Workbook()
+    wb.remove(wb.active)
+    pris = {n.lower() for n in _FEUILLES_FIXES} | {"history"}
+    for c in reg["creneaux"]:
+        du = [l for l in convoques if l["creneau"] == c.get("id")]
+        _feuille(wb, _nom_feuille(c.get("libelle"), pris), c.get("libelle") or "",
+                 "%d / %s places" % (len(du), c.get("places")), _COLONNES_CRENEAU + ["Émargement"],
+                 [info(l) + [None] for l in du], largeurs + [28])
+    ids = {c.get("id") for c in reg["creneaux"]}
+    sans = [l for l in convoques if l["creneau"] not in ids]
+    _feuille(wb, _FEUILLES_FIXES[0], "Convoqués sans créneau", "%d convoqué(s)" % len(sans),
+             _COLONNES_CRENEAU, [info(l) for l in sans], largeurs)
+    comp = [l for l in lignes if not l["dispense"] and l["decision"] == "complementaire"]
+    comp.sort(key=lambda l: -l["global"] if l["global"] is not None else 0)
+    comp.sort(key=lambda l: l["global"] is None)
+    _feuille(wb, _FEUILLES_FIXES[1], "Liste complémentaire (à appeler en cas de désistement)",
+             "%d candidat(s), par score global décroissant" % len(comp), ["Rang"] + _COLONNES_CRENEAU,
+             [[i + 1] + info(l) for i, l in enumerate(comp)], [7] + largeurs)
+    disp = [l for l in lignes if l["dispense"]]
+    _feuille(wb, _FEUILLES_FIXES[2], "Validés d'office (dispensés du test)", "%d candidat(s)" % len(disp),
+             _COLONNES_CRENEAU, [info(l) for l in disp], largeurs)
+    buf = io.BytesIO()
+    wb.save(buf)
+    nom = "formation-%s-creneaux-%s.xlsx" % (store.CAMPAGNE, _maintenant().astimezone(_PARIS).strftime("%Y%m%d-%H%M"))
+    return Response(buf.getvalue(), headers={
+        "Content-Type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "Content-Disposition": 'attachment; filename="%s"' % nom,
+        "Cache-Control": "no-store"})
+
+
 # --- Reglages ---------------------------------------------------------------------
 
 _CHAMPS_REGLAGES = ("ouverture", "fermeture", "coef_amenagement", "ponderations", "reply_to",
@@ -591,7 +773,10 @@ def _valider_creneaux(v):
         if isinstance(places, bool) or not isinstance(places, int) or not 1 <= places <= 10000:
             return None
         vus.add(cid)
-        out.append({"id": cid, "libelle": lib.strip(), "places": places})
+        voeu = x.get("voeu")
+        # null : rien choisi (voeu deduit du libelle) ; "aucun" : aucun voeu, choisi
+        out.append({"id": cid, "libelle": lib.strip(), "places": places,
+                    "voeu": voeu if voeu in store.VOEUX else None})
     return out
 
 
@@ -653,6 +838,10 @@ def _valider_reglages(data, actuels):
             return None, "debit_invalide"
         out["debit_envoi_s"] = float(v)
     if "creneaux" in data:
+        if isinstance(data["creneaux"], list) and any(
+                isinstance(x, dict) and x.get("voeu") not in (None, "") + store.VOEUX
+                for x in data["creneaux"]):
+            return None, "voeu_inconnu"
         cr = _valider_creneaux(data["creneaux"])
         if cr is None:
             return None, "creneaux_invalides"

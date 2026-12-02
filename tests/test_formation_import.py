@@ -8,7 +8,7 @@ from pymongo import MongoClient
 from pymongo.errors import PyMongoError
 
 from formation import store
-from formation.importer import importer
+from formation.importer import importer, voeu_code
 from formation.normalise import normaliser_email, normaliser_tel
 
 ENTETE = ["Id", "Heure de début", "Heure de fin", "Adresse de messagerie", "Nom", "Nom1",
@@ -143,6 +143,81 @@ def test_aucune_colonne_superflue(db, tmp_path):
     importer(db, _xlsx(tmp_path, [(1, D(10), "A", "A", "0600000001", "a@x.fr")]), "x")
     c = db["candidats"].find_one({"email": "a@x.fr"})
     # tel_saisi : la saisie brute du mobile, pour corriger une erreur de frappe (29/11)
+    # voeu1 / voeu2 : voeux de creneau de selection, necessaires a la convocation (02/12)
     assert set(c) - {"_id"} == {"campagne", "forms_id", "nom", "prenom", "email", "tel", "tel4",
-                                "tel_saisi", "mobile_douteux",
+                                "tel_saisi", "mobile_douteux", "voeu1", "voeu2",
                                 "amenagement", "fictif", "forms_repondu_le", "importe_le", "maj_le"}
+
+
+# --- Voeux de creneau de selection (02/12) --------------------------------------------
+
+Q1 = "La sélection dure une demi-journée, sur le Circuit, sans préparation. Quel créneau préférez-vous ?"
+Q2 = "Votre deuxième choix de créneau"
+SAM_M = "Samedi 12 décembre, matin (8 h 15 à 11 h 50)"
+SAM_AM = "Samedi 12 décembre, après-midi (13 h 45 à 17 h 20)"
+DIM_M = "Dimanche 13 décembre, matin (8 h 15 à 11 h 50)"
+DIM_AM = "Dimanche 13 décembre, après-midi (13 h 45 à 17 h 20)"
+JANV = "Aucun de ces créneaux : proposez-moi une session en janvier"
+AUCUN = "Aucun autre créneau possible"
+
+
+def _xlsx_voeux(tmp_path, lignes):
+    """Export avec les deux questions de creneau (et la question des creneaux de formation,
+    au pluriel, qui ne doit pas etre prise pour un voeu)."""
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.append(ENTETE + ["La formation représente 10 à 12 jours. Quels créneaux vous conviennent ?", Q1, Q2])
+    for fid, email, v1, v2 in lignes:
+        ws.append([fid, D(10), D(10), "anonymous", None, "N%d" % fid, "P", "060000000%d" % (fid % 10), email,
+                   "72000", "Samedis;Dimanches", v1, v2])
+    p = tmp_path / "voeux.xlsx"
+    wb.save(p)
+    return p.read_bytes()
+
+
+def test_voeu_code_par_mots_cles():
+    assert voeu_code(SAM_M) == "sam_matin"
+    assert voeu_code(SAM_AM) == "sam_am"
+    assert voeu_code(DIM_M) == "dim_matin"
+    assert voeu_code(DIM_AM) == "dim_am"
+    assert voeu_code(JANV) == "janvier"
+    assert voeu_code(AUCUN) == "aucun"
+    # casse, accents, tirets, espaces : indifferents
+    assert voeu_code("  SAMEDI 12 DECEMBRE, APRES MIDI ") == "sam_am"
+    assert voeu_code("dimanche matin") == "dim_matin"
+    assert voeu_code("Dimanche 13 décembre, après\u2011midi") == "dim_am"
+    assert voeu_code("Session en Janvier") == "janvier"
+    # vide ou inconnu : null
+    for v in (None, "", "   ", "Samedi", "matin", "Samedi ou dimanche matin", "samedi matin et après-midi", 12):
+        assert voeu_code(v) is None, v
+
+
+def test_import_lit_les_voeux(db, tmp_path):
+    r = importer(db, _xlsx_voeux(tmp_path, [
+        (1, "a@x.fr", SAM_M, DIM_AM), (2, "b@x.fr", JANV, AUCUN), (3, "c@x.fr", DIM_M, None),
+        (4, "d@x.fr", "n'importe quoi", "")]), "x")
+    v = {c["email"]: (c["voeu1"], c["voeu2"]) for c in db["candidats"].find()}
+    assert v == {"a@x.fr": ("sam_matin", "dim_am"), "b@x.fr": ("janvier", "aucun"),
+                 "c@x.fr": ("dim_matin", None), "d@x.fr": (None, None)}
+    assert r["voeux"]["colonnes"] is True
+    assert r["voeux"]["voeu1"] == {"sam_matin": 1, "janvier": 1, "dim_matin": 1}
+    assert r["voeux"]["voeu2"] == {"dim_am": 1, "aucun": 1}
+    assert r["voeux"]["lus"] == 3 and r["voeux"]["inconnus"] == 1
+    # reimport : les voeux modifies sont mis a jour
+    r = importer(db, _xlsx_voeux(tmp_path, [
+        (1, "a@x.fr", SAM_AM, None), (2, "b@x.fr", JANV, AUCUN), (3, "c@x.fr", DIM_M, None),
+        (4, "d@x.fr", "n'importe quoi", "")]), "x")
+    assert (r["mis_a_jour"], r["inchanges"]) == (1, 3)
+    a = db["candidats"].find_one({"email": "a@x.fr"})
+    assert (a["voeu1"], a["voeu2"]) == ("sam_am", None)
+
+
+def test_import_sans_colonnes_de_voeux(db, tmp_path):
+    """Colonnes absentes : l'import passe, voeux a null pour un nouveau candidat ; un
+    reimport d'un fichier sans ces colonnes n'efface pas les voeux deja lus."""
+    importer(db, _xlsx_voeux(tmp_path, [(1, "a@x.fr", SAM_M, DIM_AM)]), "x")
+    r = importer(db, _xlsx(tmp_path, [(1, D(10), "N1", "P", "0600000001", "a@x.fr"),
+                                      (2, D(10), "B", "B", "0600000002", "b@x.fr")]), "x")
+    assert r["voeux"]["colonnes"] is False and r["voeux"]["lus"] == 0
+    v = {c["email"]: (c["voeu1"], c["voeu2"]) for c in db["candidats"].find()}
+    assert v == {"a@x.fr": ("sam_matin", "dim_am"), "b@x.fr": (None, None)}

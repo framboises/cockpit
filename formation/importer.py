@@ -1,6 +1,7 @@
 """Import de l'export Forms (xlsx) : upsert des candidats par (campagne, e-mail) et rapport."""
 import io
 import re
+import unicodedata
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 
@@ -14,13 +15,46 @@ _COLONNES = {
     "id": "Id", "fin": "Heure de fin", "nom": "Nom1", "prenom": "Prénom",
     "tel": "Téléphone mobile", "email": "Adresse e-mail",
 }
-_CHAMPS_MAJ = ("forms_id", "nom", "prenom", "tel", "tel4", "tel_saisi", "mobile_douteux", "forms_repondu_le")
+# Voeux de creneau de selection (02/12) : colonnes facultatives, reperees par leur en-tete
+# exact ou, a defaut, par des mots-cles (« Quels créneaux vous conviennent », au pluriel,
+# porte sur la formation et ne doit pas etre pris pour un voeu).
+_COLONNES_VOEUX = {
+    "voeu1": ("La sélection dure une demi-journée, sur le Circuit, sans préparation. Quel créneau préférez-vous ?",
+              ("quel creneau preferez",)),
+    "voeu2": ("Votre deuxième choix de créneau", ("deuxieme choix", "creneau")),
+}
+_CHAMPS_MAJ = ("forms_id", "nom", "prenom", "tel", "tel4", "tel_saisi", "mobile_douteux", "forms_repondu_le",
+               "voeu1", "voeu2")
+_CHAMPS_VOEUX = ("voeu1", "voeu2")
 # Mobile corrige a la main dans l'administration : un reimport ne l'ecrase jamais.
 _CHAMPS_MOBILE = ("tel", "tel4", "mobile_douteux")
 
 
 def _txt(v):
     return "" if v is None else " ".join(str(v).split())
+
+
+def _simple(v):
+    """Minuscules, sans accents, tout ce qui n'est ni lettre ni chiffre -> une espace."""
+    t = "".join(ch for ch in unicodedata.normalize("NFKD", _txt(v)) if not unicodedata.combining(ch)).lower()
+    return " ".join(re.sub(r"[^a-z0-9]+", " ", t).split())
+
+
+def voeu_code(v):
+    """Reponse Forms a une question de creneau -> code de store.VOEUX, ou None (vide,
+    inconnu ou ambigu). Par mots-cles, jamais par egalite stricte du texte."""
+    t = " %s " % _simple(v)
+    if not t.strip():
+        return None
+    if " janvier " in t:
+        return "janvier"
+    if " aucun " in t or " aucune " in t:
+        return "aucun"
+    sam, dim = " samedi " in t, " dimanche " in t
+    am, matin = " apres midi " in t, " matin " in t
+    if sam == dim or am == matin:
+        return None
+    return ("sam_" if sam else "dim_") + ("am" if am else "matin")
 
 
 def _utc(v):
@@ -52,12 +86,20 @@ def _lire(fichier):
         if manquantes:
             raise ValueError("colonnes absentes : " + ", ".join(manquantes))
         pos = {k: idx[v] for k, v in _COLONNES.items()}
+        for k, (exact, mots) in _COLONNES_VOEUX.items():
+            if exact in idx:
+                pos[k] = idx[exact]
+                continue
+            for h, i in idx.items():
+                if all(m in _simple(h) for m in mots):
+                    pos[k] = i
+                    break
         out = []
         for row in lignes:
             if row is None or all(c is None or _txt(c) == "" for c in row):
                 continue
             out.append({k: (row[i] if i < len(row) else None) for k, i in pos.items()})
-        return out
+        return out, all(k in pos for k in _COLONNES_VOEUX)
     finally:
         wb.close()
 
@@ -76,11 +118,22 @@ def _egal(a, b):
 
 def importer(db, fichier, auteur, now=None):
     now = now or datetime.now(timezone.utc)
-    lignes = _lire(fichier)
+    lignes, avec_voeux = _lire(fichier)
+    voeux = {"colonnes": avec_voeux, "voeu1": {}, "voeu2": {}, "lus": 0, "inconnus": 0}
     rapport = {"lignes": len(lignes), "crees": 0, "mis_a_jour": 0, "inchanges": 0,
-               "doublons": [], "inexploitables": [], "mobiles_douteux": [], "absents_du_fichier": []}
+               "doublons": [], "inexploitables": [], "mobiles_douteux": [], "absents_du_fichier": [],
+               "voeux": voeux}
     par_email = {}
     for l in lignes:
+        codes = {}
+        for k in _CHAMPS_VOEUX:
+            codes[k] = voeu_code(l.get(k))
+            if codes[k]:
+                voeux[k][codes[k]] = voeux[k].get(codes[k], 0) + 1
+            elif _txt(l.get(k)):
+                voeux["inconnus"] += 1
+        if codes["voeu1"] or codes["voeu2"]:
+            voeux["lus"] += 1
         fid = _forms_id(l["id"])
         email = normaliser_email(_txt(l["email"]))
         tel = normaliser_tel(l["tel"])
@@ -99,7 +152,7 @@ def importer(db, fichier, auteur, now=None):
         par_email.setdefault(email, []).append({
             "forms_id": fid, "nom": _txt(l["nom"]), "prenom": _txt(l["prenom"]),
             "email": email, "tel": tel, "tel4": tel4, "tel_saisi": saisi[:40], "mobile_douteux": not tel,
-            "forms_repondu_le": _utc(l["fin"])})
+            "forms_repondu_le": _utc(l["fin"]), "voeu1": codes["voeu1"], "voeu2": codes["voeu2"]})
 
     col = db["candidats"]
     for email, cands in par_email.items():
@@ -112,6 +165,9 @@ def importer(db, fichier, auteur, now=None):
         champs = {k: garde[k] for k in _CHAMPS_MAJ}
         if existant is not None and existant.get("mobile_corrige") is True:
             champs = {k: v for k, v in champs.items() if k not in _CHAMPS_MOBILE}
+        if existant is not None and not avec_voeux:
+            # fichier sans les questions de creneau : on garde les voeux deja lus
+            champs = {k: v for k, v in champs.items() if k not in _CHAMPS_VOEUX}
         if existant is None:
             col.update_one(
                 {"campagne": store.CAMPAGNE, "email": email},
@@ -134,5 +190,5 @@ def importer(db, fichier, auteur, now=None):
     store.journal(db, "import", auteur, lignes=rapport["lignes"], crees=rapport["crees"],
                   mis_a_jour=rapport["mis_a_jour"], inchanges=rapport["inchanges"],
                   doublons=len(rapport["doublons"]), inexploitables=len(rapport["inexploitables"]),
-                  mobiles_douteux=len(rapport["mobiles_douteux"]))
+                  mobiles_douteux=len(rapport["mobiles_douteux"]), voeux_lus=voeux["lus"])
     return rapport

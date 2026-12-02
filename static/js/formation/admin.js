@@ -47,10 +47,22 @@
     creneaux_invalides: "Créneaux : libellé obligatoire (une ligne, 120 caractères), places entières de 1 à 10000.",
     creneau_utilise: "Un créneau attribué à un candidat ne peut pas être supprimé : changez d'abord le créneau de ses candidats.",
     gabarit_a_completer: "Le gabarit contient encore « [à compléter] » : complétez-le et enregistrez avant d'envoyer.",
-    type_inconnu: "Type d'e-mail inconnu."
+    type_inconnu: "Type d'e-mail inconnu.",
+    ordre_invalide: "Ordre de répartition inconnu.",
+    appliquer_invalide: "Requête invalide.",
+    aucun_creneau: "Aucun créneau : créez-les d'abord dans l'onglet Réglages.",
+    voeu_inconnu: "Vœu de créneau inconnu."
   };
   var DECISIONS = {convoque: "Liste initiale", complementaire: "Liste complémentaire", non_retenu: "Non retenu"};
   var ORDRE_DECISION = ["dispense", "convoque", "complementaire", "non_retenu"];
+  // Voeux de creneau du questionnaire (store.VOEUX) ; un creneau peut porter un des 5 premiers
+  var VOEUX = {sam_matin: "Samedi 12 matin", sam_am: "Samedi 12 après-midi", dim_matin: "Dimanche 13 matin",
+               dim_am: "Dimanche 13 après-midi", janvier: "Session de janvier", aucun: "Aucun autre créneau"};
+  var VOEUX_COURTS = {sam_matin: "Sam. matin", sam_am: "Sam. a-m", dim_matin: "Dim. matin", dim_am: "Dim. a-m",
+                      janvier: "Janvier", aucun: "Aucun"};
+  var ORDRE_VOEU = ["sam_matin", "sam_am", "dim_matin", "dim_am", "janvier", "aucun"];
+  var MOTIFS_NON_PLACE = {sans_voeu: "aucun vœu de créneau", voeu_sans_creneau: "aucun créneau ne correspond à ses vœux",
+                          complet: "créneaux de ses vœux complets"};
   var TYPES_EMAIL = {invitation: "Invitation au test", convocation: "Convocation",
                      complementaire: "Liste complémentaire", refus: "Refus"};
 
@@ -142,6 +154,14 @@
     return el("span", {"class": "fa-dec fa-dec-" + k, text: k === "dispense" ? "Validé d'office" : DECISIONS[k]});
   }
 
+  // « Sam. matin · Dim. a-m » (court) ou « 1er : ... · 2e : ... » (long)
+  function texteVoeux(l, long) {
+    var t = [];
+    if (l.voeu1) t.push(long ? "1er : " + VOEUX[l.voeu1] : VOEUX_COURTS[l.voeu1]);
+    if (l.voeu2) t.push(long ? "2e : " + VOEUX[l.voeu2] : VOEUX_COURTS[l.voeu2]);
+    return t.join(" · ");
+  }
+
   function pluriel(n, mot) { return n + " " + mot + (n > 1 ? "s" : ""); }
 
   // --- Fenetre modale -----------------------------------------------------------
@@ -228,6 +248,7 @@
     {cle: "global", titre: "Global", num: true},
     {cle: "decision", titre: "Décision"},
     {cle: "creneau", titre: "Créneau"},
+    {cle: "voeux", titre: "Vœux"},
     {cle: "amenagement", titre: "Amén."},
     {cle: "reprises", titre: "Repr.", num: true},
     {cle: "drapeaux", titre: "Drapeaux"},
@@ -240,6 +261,7 @@
     if (cle === "dernier_envoi") return l.dernier_envoi ? l.dernier_envoi.date : null;
     if (cle === "statut") return Object.keys(STATUTS).indexOf(l.statut);
     if (cle === "decision") { var k = cleDecision(l); return k ? ORDRE_DECISION.indexOf(k) : null; }
+    if (cle === "voeux") return l.voeu1 ? ORDRE_VOEU.indexOf(l.voeu1) * 10 + (l.voeu2 ? ORDRE_VOEU.indexOf(l.voeu2) : 9) : null;
     if (cle === "creneau") return l.creneau_libelle || (l.decision === "convoque" && !l.dispense ? "~" : null);
     return l[cle];
   }
@@ -285,6 +307,7 @@
         if (l.creneau_libelle) return el("td", {text: l.creneau_libelle});
         return el("td", null, [l.decision === "convoque" && !l.dispense
           ? el("span", {"class": "fa-tag fa-tag-alerte", text: "sans créneau"}) : null]);
+      case "voeux": return el("td", {text: texteVoeux(l, false), title: texteVoeux(l, true) || null});
       case "amenagement": return el("td", {text: l.amenagement ? "oui" + (l.coef && l.coef !== 1 ? " (x" + fmtNum(l.coef) + ")" : "") : ""});
       case "reprises": return el("td", {"class": "fa-num", text: l.reprises ? String(l.reprises) : ""});
       case "drapeaux":
@@ -336,6 +359,11 @@
       el("ul", null, items.map(function (x) { return el("li", {text: rendu(x)}); }))]);
   }
 
+  function resumeVoeux(n) {
+    var t = ORDRE_VOEU.filter(function (k) { return n && n[k]; }).map(function (k) { return VOEUX_COURTS[k] + " " + n[k]; });
+    return t.length ? t.join(", ") : "aucun";
+  }
+
   function afficherRapport(r) {
     var z = vider($("fa-import-rapport"));
     z.appendChild(el("div", {"class": "fa-rapport"}, [
@@ -343,7 +371,12 @@
         kpi(r.lignes, "lignes lues"), kpi(r.crees, "créés"), kpi(r.mis_a_jour, "mis à jour"),
         kpi(r.inchanges, "inchangés"), kpi(r.doublons.length, "doublons"),
         kpi(r.inexploitables.length, "inexploitables", r.inexploitables.length > 0),
-        kpi((r.mobiles_douteux || []).length, "mobiles à vérifier", (r.mobiles_douteux || []).length > 0)]),
+        kpi((r.mobiles_douteux || []).length, "mobiles à vérifier", (r.mobiles_douteux || []).length > 0),
+        r.voeux ? kpi(r.voeux.colonnes ? r.voeux.lus : null, r.voeux.colonnes ? "vœux de créneau lus"
+          : "vœux : colonnes absentes du fichier", !r.voeux.colonnes) : null]),
+      r.voeux && r.voeux.colonnes ? el("p", {"class": "fa-muted", text: "1er choix : " + resumeVoeux(r.voeux.voeu1) +
+        ". 2e choix : " + resumeVoeux(r.voeux.voeu2) + "." +
+        (r.voeux.inconnus ? " " + pluriel(r.voeux.inconnus, "réponse") + " non reconnue(s)." : "")}) : null,
       listeRapport("Mobiles illisibles (candidats importés ; corriger le mobile dans leur fiche s'ils écrivent)",
         r.mobiles_douteux || [], function (d) {
           return d.email + " : saisi « " + d.saisi + " » → " + (d.tel4 ? "4 derniers chiffres retenus " + d.tel4
@@ -549,7 +582,8 @@
       var c = d.candidat, t = d.tentative;
       $("fa-d-titre").textContent = (c.prenom || "") + " " + (c.nom || "");
       corps.appendChild(dl([["E-mail", c.email], ["Id Forms", c.forms_id === null ? "" : String(c.forms_id)],
-        ["Réponse Forms", fmtDate(c.forms_repondu_le)], ["Fictif", c.fictif ? "oui" : ""]]));
+        ["Réponse Forms", fmtDate(c.forms_repondu_le)], ["Vœux de créneau", texteVoeux(c, true) || "aucun"],
+        ["Fictif", c.fictif ? "oui" : ""]]));
 
       // Identification (blocage anti-bruteforce)
       var bl = d.blocage || {echecs_15min: 0, echecs_24h: 0, bloque: false};
@@ -701,8 +735,10 @@
       var sel = el("select", {"aria-label": "Créneau de sélection"}, [el("option", {value: "", text: "Choisir un créneau..."})]);
       creneaux.forEach(function (cr) {
         var plein = cr.attribues >= cr.places && cr.id !== c.creneau;
+        var v = cr.voeu_effectif;
+        var rang = v && v === c.voeu1 ? " · 1er vœu" : v && v === c.voeu2 ? " · 2e vœu" : "";
         sel.appendChild(el("option", {value: cr.id, text: cr.libelle + " (" + cr.attribues + " / " + cr.places + ")" +
-          (plein ? " · complet" : "")}));
+          rang + (plein ? " · complet" : "")}));
       });
       sel.value = c.creneau || "";
       sel.addEventListener("change", function () { sel.disabled = true; envoyer("convoque", sel.value || null); });
@@ -764,7 +800,7 @@
       kpi(r.non_retenu, DECISIONS.non_retenu),
       kpi(r.sans_test, "sans test clos (à décider à la main)")]));
     z.appendChild(el("p", {"class": "fa-muted", text: applique
-      ? "Décisions écrites. Attribuez ensuite un créneau à chaque candidat de la liste initiale (fiche du candidat)."
+      ? "Décisions écrites. Attribuez ensuite les créneaux : « Répartir les convoqués sur les créneaux » ci-dessous, ou dans la fiche du candidat."
       : "Aperçu seulement : rien n'est écrit."}));
   }
 
@@ -801,6 +837,69 @@
         if (!r.ok) { toast("error", message(r)); return; }
         afficherSeuils(r, s, true);
         toast("success", (r.convoque + r.complementaire + r.non_retenu) + " décision(s) enregistrée(s).");
+        chargerCandidats();
+      });
+    });
+  }
+
+  // --- Repartition des convoques sur les creneaux (selon leurs voeux) ------------------------
+
+  var apercuRepartition = null;
+
+  function afficherRepartition(r, applique) {
+    var z = vider($("fa-rep-res"));
+    var tb = el("tbody");
+    r.creneaux.forEach(function (c) {
+      var apres = c.avant + c.ajoutes;
+      tb.appendChild(el("tr", null, [el("td", {text: c.libelle}), el("td", {text: c.voeu ? VOEUX[c.voeu] : "aucun"}),
+        el("td", {"class": "fa-num", text: String(c.avant)}), el("td", {"class": "fa-num", text: c.ajoutes ? "+" + c.ajoutes : "0"}),
+        el("td", {"class": "fa-num" + (apres >= c.places ? " fa-plein" : ""), text: apres + " / " + c.places})]));
+    });
+    z.appendChild(el("div", {"class": "fa-kpis"}, [kpi(r.candidats, "convoqués sans créneau avant"),
+      kpi(r.places, applique ? "placés" : "à placer"), kpi(r.non_places.length, "non placés", r.non_places.length > 0)]));
+    z.appendChild(el("div", {"class": "fa-table-wrap fa-rep-wrap"}, [el("table", {"class": "fa-table fa-rep-table"}, [
+      el("thead", null, [el("tr", null, [el("th", {text: "Créneau"}), el("th", {text: "Vœu"}),
+        el("th", {"class": "fa-num", text: "Avant"}), el("th", {"class": "fa-num", text: "Ajoutés"}),
+        el("th", {"class": "fa-num", text: "Après / places"})])]), tb])]));
+    z.appendChild(listeRapport("Non placés (à placer à la main dans leur fiche)", r.non_places, function (x) {
+      return x.nom + " " + x.prenom + (x.global === null ? " (sans score)" : " (" + fmtNum(x.global) + ")") +
+        " : " + MOTIFS_NON_PLACE[x.motif] + " ; vœux " + (texteVoeux(x, false) || "aucun");
+    }));
+    z.appendChild(el("p", {"class": "fa-muted", text: applique
+      ? "Créneaux écrits (fictifs exclus du décompte). Aucun e-mail ne part ici."
+      : "Aperçu seulement : rien n'est écrit. Les places prises par des candidats fictifs ne sont pas comptées."}));
+  }
+
+  function apercuRepartir() {
+    var ordre = $("fa-rep-ordre").value;
+    api("POST", "/creneaux/repartir", {ordre: ordre, appliquer: false}).then(function (r) {
+      if (!r.ok) { toast("error", message(r)); return; }
+      apercuRepartition = {ordre: ordre, n: r};
+      afficherRepartition(r, false);
+      $("fa-rep-appliquer").disabled = !r.places;
+    });
+  }
+
+  function appliquerRepartir() {
+    var ordre = $("fa-rep-ordre").value, a = apercuRepartition;
+    if (!a || a.ordre !== ordre) {
+      toast("warning", "Faites d'abord l'aperçu de cette répartition.");
+      $("fa-rep-appliquer").disabled = true;
+      return;
+    }
+    var contenu = el("div", null, [
+      el("p", {text: pluriel(a.n.places, "convoqué") + " sans créneau recevront un créneau selon leurs vœux (" +
+        (ordre === "score" ? "par score global décroissant" : "par nom puis prénom") + ")."}),
+      el("p", {text: a.n.non_places.length ? pluriel(a.n.non_places.length, "convoqué") + " resteront sans créneau." : "Tous les convoqués sans créneau seront placés."}),
+      el("p", {"class": "fa-muted", text: "Un créneau déjà attribué n'est jamais changé. Aucun e-mail ne part ici."})]);
+    modale("Répartir les convoqués sur les créneaux", contenu, "Répartir").then(function (ok) {
+      if (!ok) return;
+      $("fa-rep-appliquer").disabled = true;
+      api("POST", "/creneaux/repartir", {ordre: ordre, appliquer: true}).then(function (r) {
+        apercuRepartition = null;
+        if (!r.ok) { toast("error", message(r)); return; }
+        afficherRepartition(r, true);
+        toast("success", pluriel(r.places, "créneau") + " attribué(s).");
         chargerCandidats();
       });
     });
@@ -1275,7 +1374,7 @@
 
   function chargerCreneaux(liste) {
     creneauxEdit = liste.map(function (c) {
-      return {id: c.id, libelle: c.libelle || "", places: c.places, attribues: c.attribues || 0};
+      return {id: c.id, libelle: c.libelle || "", places: c.places, attribues: c.attribues || 0, voeu: c.voeu || null};
     });
     dessinerCreneaux();
   }
@@ -1283,12 +1382,26 @@
   function dessinerCreneaux() {
     var tb = vider($("fa-cr-corps"));
     if (!creneauxEdit.length) {
-      tb.appendChild(el("tr", null, [el("td", {"class": "fa-vide", colspan: "4", text: "Aucun créneau. Ajoutez-en un."})]));
+      tb.appendChild(el("tr", null, [el("td", {"class": "fa-vide", colspan: "5", text: "Aucun créneau. Ajoutez-en un."})]));
     }
     creneauxEdit.forEach(function (cr, i) {
       var lib = el("input", {type: "text", maxlength: "120", value: cr.libelle, placeholder: "samedi 12 décembre 2026 à 9 h 00",
                              "aria-label": "Libellé du créneau"});
-      lib.addEventListener("input", function () { cr.libelle = lib.value; });
+      // Voeu : rien choisi (null) = deduit du libelle, comme sur le serveur (store.voeu_du_libelle)
+      var selV = el("select", {"aria-label": "Correspond au vœu"});
+      function majVoeux() {
+        vider(selV);
+        var d = voeuDuLibelle(cr.libelle);
+        selV.appendChild(el("option", {value: "", text: d ? VOEUX[d] + " (déduit du libellé)" : "(aucun, rien de déduit du libellé)"}));
+        selV.appendChild(el("option", {value: "aucun", text: "(aucun)"}));
+        ORDRE_VOEU.slice(0, 5).forEach(function (k) {
+          selV.appendChild(el("option", {value: k, text: k === "janvier" ? "Session de janvier" : VOEUX[k]}));
+        });
+        selV.value = cr.voeu || "";
+      }
+      majVoeux();
+      selV.addEventListener("change", function () { cr.voeu = selV.value || null; });
+      lib.addEventListener("input", function () { cr.libelle = lib.value; majVoeux(); });
       var occ = el("td", {"class": "fa-num"});
       function majOcc() {
         occ.textContent = cr.id ? cr.attribues + " / " + (cr.places || "?") : "nouveau";
@@ -1301,13 +1414,30 @@
       var sup = el("button", {"class": "fa-icon-btn", type: "button", "aria-label": "Supprimer le créneau",
         title: cr.attribues ? "Attribué à " + pluriel(cr.attribues, "candidat") + " : suppression impossible" : "Supprimer",
         disabled: cr.attribues > 0, onclick: function () { creneauxEdit.splice(i, 1); dessinerCreneaux(); }}, [icone("delete")]);
-      tb.appendChild(el("tr", null, [el("td", {"class": "fa-cr-lib"}, [lib]), el("td", {"class": "fa-cr-places"}, [pl]), occ,
+      tb.appendChild(el("tr", null, [el("td", {"class": "fa-cr-lib"}, [lib]), el("td", {"class": "fa-cr-voeu"}, [selV]),
+        el("td", {"class": "fa-cr-places"}, [pl]), occ,
         el("td", null, [sup])]));
     });
   }
 
+  // Meme regle que store.voeu_du_libelle (le serveur fait foi) : janvier ; sinon samedi /
+  // dimanche + heure avant 12 h (matin) ou apres (apres-midi), a defaut « matin » / « après-midi ».
+  function voeuDuLibelle(lib) {
+    var t = " " + (lib || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase()
+      .replace(/[^a-z0-9]+/g, " ").trim() + " ";
+    if (t.indexOf(" janvier ") >= 0) return "janvier";
+    var sam = t.indexOf(" samedi ") >= 0, dim = t.indexOf(" dimanche ") >= 0;
+    if (sam === dim) return null;
+    var h = /(?:^|[^0-9])(\d{1,2}) ?h(?: ?\d{2})?(?![a-z0-9])/.exec(t), matin;
+    var m = t.indexOf(" matin ") >= 0, am = t.indexOf(" apres midi ") >= 0;
+    if (h && Number(h[1]) < 24) matin = Number(h[1]) < 12;
+    else if (m !== am) matin = m;
+    else return null;
+    return (sam ? "sam_" : "dim_") + (matin ? "matin" : "am");
+  }
+
   function ajouterCreneau() {
-    creneauxEdit.push({id: null, libelle: "", places: 10, attribues: 0});
+    creneauxEdit.push({id: null, libelle: "", places: 10, attribues: 0, voeu: null});
     dessinerCreneaux();
     var champs = $("fa-cr-corps").querySelectorAll("input[type=text]");
     if (champs.length) champs[champs.length - 1].focus();
@@ -1315,7 +1445,7 @@
 
   function enregistrerCreneaux() {
     var liste = creneauxEdit.map(function (c) {
-      var x = {libelle: (c.libelle || "").trim(), places: c.places};
+      var x = {libelle: (c.libelle || "").trim(), places: c.places, voeu: c.voeu || null};
       if (c.id) x.id = c.id;
       return x;
     });
@@ -1360,6 +1490,9 @@
     ["fa-s-initiale", "fa-s-comp"].forEach(function (i) {
       $(i).addEventListener("input", function () { apercuSeuilsFait = null; $("fa-s-appliquer").disabled = true; });
     });
+    $("fa-rep-apercu").addEventListener("click", apercuRepartir);
+    $("fa-rep-appliquer").addEventListener("click", appliquerRepartir);
+    $("fa-rep-ordre").addEventListener("change", function () { apercuRepartition = null; $("fa-rep-appliquer").disabled = true; });
     $("fa-f-fictifs").addEventListener("change", chargerCandidats);
     var att = null;
     $("fa-f-q").addEventListener("input", function () { clearTimeout(att); att = setTimeout(chargerCandidats, 250); });
