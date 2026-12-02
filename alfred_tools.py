@@ -385,8 +385,9 @@ def t_meteo(db, args, ctx):
         "actuel": {"temperature_c": act.get("temperature_c"),
                    "vent_moyen_kmh": act.get("vent_moyen_kmh"),
                    "rafale_kmh": act.get("vent_rafale_kmh")},
-        "pluie": ({"attendue": True, "dans_min": pluie.get("dans_min"),
-                   "pic_mmh": pluie.get("pic_mmh")}
+        "pluie": ({"attendue": True, "en_cours": bool(pluie.get("en_cours")),
+                   "dans_min": pluie.get("dans_min"), "pic_mmh": pluie.get("pic_mmh"),
+                   "intensite_mmh": pluie.get("intensite_mmh"), "fin_a": pluie.get("fin_a")}
                   if pluie.get("attendue") else {"attendue": False}),
         "vigilance_meteo_france": vig.get("couleur_jour"),
         "consignes": [{"niveau": c.get("niveau"), "texte": c.get("texte")}

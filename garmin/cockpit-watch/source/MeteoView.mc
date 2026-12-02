@@ -181,9 +181,13 @@ class MeteoView extends WatchUi.View {
             // hauteur pour la consigne, le texte le plus important de la
             // page.
             dc.setColor(Graphics.COLOR_WHITE, Graphics.COLOR_TRANSPARENT);
-            dc.drawText(w / 2, y, Graphics.FONT_XTINY,
-                        "pluie " + meteo["pl"].toString() + " min (pic "
-                        + formatMmh(meteo["pm"]) + ")",
+            // `pl == 0` : il pleut deja (radar observe, cf. titan_shared
+            // prochaine_pluie_piaf) -- pas de << pluie 0 min >>.
+            var lignePluie = (meteo["pl"] == 0)
+                ? "pluie en cours (" + formatMmh(meteo["pm"]) + ")"
+                : "pluie " + meteo["pl"].toString() + " min (pic "
+                  + formatMmh(meteo["pm"]) + ")";
+            dc.drawText(w / 2, y, Graphics.FONT_XTINY, lignePluie,
                         Graphics.TEXT_JUSTIFY_CENTER);
             y += hX + 2;
         }

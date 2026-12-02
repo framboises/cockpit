@@ -469,7 +469,10 @@ def build_meteo(db, now):
         "v": _as_float(actuel.get("vent_moyen_kmh")),
         "rf": _as_float(actuel.get("vent_rafale_kmh")),
         "pl": pluie.get("dans_min") if attendue else None,
-        "pm": _as_float(pluie.get("pic_mmh")) if attendue else None,
+        # Pluie en cours sans autre averse a l'horizon : pas de pic, on
+        # transmet l'intensite mesuree au radar (pl vaut alors 0).
+        "pm": _as_float(pluie.get("pic_mmh") if pluie.get("pic_mmh") is not None
+                        else pluie.get("intensite_mmh")) if attendue else None,
         "cn": consigne[:CONSIGNE_MAX] if consigne else None,
         "cl": niveau,
         "vg": vg,

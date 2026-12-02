@@ -200,7 +200,12 @@ def _ligne_meteo(me):
                                          if a.get("rafale_kmh") is not None else ""))
     s = "Météo : " + (", ".join(bits) if bits else "conditions actuelles indisponibles") + "."
     pl = me.get("pluie") or {}
-    if pl.get("attendue"):
+    if pl.get("en_cours"):
+        fin = str(pl.get("fin_a") or "")[11:16]
+        s += " Pluie en cours%s, %s." % (
+            " (%s mm/h au radar)" % _nombre(round(pl["intensite_mmh"], 1)) if pl.get("intensite_mmh") is not None else "",
+            "fin prévue vers %s" % fin if fin else "pas de fin prévue sur l'horizon PIAF")
+    elif pl.get("attendue"):
         s += " Pluie attendue dans %s min%s." % (pl.get("dans_min"), " (jusqu'à %s mm/h)" % _nombre(round(
             pl["pic_mmh"], 1)) if pl.get("pic_mmh") is not None else "")
     vig = []

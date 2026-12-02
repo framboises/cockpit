@@ -17,6 +17,9 @@ from conftest import FakeDb
 import meteo_etat
 
 MAINTENANT = datetime(2026, 8, 15, 12, 0)
+# Le meme instant en UTC naif (heure d'ete : Paris = UTC+2), comme les horodatages Mongo de PIAF ;
+# etat_mur recoit MAINTENANT (heure de Paris) et compare en UTC (titan_shared, 02/12/2026).
+MAINTENANT_UTC = datetime(2026, 8, 15, 10, 0)
 JOUR = "2026-08-15"
 
 
@@ -66,7 +69,7 @@ def piaf(intensites, run_at=None):
     et c'est ce tri qui designe la PREMIERE pluie. Les donner deja ordonnees
     rendrait le test vert meme si le tri disparaissait.
     """
-    run_at = run_at or (MAINTENANT - timedelta(minutes=10))
+    run_at = run_at or (MAINTENANT_UTC - timedelta(minutes=10))
     return [{"flux": "piaf", "run_at": run_at, "echeance_min": ech,
              "valid_at": run_at + timedelta(minutes=ech), "max_mmh": mmh}
             for ech, mmh in sorted(intensites.items(), reverse=True)]
@@ -269,20 +272,21 @@ class TestProchainePluie:
         pluie = etat["prochaine_pluie"]
         assert pluie["attendue"] is True
         # 15 min est sous le seuil de perception (0,2 mm/h) : la premiere
-        # echeance retenue est bien 30, pas la premiere du run.
-        assert pluie["dans_min"] == 30
+        # echeance retenue est bien 30, pas la premiere du run. Les minutes
+        # se comptent depuis maintenant (run de 10 min : 30 -> 20).
+        assert pluie["dans_min"] == 20
         assert pluie["intensite_mmh"] == 1.4
         assert pluie["a"] == "2026-08-15T12:20:00"
         assert pluie["pic_mmh"] == 6.2
-        assert pluie["pic_dans_min"] == 45
-        assert pluie["horizon_min"] == 60
-        assert pluie["run_at"] == "2026-08-15T11:50:00"
+        assert pluie["pic_dans_min"] == 35
+        assert pluie["horizon_min"] == 50
+        assert pluie["run_at"] == "2026-08-15T09:50:00"
 
     def test_pluie_attendue_pilote_le_verdict(self):
         etat = meteo_etat.etat_mur(
             base(meteo_grilles=piaf({15: 0.0, 30: 1.4, 45: 6.2, 60: 0.3})),
             MAINTENANT)
-        assert etat["verdict"]["titre"] == "PLUIE DANS 30 MIN"
+        assert etat["verdict"]["titre"] == "PLUIE DANS 20 MIN"
         assert etat["verdict"]["niveau"] == "vigilance"
         assert etat["verdict"]["echeance"] == "12:20"
 
@@ -294,18 +298,18 @@ class TestProchainePluie:
             MAINTENANT)
         pluie = etat["prochaine_pluie"]
         assert pluie["attendue"] is False
-        assert pluie["horizon_min"] == 60
+        assert pluie["horizon_min"] == 50
         assert "dans_min" not in pluie
         assert "pic_mmh" not in pluie
         assert etat["verdict"]["titre"] == "RIEN A SIGNALER"
 
     def test_le_run_le_plus_recent_fait_foi(self):
-        vieux = piaf({15: 9.9, 30: 9.9}, run_at=MAINTENANT - timedelta(hours=4))
+        vieux = piaf({15: 9.9, 30: 9.9}, run_at=MAINTENANT_UTC - timedelta(hours=4))
         recent = piaf({15: 0.0, 30: 0.0})
         etat = meteo_etat.etat_mur(
             base(meteo_grilles=vieux + recent), MAINTENANT)
         assert etat["prochaine_pluie"]["attendue"] is False
-        assert etat["prochaine_pluie"]["run_at"] == "2026-08-15T11:50:00"
+        assert etat["prochaine_pluie"]["run_at"] == "2026-08-15T09:50:00"
 
     def test_piaf_frais_rend_la_fraicheur_verte(self):
         # Seule la branche "piaf absent" etait couverte ; celle-ci calcule
@@ -321,7 +325,7 @@ class TestProchainePluie:
     def test_piaf_trop_vieux_est_signale(self):
         etat = meteo_etat.etat_mur(
             base(meteo_grilles=piaf({15: 0.0},
-                                    run_at=MAINTENANT - timedelta(minutes=45))),
+                                    run_at=MAINTENANT_UTC - timedelta(minutes=45))),
             MAINTENANT)
         flux = next(f for f in etat["fraicheur"]["flux"] if f["cle"] == "piaf")
         assert flux["age_min"] == 45.0
