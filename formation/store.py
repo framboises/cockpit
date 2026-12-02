@@ -91,6 +91,19 @@ def _ttl(coll, champ, secondes, nom):
                               index={"name": nom, "expireAfterSeconds": secondes})
 
 
+# Score final des candidats (02/12) : 70 % test en ligne, 30 % dossier de candidature.
+POIDS_TEST = 0.7
+
+
+def score_final(test, dossier):
+    """Score servant aux decisions : None sans test ; le test seul sans score de dossier."""
+    if test is None:
+        return None
+    if dossier is None:
+        return test
+    return round(POIDS_TEST * test + (1 - POIDS_TEST) * dossier, 1)
+
+
 GABARIT_DEFAUT = {
     "objet": "PC Organisation : votre test en ligne, à passer avant le {date_limite}",
     "corps": """Bonjour {prenom},

@@ -23,8 +23,12 @@ _COLONNES_VOEUX = {
               ("quel creneau preferez",)),
     "voeu2": ("Votre deuxième choix de créneau", ("deuxieme choix", "creneau")),
 }
+# Score du dossier de candidature (02/12) : colonne facultative ajoutee au fichier Forms par
+# l'analyse des candidatures (disponibilite, formation, experiences et diplomes, motivation,
+# soin), sur 100 ; compte pour POIDS_DOSSIER du score final (store.score_final).
+_COLONNE_DOSSIER = ("Score dossier /100", ("score dossier",))
 _CHAMPS_MAJ = ("forms_id", "nom", "prenom", "tel", "tel4", "tel_saisi", "mobile_douteux", "forms_repondu_le",
-               "voeu1", "voeu2")
+               "voeu1", "voeu2", "score_dossier")
 _CHAMPS_VOEUX = ("voeu1", "voeu2")
 # Mobile corrige a la main dans l'administration : un reimport ne l'ecrase jamais.
 _CHAMPS_MOBILE = ("tel", "tel4", "mobile_douteux")
@@ -86,7 +90,7 @@ def _lire(fichier):
         if manquantes:
             raise ValueError("colonnes absentes : " + ", ".join(manquantes))
         pos = {k: idx[v] for k, v in _COLONNES.items()}
-        for k, (exact, mots) in _COLONNES_VOEUX.items():
+        for k, (exact, mots) in list(_COLONNES_VOEUX.items()) + [("dossier", _COLONNE_DOSSIER)]:
             if exact in idx:
                 pos[k] = idx[exact]
                 continue
@@ -99,7 +103,7 @@ def _lire(fichier):
             if row is None or all(c is None or _txt(c) == "" for c in row):
                 continue
             out.append({k: (row[i] if i < len(row) else None) for k, i in pos.items()})
-        return out, all(k in pos for k in _COLONNES_VOEUX)
+        return out, all(k in pos for k in _COLONNES_VOEUX), "dossier" in pos
     finally:
         wb.close()
 
@@ -116,13 +120,23 @@ def _egal(a, b):
     return a == b
 
 
+def _dossier(v):
+    """Score du dossier (0 a 100) ou None (vide, illisible ou hors bornes)."""
+    try:
+        x = float(str(v).replace(",", ".")) if v is not None and str(v).strip() != "" else None
+    except ValueError:
+        return None
+    return round(x, 2) if x is not None and 0 <= x <= 100 else None
+
+
 def importer(db, fichier, auteur, now=None):
     now = now or datetime.now(timezone.utc)
-    lignes, avec_voeux = _lire(fichier)
+    lignes, avec_voeux, avec_dossier = _lire(fichier)
     voeux = {"colonnes": avec_voeux, "voeu1": {}, "voeu2": {}, "lus": 0, "inconnus": 0}
+    dossiers = {"colonne": avec_dossier, "lus": 0}
     rapport = {"lignes": len(lignes), "crees": 0, "mis_a_jour": 0, "inchanges": 0,
                "doublons": [], "inexploitables": [], "mobiles_douteux": [], "absents_du_fichier": [],
-               "voeux": voeux}
+               "voeux": voeux, "dossiers": dossiers}
     par_email = {}
     for l in lignes:
         codes = {}
@@ -152,7 +166,10 @@ def importer(db, fichier, auteur, now=None):
         par_email.setdefault(email, []).append({
             "forms_id": fid, "nom": _txt(l["nom"]), "prenom": _txt(l["prenom"]),
             "email": email, "tel": tel, "tel4": tel4, "tel_saisi": saisi[:40], "mobile_douteux": not tel,
-            "forms_repondu_le": _utc(l["fin"]), "voeu1": codes["voeu1"], "voeu2": codes["voeu2"]})
+            "forms_repondu_le": _utc(l["fin"]), "voeu1": codes["voeu1"], "voeu2": codes["voeu2"],
+            "score_dossier": _dossier(l.get("dossier"))})
+        if par_email[email][-1]["score_dossier"] is not None:
+            dossiers["lus"] += 1
 
     col = db["candidats"]
     for email, cands in par_email.items():
@@ -165,6 +182,8 @@ def importer(db, fichier, auteur, now=None):
         champs = {k: garde[k] for k in _CHAMPS_MAJ}
         if existant is not None and existant.get("mobile_corrige") is True:
             champs = {k: v for k, v in champs.items() if k not in _CHAMPS_MOBILE}
+        if existant is not None and not avec_dossier:
+            champs.pop("score_dossier", None)  # fichier sans la colonne : on garde le score deja lu
         if existant is not None and not avec_voeux:
             # fichier sans les questions de creneau : on garde les voeux deja lus
             champs = {k: v for k, v in champs.items() if k not in _CHAMPS_VOEUX}

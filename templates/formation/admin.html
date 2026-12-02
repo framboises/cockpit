@@ -76,7 +76,7 @@
             </div>
             <div class="fa-card">
               <h2>Décider par score</h2>
-              <p class="fa-muted">Score global &gt;= seuil de la liste initiale : liste initiale ; &gt;= seuil complémentaire : liste complémentaire ; sinon non retenu. Ne touche que les vrais candidats sans décision, non validés d'office, dont le test est terminé ou interrompu. Les autres se décident à la main dans leur fiche.</p>
+              <p class="fa-muted">Score final (70 % test, 30 % dossier ; le test seul sans score de dossier) &gt;= seuil de la liste initiale : liste initiale ; &gt;= seuil complémentaire : liste complémentaire ; sinon non retenu. Ne touche que les vrais candidats sans décision, non validés d'office, dont le test est terminé ou interrompu. Les autres se décident à la main dans leur fiche.</p>
               <div class="fa-inline">
                 <label class="fa-check">Liste initiale &gt;= <input type="number" id="fa-s-initiale" class="fa-input-court fa-seuil" min="0" max="100" step="0.5" value="60"></label>
                 <label class="fa-check">Complémentaire &gt;= <input type="number" id="fa-s-comp" class="fa-input-court fa-seuil" min="0" max="100" step="0.5" value="40"></label>
@@ -93,7 +93,7 @@
             <div class="fa-inline">
               <label class="fa-check">Ordre de priorité
                 <select id="fa-rep-ordre">
-                  <option value="score">Score global décroissant</option>
+                  <option value="score">Score final décroissant</option>
                   <option value="alpha">Nom puis prénom</option>
                 </select></label>
               <button class="fa-btn" id="fa-rep-apercu"><span class="material-symbols-outlined">visibility</span> Aperçu</button>

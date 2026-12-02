@@ -31,7 +31,7 @@ _PARIS = ZoneInfo("Europe/Paris")
 STATUTS = ("non_commence", "en_cours", "terminee", "interrompue")
 PURGE_RAPPEL = date(2027, 1, 23)
 EXPORT_COLONNES = (["forms_id", "nom", "prenom", "email", "statut", "debut", "duree_s"]
-                   + store.EPREUVES + ["global", "amenagement", "reprises", "drapeaux", "valide_d_office",
+                   + store.EPREUVES + ["global", "score_dossier", "score_final", "amenagement", "reprises", "drapeaux", "valide_d_office",
                                       "decision", "creneau", "voeu1", "voeu2"])
 FILTRES_DECISION = store.DECISIONS + ("aucune", "dispense")
 STATUTS_CLOS = ("terminee", "interrompue")
@@ -178,6 +178,7 @@ def _lignes(db, fictifs=False):
                  "decision": c.get("decision") if c.get("decision") in store.DECISIONS else None,
                  "decision_le": c.get("decision_le"), "creneau": c.get("creneau"),
                  "voeu1": _voeu(c.get("voeu1")), "voeu2": _voeu(c.get("voeu2")),
+                 "dossier": c.get("score_dossier"), "final": None,
                  "creneau_libelle": store.libelle_creneau(reg, c.get("creneau")) if c.get("creneau") else None}
         if t is not None:
             debut, fin = _utc(t.get("debut")), _utc(t.get("fin"))
@@ -187,6 +188,7 @@ def _lignes(db, fictifs=False):
                 "scores": _scores(t), "reprises": int(t.get("reprises") or 0),
                 "global": _arrondi(tentative.score_global(t, reg["ponderations"])),
                 "drapeaux": _drapeaux(t)})
+        ligne["final"] = store.score_final(ligne["global"], ligne["dossier"])
         out.append(ligne)
     return out
 
@@ -422,10 +424,10 @@ def api_decisions_seuils():
     for l in _lignes(db):
         if l["dispense"] or l["decision"] is not None:
             continue
-        if l["statut"] not in STATUTS_CLOS or l["global"] is None:
+        if l["statut"] not in STATUTS_CLOS or l["final"] is None:
             sans_test += 1
             continue
-        g = l["global"]
+        g = l["final"]  # 70 % test, 30 % dossier (store.score_final)
         d = "convoque" if g >= ini else "complementaire" if g >= comp else "non_retenu"
         groupes[d].append(l["id"])
     out = {d: len(ids) for d, ids in groupes.items()}
@@ -483,8 +485,8 @@ def api_repartir_creneaux():
                 if not l["dispense"] and l["decision"] == "convoque" and not l["creneau"]]
     a_placer.sort(key=_cle_nom)
     if ordre == "score":
-        a_placer.sort(key=lambda l: -l["global"] if l["global"] is not None else 0)
-    a_placer.sort(key=lambda l: l["global"] is None)  # tris stables : sans score a la fin
+        a_placer.sort(key=lambda l: -l["final"] if l["final"] is not None else 0)
+    a_placer.sort(key=lambda l: l["final"] is None)  # tris stables : sans score a la fin
 
     def chercher(voeu):
         if voeu not in store.VOEUX_CRENEAU:
@@ -597,7 +599,7 @@ def _ligne_export(l):
     debut = l["debut"].astimezone(_PARIS).strftime("%Y-%m-%d %H:%M") if l["debut"] else None
     return ([l["forms_id"], l["nom"], l["prenom"], l["email"], l["statut"], debut, l["duree_s"]]
             + [l["scores"][e] for e in store.EPREUVES]
-            + [l["global"], "oui" if l["amenagement"] else "non", l["reprises"],
+            + [l["global"], l.get("dossier"), l.get("final"), "oui" if l["amenagement"] else "non", l["reprises"],
                ", ".join(l["drapeaux"]), "oui" if l.get("dispense") else "non",
                l.get("decision"), l.get("creneau_libelle"),
                store.LIBELLES_VOEU.get(l.get("voeu1")), store.LIBELLES_VOEU.get(l.get("voeu2"))])
@@ -659,7 +661,8 @@ def api_export_xlsx():
 
 
 _FEUILLES_FIXES = ("Sans créneau", "Liste complémentaire", "Validés d'office")
-_COLONNES_CRENEAU = ["Nom", "Prénom", "Mobile", "E-mail", "Score global", "Vœu 1", "Vœu 2"]
+_COLONNES_CRENEAU = ["Nom", "Prénom", "Mobile", "E-mail", "Score test", "Score dossier", "Score final",
+                     "Vœu 1", "Vœu 2"]
 
 
 def _nom_feuille(libelle, pris):
@@ -710,10 +713,10 @@ def api_export_creneaux():
     lignes = sorted(_lignes(db), key=_cle_nom)
 
     def info(l):
-        return [l["nom"], l["prenom"], mobiles.get(l["id"]), l["email"], l["global"],
+        return [l["nom"], l["prenom"], mobiles.get(l["id"]), l["email"], l["global"], l["dossier"], l["final"],
                 store.LIBELLES_VOEU.get(l["voeu1"]), store.LIBELLES_VOEU.get(l["voeu2"])]
 
-    largeurs = [22, 18, 16, 32, 13, 24, 24]
+    largeurs = [22, 18, 16, 32, 11, 13, 12, 24, 24]
     convoques = [l for l in lignes if not l["dispense"] and l["decision"] == "convoque"]
     wb = openpyxl.Workbook()
     wb.remove(wb.active)
@@ -728,8 +731,8 @@ def api_export_creneaux():
     _feuille(wb, _FEUILLES_FIXES[0], "Convoqués sans créneau", "%d convoqué(s)" % len(sans),
              _COLONNES_CRENEAU, [info(l) for l in sans], largeurs)
     comp = [l for l in lignes if not l["dispense"] and l["decision"] == "complementaire"]
-    comp.sort(key=lambda l: -l["global"] if l["global"] is not None else 0)
-    comp.sort(key=lambda l: l["global"] is None)
+    comp.sort(key=lambda l: -l["final"] if l["final"] is not None else 0)
+    comp.sort(key=lambda l: l["final"] is None)
     _feuille(wb, _FEUILLES_FIXES[1], "Liste complémentaire (à appeler en cas de désistement)",
              "%d candidat(s), par score global décroissant" % len(comp), ["Rang"] + _COLONNES_CRENEAU,
              [[i + 1] + info(l) for i, l in enumerate(comp)], [7] + largeurs)

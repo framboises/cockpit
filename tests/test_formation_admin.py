@@ -21,7 +21,7 @@ from pymongo.errors import PyMongoError
 from formation import acces, store
 
 EN_TETE = (["forms_id", "nom", "prenom", "email", "statut", "debut", "duree_s"]
-           + store.EPREUVES + ["global", "amenagement", "reprises", "drapeaux", "valide_d_office",
+           + store.EPREUVES + ["global", "score_dossier", "score_final", "amenagement", "reprises", "drapeaux", "valide_d_office",
                                "decision", "creneau", "voeu1", "voeu2"])
 
 
@@ -846,10 +846,11 @@ def test_export_par_creneau(env):
     assert ws["A1"].value.startswith("Samedi 12/12 [matin]") and ws["A1"].font.bold
     assert ws["A2"].value == "2 / 3 places"
     rows = list(ws.iter_rows(min_row=4, values_only=True))
-    assert list(rows[0]) == ["Nom", "Prénom", "Mobile", "E-mail", "Score global", "Vœu 1", "Vœu 2", "Émargement"]
+    assert list(rows[0]) == ["Nom", "Prénom", "Mobile", "E-mail", "Score test", "Score dossier", "Score final", "Vœu 1", "Vœu 2", "Émargement"]
     assert [x[0] for x in rows[1:]] == ["=HYPERLINK(1)", "Zola"]
-    assert rows[2][2:7] == ("0612345678", "z@x.fr", 55, "Samedi 12 matin", "Dimanche 13 après-midi")
-    assert rows[2][7] is None
+    # score test 55, pas de score de dossier : le score final vaut le test
+    assert rows[2][2:9] == ("0612345678", "z@x.fr", 55, None, 55, "Samedi 12 matin", "Dimanche 13 après-midi")
+    assert rows[2][9] is None
     assert ws.cell(row=5, column=1).data_type == "s"   # jamais une formule
     assert ws.freeze_panes == "A5"
     assert wb[noms[1]]["A2"].value == "0 / 2 places" and wb[noms[2]]["A2"].value == "0 / 2 places"
@@ -857,7 +858,7 @@ def test_export_par_creneau(env):
     assert [x[0] for x in sc[1:]] == ["Nemo"] and sc[1][2] == "06 12"
     lc = list(wb["Liste complémentaire"].iter_rows(min_row=4, values_only=True))
     assert [x[1] for x in lc[1:]] == ["Comp2", "Comp1"]   # score decroissant
-    assert lc[0][0] == "Rang" and lc[1][0] == 1 and lc[1][6] == "Session de janvier"
+    assert lc[0][0] == "Rang" and lc[1][0] == 1 and lc[1][8] == "Session de janvier"
     vo = list(wb["Validés d'office"].iter_rows(min_row=4, values_only=True))
     assert [x[0] for x in vo[1:]] == ["Valide"]
 

@@ -245,7 +245,9 @@
     {cle: "duree_s", titre: "Durée", num: true}
   ].concat(EPREUVES.map(function (e) { return {cle: "s_" + e, titre: COURTS[e], num: true, ep: e}; }))
    .concat([
-    {cle: "global", titre: "Global", num: true},
+    {cle: "global", titre: "Test", num: true},
+    {cle: "dossier", titre: "Dossier", num: true},
+    {cle: "final", titre: "Final", num: true},
     {cle: "decision", titre: "Décision"},
     {cle: "creneau", titre: "Créneau"},
     {cle: "voeux", titre: "Vœux"},
@@ -302,6 +304,8 @@
       case "debut": return el("td", {text: fmtDate(l.debut)});
       case "duree_s": return el("td", {"class": "fa-num", text: fmtDuree(l.duree_s)});
       case "global": return el("td", {"class": "fa-num", text: fmtNum(l.global)});
+      case "dossier": return el("td", {"class": "fa-num", text: fmtNum(l.dossier)});
+      case "final": return el("td", {"class": "fa-num fa-fort", text: fmtNum(l.final)});
       case "decision": return el("td", null, [etiquetteDecision(l)]);
       case "creneau":
         if (l.creneau_libelle) return el("td", {text: l.creneau_libelle});

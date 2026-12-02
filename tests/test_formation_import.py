@@ -145,7 +145,7 @@ def test_aucune_colonne_superflue(db, tmp_path):
     # tel_saisi : la saisie brute du mobile, pour corriger une erreur de frappe (29/11)
     # voeu1 / voeu2 : voeux de creneau de selection, necessaires a la convocation (02/12)
     assert set(c) - {"_id"} == {"campagne", "forms_id", "nom", "prenom", "email", "tel", "tel4",
-                                "tel_saisi", "mobile_douteux", "voeu1", "voeu2",
+                                "tel_saisi", "mobile_douteux", "score_dossier", "voeu1", "voeu2",
                                 "amenagement", "fictif", "forms_repondu_le", "importe_le", "maj_le"}
 
 
@@ -221,3 +221,24 @@ def test_import_sans_colonnes_de_voeux(db, tmp_path):
     assert r["voeux"]["colonnes"] is False and r["voeux"]["lus"] == 0
     v = {c["email"]: (c["voeu1"], c["voeu2"]) for c in db["candidats"].find()}
     assert v == {"a@x.fr": ("sam_matin", "dim_am"), "b@x.fr": (None, None)}
+
+
+def test_score_dossier_lu_et_garde(db, tmp_path):
+    """Colonne « Score dossier /100 » (02/12) : lue, bornee 0-100 ; un fichier sans la colonne
+    garde le score deja lu."""
+    import openpyxl
+    def fichier(avec):
+        wb = openpyxl.Workbook()
+        ws = wb.active
+        ws.append(ENTETE + (["Score dossier /100"] if avec else []))
+        ws.append([1, D(10), D(10), "anonymous", None, "A", "A", "0600000001", "a@x.fr", "72000"] + ([72.5] if avec else []))
+        ws.append([2, D(10), D(10), "anonymous", None, "B", "B", "0600000002", "b@x.fr", "72000"] + (["150"] if avec else []))
+        p = tmp_path / ("d%d.xlsx" % avec)
+        wb.save(p)
+        return p.read_bytes()
+    r = importer(db, fichier(True), "x")
+    assert r["dossiers"] == {"colonne": True, "lus": 1}
+    assert db["candidats"].find_one({"email": "a@x.fr"})["score_dossier"] == 72.5
+    assert db["candidats"].find_one({"email": "b@x.fr"})["score_dossier"] is None
+    importer(db, fichier(False), "x")
+    assert db["candidats"].find_one({"email": "a@x.fr"})["score_dossier"] == 72.5

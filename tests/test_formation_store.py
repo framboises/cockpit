@@ -143,3 +143,9 @@ def test_voeu_d_un_creneau():
     assert store.voeu_creneau({"libelle": LIBELLES_PROD[0], "voeu": "dim_am"}) == "dim_am"
     assert store.voeu_creneau({"libelle": LIBELLES_PROD[0], "voeu": "aucun"}) is None
     assert store.voeu_creneau({"libelle": "accueil", "voeu": None}) is None
+
+
+def test_score_final_70_test_30_dossier():
+    assert store.score_final(None, 80) is None
+    assert store.score_final(60, None) == 60
+    assert store.score_final(60, 80) == 66.0
