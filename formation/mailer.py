@@ -34,6 +34,9 @@ CIBLES = tuple(TYPE_CIBLE)
 TYPES_GABARIT = ("invitation",) + store.TYPES_DECISION
 CRENEAU_EXEMPLE = "samedi 12 décembre 2026 à 9 h 00"
 A_COMPLETER = "[à compléter]"
+# Laissez-passer Asker du convoque (candidats.asker.lien) ; apercu et essai : lien d'exemple.
+VARIABLE_LIEN_CONVOCATION = "{lien_convocation}"
+LIEN_EXEMPLE = "https://exemple.invalid/v#laissez-passer"
 
 
 def _lien():
@@ -78,10 +81,23 @@ def creneau_exemple(reglages):
     return CRENEAU_EXEMPLE
 
 
-def rendre(gabarit, candidat, reglages, creneau=None):
-    """(objet, texte, html) pour un candidat ; `creneau` : libelle du creneau de selection."""
+def lien_du_candidat(candidat):
+    """Lien /v du laissez-passer Asker du candidat, ou None."""
+    a = candidat.get("asker") if isinstance(candidat.get("asker"), dict) else {}
+    return a.get("lien") if a.get("reference_visite") and a.get("lien") else None
+
+
+def exige_lien_convocation(gabarit):
+    g = gabarit or {}
+    return VARIABLE_LIEN_CONVOCATION in (g.get("objet") or "") + (g.get("corps") or "")
+
+
+def rendre(gabarit, candidat, reglages, creneau=None, lien_convocation=None):
+    """(objet, texte, html) pour un candidat ; `creneau` : libelle du creneau de selection ;
+    `lien_convocation` : a defaut, le lien Asker du candidat."""
     g = gabarit or store.GABARIT_DEFAUT
     valeurs = {
+        "lien_convocation": lien_convocation or lien_du_candidat(candidat) or "",
         "prenom": (candidat.get("prenom") or "").strip(),
         "nom": (candidat.get("nom") or "").strip(),
         "creneau": creneau or "",
@@ -91,7 +107,7 @@ def rendre(gabarit, candidat, reglages, creneau=None):
     }
 
     def sub(modele):
-        return re.sub(r"\{(prenom|nom|creneau|lien|date_limite|contact)\}",
+        return re.sub(r"\{(prenom|nom|creneau|lien_convocation|lien|date_limite|contact)\}",
                       lambda m: valeurs[m.group(1)], modele)
 
     objet = sub(g.get("objet", "")).replace("\n", " ").strip()
@@ -132,7 +148,7 @@ def envoyer_essai(db, adresse, auteur, typ="invitation"):
         raise ValueError("adresse_invalide")
     reg = store.reglages(db)
     objet, texte, html = rendre(gabarit_du_type(reg, typ), CANDIDAT_EXEMPLE, reg,
-                                creneau=creneau_exemple(reg))
+                                creneau=creneau_exemple(reg), lien_convocation=LIEN_EXEMPLE)
     _smtp(_message("[ESSAI] " + objet, texte, html, adresse, reg), [adresse])
     store.journal(db, "campagne_essai", auteur, adresse=adresse, type=typ)
 
@@ -152,6 +168,7 @@ def _candidats_cibles(db, cible):
     envois = db["envois"]
     typ = TYPE_CIBLE[cible]
     reg = store.reglages(db) if typ == "convocation" else None
+    exige_lien = typ == "convocation" and exige_lien_convocation(gabarit_du_type(reg, typ))
     filtre = {"campagne": store.CAMPAGNE, "fictif": {"$ne": True}}
     if typ in store.TYPES_DECISION:
         filtre["decision"] = store.DECISION_DU_TYPE[typ]
@@ -164,6 +181,8 @@ def _candidats_cibles(db, cible):
         if typ in store.TYPES_DECISION:
             if typ == "convocation" and not _creneau_valide(reg, c):
                 continue  # convoque sans creneau : compte a part (convoques_sans_creneau)
+            if exige_lien and not lien_du_candidat(c):
+                continue  # sans laissez-passer Asker : compte a part (convoques_sans_laissez_passer)
             if envois.find_one(dict(base, type=typ), {"_id": 1}):
                 continue  # jamais deux e-mails du meme type
         elif cible == "non_invites":
@@ -193,10 +212,25 @@ def convoques_sans_creneau(db):
         if not _creneau_valide(reg, c))
 
 
+def convoques_sans_laissez_passer(db):
+    """Convoques avec creneau, pas encore convoques, sans lien Asker, quand le gabarit de
+    la convocation contient {lien_convocation} (sinon 0) : jamais inclus dans la convocation."""
+    reg = store.reglages(db)
+    if not exige_lien_convocation(gabarit_du_type(reg, "convocation")):
+        return 0
+    deja = {e["candidat_id"] for e in db["envois"].find(
+        {"campagne": store.CAMPAGNE, "type": "convocation"}, {"candidat_id": 1})}
+    return sum(1 for c in db["candidats"].find(
+        {"campagne": store.CAMPAGNE, "fictif": {"$ne": True}, "decision": "convoque",
+         "dispense": {"$ne": True}}, {"creneau": 1, "asker": 1})
+        if _creneau_valide(reg, c) and not lien_du_candidat(c) and str(c["_id"]) not in deja)
+
+
 def effectifs(db):
-    """Effectif de chaque cible, plus les convoques sans creneau."""
+    """Effectif de chaque cible, plus les convoques sans creneau et sans laissez-passer."""
     out = {cible: compter(db, cible) for cible in CIBLES}
     out["convoques_sans_creneau"] = convoques_sans_creneau(db)
+    out["convoques_sans_laissez_passer"] = convoques_sans_laissez_passer(db)
     return out
 
 
@@ -309,8 +343,10 @@ class FilEnvoi:
                 creneau = _creneau_valide(reg, cand)
                 # Decision changee depuis la mise en file : rien ne part, l'envoi est
                 # retire (ce type pourra repartir si la decision revient).
+                sans_lien = (typ == "convocation" and exige_lien_convocation(gabarit_du_type(reg, typ))
+                             and not lien_du_candidat(cand))
                 if (cand.get("dispense") is True or cand.get("decision") != store.DECISION_DU_TYPE[typ]
-                        or (typ == "convocation" and not creneau)):
+                        or (typ == "convocation" and not creneau) or sans_lien):
                     db["envois"].delete_one({"_id": e["_id"], "statut": "en_cours"})
                     store.journal(db, "envoi_annule", "systeme", candidat_id=e["candidat_id"], type=typ,
                                   decision=cand.get("decision"))

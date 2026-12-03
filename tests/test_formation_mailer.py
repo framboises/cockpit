@@ -441,6 +441,10 @@ CRENEAUX = [{"id": "s1", "libelle": "samedi 12 décembre 2026 à 9 h 00", "place
 
 
 def _decide(db, email_, decision, creneau=None, prenom="Alice", nom="Martin", **autres):
+    if decision == "convoque" and creneau and "asker" not in autres:
+        # laissez-passer Asker deja synchronise (le gabarit par defaut cite {lien_convocation})
+        autres["asker"] = {"reference_visite": store.CAMPAGNE + ":" + creneau,
+                           "lien": "https://asker.test/v#" + email_, "etat": "invitee"}
     r = db["candidats"].insert_one(dict({
         "campagne": store.CAMPAGNE, "email": email_, "prenom": prenom, "nom": nom,
         "fictif": False, "decision": decision, "creneau": creneau}, **autres))
@@ -518,7 +522,8 @@ def test_decision_changee_apres_envoi(db):
     cid = _decide(db, "l1@x.fr", "complementaire")
     mailer.planifier(db, "complementaire", "adm", _now())
     _fil().traiter_tout(db)
-    db["candidats"].update_one({"email": "l1@x.fr"}, {"$set": {"decision": "convoque", "creneau": "s1"}})
+    db["candidats"].update_one({"email": "l1@x.fr"}, {"$set": {"decision": "convoque", "creneau": "s1", "asker": {
+        "reference_visite": store.CAMPAGNE + ":s1", "lien": "https://asker.test/v#l1", "etat": "invitee"}}})
     assert mailer.compter(db, "convocation") == 1
     mailer.planifier(db, "convocation", "adm", _now())
     _fil().traiter_tout(db)

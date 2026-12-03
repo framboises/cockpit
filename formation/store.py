@@ -142,9 +142,10 @@ GABARITS_DECISION_DEFAUT = {
                   "Merci d'avoir passé le test en ligne. Nous avons le plaisir de vous convoquer "
                   "à la sélection des opérateurs du PC Organisation :\n\n"
                   "{creneau}\nLieu et accès : [à compléter]\nDurée : [à compléter]\n\n"
-                  "Merci de confirmer votre présence en répondant à ce message. En cas d'empêchement, "
-                  "prévenez-nous au plus vite : votre place sera proposée à un candidat de la liste "
-                  "complémentaire.\n\n"
+                  "Votre laissez-passer, le plan et votre QR code d'accès : {lien_convocation}\n\n"
+                  "Préparez votre venue sur cette page : elle vaut confirmation de votre présence. "
+                  "En cas d'empêchement, utilisez le bouton de désistement de la page, au plus vite : "
+                  "votre place sera proposée à un candidat de la liste complémentaire.\n\n"
                   "À très bientôt sur le Circuit,\n\n" + SIGNATURE),
     },
     "complementaire": {
@@ -188,7 +189,8 @@ def _defauts():
         "expediteur_nom": "PC Organisation - ACO",
         "gabarit": dict(GABARIT_DEFAUT),
         "gabarits_decision": {t: dict(g) for t, g in GABARITS_DECISION_DEFAUT.items()},
-        # Creneaux de selection : [{id, libelle (texte de l'e-mail), places, voeu, reserve}]
+        # Creneaux de selection : [{id, libelle (texte de l'e-mail), places, voeu, reserve,
+        # du, de, a (horaires du laissez-passer Asker), asker {site_id, poste_ids, lieu_id, parking_cle}}]
         "creneaux": [],
         "campagne_arretee": False,
     }
@@ -251,6 +253,35 @@ def voeu_du_libelle(libelle):
     else:
         return None
     return ("sam_" if sam else "dim_") + ("matin" if matin else "am")
+
+
+_MOIS_NUM = {m: i + 1 for i, m in enumerate(
+    ["janvier", "fevrier", "mars", "avril", "mai", "juin", "juillet", "aout", "septembre",
+     "octobre", "novembre", "decembre"])}
+
+
+def horaire_du_libelle(libelle):
+    """(du "AAAA-MM-JJ", de "HH:MM") deduits du libelle d'un creneau (fonction pure) :
+    « samedi 12 décembre 2026 à 8h30 » -> ("2026-12-12", "08:30") ; date aussi en
+    12/12/2026 ; heure « 8h30 », « 8 h 30 », « 14 h ». Ce qui n'est pas reconnu : None."""
+    t = " %s " % _simple(libelle)
+    du = de = None
+    m = re.search(r"(?<![0-9])(\d{1,2}) (%s) (\d{4})(?![0-9])" % "|".join(_MOIS_NUM), t)
+    if m:
+        j, mo, an = int(m.group(1)), _MOIS_NUM[m.group(2)], int(m.group(3))
+    else:
+        m = re.search(r"(?<![0-9])(\d{1,2}) (\d{1,2}) (\d{4})(?![0-9])", t)
+        j, mo, an = (int(m.group(1)), int(m.group(2)), int(m.group(3))) if m else (0, 0, 0)
+    if m:
+        try:
+            du = datetime(an, mo, j).strftime("%Y-%m-%d")
+        except ValueError:
+            du = None
+    reste = t[m.end():] if m else t
+    h = re.search(r"(?<![0-9])(\d{1,2}) ?h(?: ?(\d{2}))?(?![a-z0-9])", reste)
+    if h and int(h.group(1)) < 24 and int(h.group(2) or 0) < 60:
+        de = "%02d:%02d" % (int(h.group(1)), int(h.group(2) or 0))
+    return du, de
 
 
 # Places de reserve d'un creneau (03/12) : candidats de la liste complementaire a appeler

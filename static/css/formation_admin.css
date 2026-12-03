@@ -213,3 +213,20 @@
 .fa-rep-table tbody tr{cursor:default}
 .fa-rep-table tbody tr:hover{background:none}
 .fa-rep-table th{cursor:default}
+
+/* Laissez-passer Asker */
+.fa-lp{display:inline-block;padding:2px 8px;border-radius:999px;font-size:12px;font-weight:600;line-height:1.5;background:var(--bg);color:var(--muted)}
+.fa-lp-envoye{background:var(--brand-light);color:var(--brand-strong)}
+.fa-lp-confirme,.fa-lp-arrive{background:var(--prep-ready-bg);color:var(--prep-ready-fg)}
+.fa-lp-desiste,.fa-lp-refoule,.fa-lp-absent{background:var(--prep-late-bg);color:var(--prep-late-fg)}
+.fa-lp-a_valider{background:#fdf1de;color:#9a5b00}
+.fa-alerte-lp{display:flex;align-items:center;gap:10px;padding:10px 14px;margin:0 0 8px;border-radius:var(--radius-md);background:var(--warning-light);border:1px solid var(--warning);color:#92400e}
+.fa-alerte-lp span.fa-alerte-t{flex:1}
+.fa-cr-table tr.fa-cr-asker td{border-top:none;padding-top:0}
+.fa-cr-asker-g{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:8px;align-items:end}
+.fa-cr-asker-g label{display:flex;flex-direction:column;gap:3px;font-size:12px;color:var(--muted)}
+.fa-cr-table select[multiple]{min-height:64px}
+.fa-cr-table td.fa-cr-heure{width:110px}
+.fa-cr-table td.fa-cr-date{width:150px}
+.fa-lien-lp{word-break:break-all;font-size:12px}
+.fa-card[hidden],.fa-muted[hidden]{display:none}

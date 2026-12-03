@@ -10706,6 +10706,12 @@ if __name__ == "__main__":
             _formation_mailer.reprendre_au_demarrage(_formation_store2.get_db())
         except Exception as e:
             logger.warning("Echec reprise campagne formation : %s", e)
+        # Formation : actualisation des laissez-passer Asker (toutes les 3 min, si le pont est configure)
+        try:
+            from formation import laissez_passer as _formation_lp
+            _formation_lp.demarrer_actualisation(_formation_store2.get_db())
+        except Exception as e:
+            logger.warning("Echec demarrage actualisation laissez-passer Asker : %s", e)
         # Intrusions arrivees sans photo : capture du canal par Cockpit
         try:
             import detection as DET

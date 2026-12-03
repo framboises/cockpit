@@ -74,7 +74,8 @@ def test_supprimer_fictifs_ne_touche_que_fictifs(db):
 
 def _remplir(db, campagne=store.CAMPAGNE):
     cid = db["candidats"].insert_one({"campagne": campagne, "email": "a@x.fr", "fictif": False}).inserted_id
-    for c in ("tentatives", "envois", "imports", "essais_connexion", "journal_admin"):
+    for c in ("tentatives", "envois", "imports", "essais_connexion", "journal_admin", "asker_visites",
+              "alertes_asker"):
         db[c].insert_one({"campagne": campagne, "candidat_id": str(cid), "type": "invitation",
                           "t": datetime.now(timezone.utc)})
     db["reglages"].insert_one({"_id": campagne, "coef_amenagement": 1.5})
@@ -83,7 +84,7 @@ def _remplir(db, campagne=store.CAMPAGNE):
 def test_purge_sans_confirmer_ne_supprime_rien(db):
     _remplir(db)
     comptes = purge.purger(db, store.CAMPAGNE, confirmer=False)
-    assert all(n == 1 for n in comptes.values()) and len(comptes) == 7
+    assert all(n == 1 for n in comptes.values()) and len(comptes) == 9
     for c in comptes:
         assert db[c].count_documents({}) == 1
 
@@ -92,7 +93,8 @@ def test_purge_campagne(db):
     _remplir(db)
     _remplir(db, "autre-campagne")
     purge.purger(db, store.CAMPAGNE, confirmer=True)
-    for c in ("candidats", "tentatives", "envois", "imports", "essais_connexion", "journal_admin"):
+    for c in ("candidats", "tentatives", "envois", "imports", "essais_connexion", "journal_admin",
+              "asker_visites", "alertes_asker"):
         assert db[c].count_documents({"campagne": store.CAMPAGNE}) == 0
         assert db[c].count_documents({"campagne": "autre-campagne"}) == 1
     assert db["reglages"].count_documents({"_id": store.CAMPAGNE}) == 0

@@ -22,7 +22,7 @@ from formation import acces, store
 
 EN_TETE = (["forms_id", "nom", "prenom", "email", "statut", "debut", "duree_s"]
            + store.EPREUVES + ["global", "score_dossier", "score_final", "amenagement", "reprises", "drapeaux", "valide_d_office",
-                               "decision", "creneau", "voeu1", "voeu2"])
+                               "decision", "creneau", "voeu1", "voeu2", "laissez_passer"])
 
 
 @pytest.fixture(autouse=True)
@@ -856,7 +856,7 @@ def test_export_par_creneau(env):
     assert ws["A1"].value.startswith("Samedi 12/12 [matin]") and ws["A1"].font.bold
     assert ws["A2"].value == "2 / 3 places"
     rows = list(ws.iter_rows(min_row=4, values_only=True))
-    assert list(rows[0]) == ["Nom", "Prénom", "Mobile", "E-mail", "Score test", "Score dossier", "Score final", "Vœu 1", "Vœu 2", "Hors vœux", "Émargement"]
+    assert list(rows[0]) == ["Nom", "Prénom", "Mobile", "E-mail", "Score test", "Score dossier", "Score final", "Vœu 1", "Vœu 2", "Hors vœux", "Laissez-passer", "Émargement"]
     assert [x[0] for x in rows[1:3]] == ["=HYPERLINK(1)", "Zola"]
     # score test 55, pas de score de dossier : le score final vaut le test
     assert rows[2][2:9] == ("0612345678", "z@x.fr", 55, None, 55, "Samedi 12 matin", "Dimanche 13 après-midi")

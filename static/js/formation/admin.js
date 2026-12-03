@@ -52,8 +52,20 @@
     appliquer_invalide: "Requête invalide.",
     complementaires_invalide: "Requête invalide.",
     aucun_creneau: "Aucun créneau : créez-les d'abord dans l'onglet Réglages.",
-    voeu_inconnu: "Vœu de créneau inconnu."
+    voeu_inconnu: "Vœu de créneau inconnu.",
+    horaires_invalides: "Créneaux : date au format AAAA-MM-JJ, heures HH:MM, heure de début avant l'heure de fin.",
+    asker_invalide: "Créneaux : lieux Asker invalides (rechargez la page).",
+    jeton_portail_absent: "Session portail introuvable : reconnectez-vous au portail pour parler à Asker.",
+    alerte_introuvable: "Alerte introuvable : rechargez la page.",
+    laissez_passer_inconnu: "Filtre de laissez-passer inconnu."
   };
+  // Laissez-passer Asker (laissez_passer.LIBELLES)
+  var LP = {envoye: "Envoyé", confirme: "Confirmé", arrive: "Arrivé", desiste: "Désisté", retire: "Retiré",
+            a_valider: "À valider dans Asker", refoule: "Refoulé", absent: "Absent", autre: "Autre état Asker"};
+  var ORDRE_LP = ["a_valider", "envoye", "confirme", "arrive", "desiste", "refoule", "absent", "retire", "autre"];
+  var ETATS_ASKER = {invitee: "laissez-passer envoyé, pas encore préparé", prete: "confirmé (préparation faite, QR débloqué)",
+                     sur_site: "arrivé sur site", sortie: "arrivé puis sorti", desistee: "désisté",
+                     retiree: "retiré", refoulee: "refoulé", absente: "absent"};
   var DECISIONS = {convoque: "Liste initiale", complementaire: "Liste complémentaire", non_retenu: "Non retenu"};
   var ORDRE_DECISION = ["dispense", "convoque", "complementaire", "non_retenu"];
   // Voeux de creneau du questionnaire (store.VOEUX) ; un creneau peut porter un des 5 premiers
@@ -119,7 +131,7 @@
 
   function message(d) {
     var code = d && (d.error || d.code);
-    return ERREURS[code] || (d && d.detail) || ("Erreur" + (code ? " : " + code : ""));
+    return ERREURS[code] || (d && (d.message || d.detail)) || ("Erreur" + (code ? " : " + code : ""));
   }
 
   function toast(type, texte) {
@@ -165,6 +177,12 @@
 
   function pluriel(n, mot) { return n + " " + mot + (n > 1 ? "s" : ""); }
 
+  // Laissez-passer : « — » sans laissez-passer
+  function pastilleLP(code) {
+    if (!code) return el("span", {"class": "fa-muted", text: "—"});
+    return el("span", {"class": "fa-lp fa-lp-" + code, text: LP[code] || code});
+  }
+
   // --- Fenetre modale -----------------------------------------------------------
 
   function modale(titre, contenu, libelleOk, classeOk) {
@@ -209,7 +227,7 @@
       p.hidden = p.getAttribute("data-panel") !== nom;
     });
     try { history.replaceState(null, "", "#" + nom); } catch (e) { /* sans effet */ }
-    if (nom === "candidats") chargerCandidats();
+    if (nom === "candidats") { chargerCandidats(); chargerAsker(); }
     if (nom === "campagne") { chargerGabarit(); chargerEtat(); }
     if (nom === "resultats") chargerStats();
     if (nom === "reglages") chargerReglages();
@@ -251,6 +269,7 @@
     {cle: "final", titre: "Final", num: true},
     {cle: "decision", titre: "Décision"},
     {cle: "creneau", titre: "Créneau"},
+    {cle: "laissez_passer", titre: "Laissez-passer"},
     {cle: "voeux", titre: "Vœux"},
     {cle: "amenagement", titre: "Amén."},
     {cle: "reprises", titre: "Repr.", num: true},
@@ -265,6 +284,7 @@
     if (cle === "statut") return Object.keys(STATUTS).indexOf(l.statut);
     if (cle === "decision") { var k = cleDecision(l); return k ? ORDRE_DECISION.indexOf(k) : null; }
     if (cle === "voeux") return l.voeu1 ? ORDRE_VOEU.indexOf(l.voeu1) * 10 + (l.voeu2 ? ORDRE_VOEU.indexOf(l.voeu2) : 9) : null;
+    if (cle === "laissez_passer") return l.laissez_passer ? ORDRE_LP.indexOf(l.laissez_passer) : null;
     if (cle === "creneau") return l.creneau_libelle || (l.decision === "convoque" && !l.dispense ? "~" : null);
     return l[cle];
   }
@@ -315,6 +335,7 @@
             title: "Placé d'office par la répartition, hors de ses vœux : à prévenir"}) : null]);
         return el("td", null, [l.decision === "convoque" && !l.dispense
           ? el("span", {"class": "fa-tag fa-tag-alerte", text: "sans créneau"}) : null]);
+      case "laissez_passer": return el("td", null, [pastilleLP(l.laissez_passer)]);
       case "voeux": return el("td", {text: texteVoeux(l, false), title: texteVoeux(l, true) || null});
       case "amenagement": return el("td", {text: l.amenagement ? "oui" + (l.coef && l.coef !== 1 ? " (x" + fmtNum(l.coef) + ")" : "") : ""});
       case "reprises": return el("td", {"class": "fa-num", text: l.reprises ? String(l.reprises) : ""});
@@ -348,6 +369,7 @@
     var p = new URLSearchParams();
     if ($("fa-f-statut").value) p.set("statut", $("fa-f-statut").value);
     if ($("fa-f-decision").value) p.set("decision", $("fa-f-decision").value);
+    if ($("fa-f-lp").value) p.set("laissez_passer", $("fa-f-lp").value);
     if ($("fa-f-q").value.trim()) p.set("q", $("fa-f-q").value.trim());
     if ($("fa-f-fictifs").checked) p.set("fictifs", "1");
     var n = ++requeteCandidats;
@@ -669,6 +691,8 @@
       corps.appendChild(el("label", {"class": "fa-switch"}, [chkD, "Validé d'office (dispense du test, direct en formation)"]));
 
       corps.appendChild(blocDecision(id, c, d.creneaux || [], d.global));
+      var blocLP = blocLaissezPasser(c);
+      if (blocLP) corps.appendChild(blocLP);
 
       // Reinitialisation
       if (t) {
@@ -777,6 +801,146 @@
     }
     if (c.decision_le) box.appendChild(el("p", {"class": "fa-muted", text: "Décidé le " + fmtDate(c.decision_le) + "."}));
     return box;
+  }
+
+  // Laissez-passer Asker dans la fiche : etat, lien /v copiable, mise a jour, desistement
+  function blocLaissezPasser(c) {
+    var a = c.asker || null;
+    if (!a && !c.asker_retire && !c.desistement && c.decision !== "convoque") return null;
+    var box = el("div", {"class": "fa-bloc-d"}, [el("h3", null, ["Laissez-passer Asker ", pastilleLP(c.laissez_passer)])]);
+    if (a && a.reference_visite) {
+      var paires = [["État Asker", (ETATS_ASKER[a.etat] || a.etat || "inconnu") +
+        (a.statut_visite === "a_valider" ? " · visite à valider dans Asker (QR inutilisable en attendant)" : "")],
+        ["Mis à jour", fmtDate(a.maj)]];
+      box.appendChild(dl(paires));
+      if (a.lien) {
+        var copier = el("button", {"class": "fa-btn", type: "button", onclick: function () {
+          if (!navigator.clipboard) { toast("warning", "Copie impossible : sélectionnez le lien à la main."); return; }
+          navigator.clipboard.writeText(a.lien).then(function () { toast("success", "Lien du laissez-passer copié."); },
+            function () { toast("warning", "Copie impossible : sélectionnez le lien à la main."); });
+        }}, [icone("content_copy"), "Copier le lien"]);
+        box.appendChild(el("div", {"class": "fa-actions-d"}, [el("a", {"class": "fa-lien-lp", href: a.lien, target: "_blank",
+          rel: "noopener noreferrer", text: a.lien}), copier]));
+      }
+    } else if (c.asker_retire) {
+      box.appendChild(el("p", {"class": "fa-muted", text: "Retiré de la visite Asker le " + fmtDate(c.asker_retire.le) + "."}));
+    } else {
+      box.appendChild(el("p", {"class": "fa-muted", text: "Pas encore de laissez-passer : synchronisez son créneau (bloc « Laissez-passer Asker » de l'onglet Candidats)."}));
+    }
+    if (c.desistement) {
+      box.appendChild(el("p", {"class": "fa-plein", text: "Désisté le " + fmtDate(c.desistement.le) + "."}));
+    }
+    return box;
+  }
+
+  // --- Laissez-passer Asker (onglet Candidats) ------------------------------------------------
+
+  var askerEtat = null;
+
+  function chargerAsker() {
+    return api("GET", "/asker/etat").then(function (d) {
+      if (!d.ok) return;
+      askerEtat = d;
+      afficherAlertesAsker(d.alertes || []);
+      $("fa-asker").hidden = !d.configure;
+      if (d.configure) afficherResumeAsker(d.creneaux || []);
+    });
+  }
+
+  function afficherAlertesAsker(alertes) {
+    var z = vider($("fa-asker-alertes"));
+    alertes.forEach(function (a) {
+      var b = el("button", {"class": "fa-btn", type: "button", onclick: function () {
+        b.disabled = true;
+        api("POST", "/asker/alerte/" + encodeURIComponent(a.id) + "/traiter", {}).then(function (r) {
+          if (!r.ok) { b.disabled = false; toast("error", message(r)); return; }
+          toast("success", "Alerte marquée traitée.");
+          chargerAsker();
+        });
+      }}, [icone("done"), "Traité"]);
+      z.appendChild(el("div", {"class": "fa-alerte-lp", role: "status"}, [icone("person_remove"),
+        el("span", {"class": "fa-alerte-t", text: fmtDate(a.cree_le) + " : " + a.texte}), b]));
+    });
+  }
+
+  function afficherResumeAsker(creneaux) {
+    var sel = $("fa-asker-creneau"), garde = sel.value;
+    vider(sel);
+    creneaux.forEach(function (c) { sel.appendChild(el("option", {value: c.id, text: c.libelle + (c.complet ? "" : " (incomplet)")})); });
+    if (garde) sel.value = garde;
+    $("fa-asker-sync-un").disabled = !creneaux.length;
+    var z = vider($("fa-asker-resume"));
+    if (!creneaux.length) {
+      z.appendChild(el("p", {"class": "fa-muted", text: "Aucun créneau : créez-les dans l'onglet Réglages."}));
+      return;
+    }
+    var tb = el("tbody");
+    creneaux.forEach(function (c) {
+      var horaires = c.du ? c.du.split("-").reverse().join("/") + (c.de ? " " + c.de : "") + (c.a ? "-" + c.a : "") : "";
+      var visite = c.synchronise_le ? (c.statut_visite === "a_valider" ? "à valider dans Asker" : (c.statut_visite || "synchronisée")) +
+        " (" + fmtDate(c.synchronise_le) + ")" : "jamais synchronisée";
+      tb.appendChild(el("tr", null, [el("td", {text: c.libelle}), el("td", {text: horaires}),
+        el("td", {"class": c.complet ? null : "fa-plein", text: c.complet ? "complet" : "manque : " + c.manques.join(", ")}),
+        el("td", {"class": "fa-num", text: String(c.convoques)}),
+        el("td", {"class": "fa-num" + (c.laissez_passer < c.convoques ? " fa-plein" : ""), text: String(c.laissez_passer)}),
+        el("td", {"class": "fa-num", text: String(c.confirmes)}), el("td", {"class": "fa-num", text: String(c.arrives)}),
+        el("td", {"class": "fa-num" + (c.desistes ? " fa-plein" : ""), text: String(c.desistes)}),
+        el("td", {"class": c.statut_visite === "a_valider" || c.a_valider ? "fa-plein" : null, text: visite})]));
+    });
+    z.appendChild(el("div", {"class": "fa-table-wrap fa-rep-wrap"}, [el("table", {"class": "fa-table fa-rep-table"}, [
+      el("thead", null, [el("tr", null, [el("th", {text: "Créneau"}), el("th", {text: "Horaires"}), el("th", {text: "Réglages"}),
+        el("th", {"class": "fa-num", text: "Convoqués"}), el("th", {"class": "fa-num", text: "Laissez-passer"}),
+        el("th", {"class": "fa-num", text: "Confirmés"}), el("th", {"class": "fa-num", text: "Arrivés"}),
+        el("th", {"class": "fa-num", text: "Désistés"}), el("th", {text: "Visite Asker"})])]), tb])]));
+  }
+
+  function afficherRapportAsker(creneaux) {
+    var z = vider($("fa-asker-rapport"));
+    var lignes = creneaux.map(function (c) {
+      var t;
+      if (c.statut === "incomplet") t = "non envoyé, réglages incomplets (" + c.manques.join(", ") + ")";
+      else if (c.statut === "erreur") t = "erreur : " + (c.erreur ? c.erreur.message : "inconnue");
+      else t = pluriel(c.synchronises, "visiteur") + " synchronisé(s) dont " + c.nouveaux + " nouveau(x), " +
+        pluriel(c.retires, "retrait") + (c.a_valider ? " ; visite à valider dans Asker (QR inutilisable en attendant)" : "") +
+        (c.absents_reponse ? " ; " + c.absents_reponse + " absent(s) de la réponse d'Asker" : "");
+      return el("li", {"class": c.statut === "synchronise" && !c.a_valider ? null : "fa-plein", text: c.libelle + " : " + t});
+    });
+    z.appendChild(el("div", {"class": "fa-rapport"}, [el("b", {text: "Rapport de synchronisation"}), el("ul", null, lignes)]));
+  }
+
+  function synchroniserAsker(creneauId) {
+    var lib = creneauId ? ($("fa-asker-creneau").selectedOptions[0] || {}).textContent : null;
+    var contenu = el("div", null, [
+      el("p", {text: creneauId ? "Créneau « " + lib + " » : envoi de ses convoqués à Asker." :
+        "Tous les créneaux complets : envoi de leurs convoqués à Asker (un créneau sans convoqué est envoyé vide)."}),
+      el("p", {"class": "fa-muted", text: "Asker crée les laissez-passer à votre nom, sans e-mail ni SMS, et retire de la visite les candidats qui ne sont plus convoqués sur ce créneau. Un laissez-passer existant garde son lien et son QR."})]);
+    modale("Synchroniser les laissez-passer", contenu, "Synchroniser").then(function (ok) {
+      if (!ok) return;
+      var boutons = [$("fa-asker-sync"), $("fa-asker-sync-un")];
+      boutons.forEach(function (b) { b.disabled = true; });
+      api("POST", "/asker/synchroniser", creneauId ? {creneau_id: creneauId} : {}).then(function (r) {
+        boutons.forEach(function (b) { b.disabled = false; });
+        if (!r.ok) { toast("error", message(r)); return; }
+        afficherRapportAsker(r.creneaux || []);
+        var erreurs = (r.creneaux || []).filter(function (c) { return c.statut === "erreur"; }).length;
+        toast(erreurs ? "warning" : "success", erreurs ? pluriel(erreurs, "créneau") + " en erreur : voir le rapport." : "Laissez-passer synchronisés.");
+        chargerAsker();
+        chargerCandidats();
+      });
+    });
+  }
+
+  function actualiserAsker() {
+    var b = $("fa-asker-actualiser");
+    b.disabled = true;
+    api("POST", "/asker/actualiser", {}).then(function (r) {
+      b.disabled = false;
+      if (!r.ok) { toast("error", message(r)); return; }
+      toast(r.desistements ? "warning" : "success", r.desistements ? pluriel(r.desistements, "désistement") + " : voir les alertes en tête de l'onglet."
+        : pluriel(r.maj, "laissez-passer") + " mis à jour.");
+      chargerAsker();
+      chargerCandidats();
+    });
   }
 
   // --- Validation d'office en lot, decision par score ----------------------------------------
@@ -996,7 +1160,7 @@
   var gabaritEnregistre = {objet: "", corps: ""};
   var VARIABLES = {
     invitation: ["{prenom}", "{nom}", "{lien}", "{date_limite}", "{contact}"],
-    convocation: ["{prenom}", "{nom}", "{creneau}", "{contact}"],
+    convocation: ["{prenom}", "{nom}", "{creneau}", "{lien_convocation}", "{contact}"],
     complementaire: ["{prenom}", "{nom}", "{creneau}", "{contact}"],
     refus: ["{prenom}", "{nom}", "{contact}"]
   };
@@ -1089,6 +1253,12 @@
           el("span", {text: pluriel(e.convoques_sans_creneau, "convoqué") + " sans créneau, non inclus dans la convocation : " +
             "attribuez-leur un créneau (fiche du candidat, onglet Candidats)."})]));
       }
+      var wl = vider($("fa-sans-lp"));
+      if (e.convoques_sans_laissez_passer) {
+        wl.appendChild(el("div", {"class": "fa-banner fa-warn"}, [icone("warning"),
+          el("span", {text: pluriel(e.convoques_sans_laissez_passer, "convoqué") + " sans laissez-passer Asker, non inclus dans la convocation " +
+            "(le gabarit cite {lien_convocation}) : synchronisez leur créneau (onglet Candidats, bloc « Laissez-passer Asker »)."})]));
+      }
     });
   }
 
@@ -1141,7 +1311,8 @@
       if (cible !== cibleCourante()) return;
       compte = {cible: cible, n: d.n};
       $("fa-compte-cible").textContent = d.n + " destinataire" + (d.n > 1 ? "s" : "") + " (fictifs et validés d'office exclus)." +
-        (d.sans_creneau ? " " + pluriel(d.sans_creneau, "convoqué") + " sans créneau, non inclus." : "");
+        (d.sans_creneau ? " " + pluriel(d.sans_creneau, "convoqué") + " sans créneau, non inclus." : "") +
+        (d.sans_laissez_passer ? " " + pluriel(d.sans_laissez_passer, "convoqué") + " sans laissez-passer Asker, non inclus." : "");
       $("fa-lancer").disabled = d.n === 0;
     });
   }
@@ -1384,7 +1555,7 @@
   function chargerReglages(garderCreneaux) {
     api("GET", "/reglages").then(function (d) {
       if (!d.ok) { toast("error", message(d)); return; }
-      if (!garderCreneaux) chargerCreneaux(d.creneaux || []);
+      if (!garderCreneaux) { chargerCreneaux(d.creneaux || []); chargerReferentiel(); }
       var r = d.reglages, f = $("fa-reglages");
       f.ouverture.value = r.ouverture_paris || "";
       f.fermeture.value = r.fermeture_paris || "";
@@ -1423,24 +1594,155 @@
   // attribue ne se supprime pas (le serveur refuse aussi : creneau_utilise).
 
   var creneauxEdit = [];
+  // Referentiel Asker (sites, postes, lieux) : null (pas lu), {masque: true} (pont non
+  // configure : interface Asker masquee), {erreur: texte} (Asker injoignable : lieux gardes
+  // tels quels, non modifiables) ou la reponse du relais.
+  var referentiel = null;
+
+  function chargerReferentiel() {
+    return api("GET", "/asker/referentiel").then(function (d) {
+      if (d.ok) referentiel = d;
+      else if (d.error === "asker_non_configure") referentiel = {masque: true};
+      else referentiel = {erreur: message(d)};
+      var info = $("fa-cr-asker-info");
+      info.hidden = !referentiel.erreur;
+      info.textContent = referentiel.erreur ? "Lieux Asker non modifiables pour l'instant : " + referentiel.erreur : "";
+      dessinerCreneaux();
+    });
+  }
+
+  function askerActif() { return referentiel && !referentiel.masque && !referentiel.erreur; }
+
+  function copieAsker(a) {
+    if (!a) return null;
+    return {site_id: a.site_id || null, poste_ids: (a.poste_ids || []).slice(), lieu_id: a.lieu_id || null,
+            parking_cle: a.parking_cle || null};
+  }
 
   function chargerCreneaux(liste) {
     creneauxEdit = liste.map(function (c) {
-      return {id: c.id, libelle: c.libelle || "", places: c.places, attribues: c.attribues || 0, voeu: c.voeu || null,
-              reserve: c.reserve === undefined || c.reserve === null ? 6 : c.reserve,
-              reserve_attribuee: c.reserve_attribuee || 0};
+      var cr = {id: c.id, libelle: c.libelle || "", places: c.places, attribues: c.attribues || 0, voeu: c.voeu || null,
+                reserve: c.reserve === undefined || c.reserve === null ? 6 : c.reserve,
+                reserve_attribuee: c.reserve_attribuee || 0, du: c.du || "", de: c.de || "", a: c.a || "",
+                asker: copieAsker(c.asker), autoDu: false, autoDe: false};
+      // Pre-remplissage depuis le libelle, jamais par-dessus une saisie enregistree
+      if (!cr.du && c.du_deduit) { cr.du = c.du_deduit; cr.autoDu = true; }
+      if (!cr.de && c.de_deduit) { cr.de = c.de_deduit; cr.autoDe = true; }
+      return cr;
     });
     dessinerCreneaux();
+  }
+
+  // Meme regle que store.horaire_du_libelle (le serveur fait foi) : « samedi 12 décembre
+  // 2026 à 8h30 » -> {du: "2026-12-12", de: "08:30"} ; 12/12/2026 ; « 14 h », « 8 h 30 ».
+  var MOIS = ["janvier", "fevrier", "mars", "avril", "mai", "juin", "juillet", "aout", "septembre",
+              "octobre", "novembre", "decembre"];
+  function deux(n) { return (n < 10 ? "0" : "") + n; }
+  function horaireDuLibelle(lib) {
+    var t = " " + (lib || "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase()
+      .replace(/[^a-z0-9]+/g, " ").trim() + " ";
+    var out = {du: null, de: null}, j, mo, an;
+    var m = new RegExp("(?:^|[^0-9])(\\d{1,2}) (" + MOIS.join("|") + ") (\\d{4})(?![0-9])").exec(t);
+    if (m) { j = Number(m[1]); mo = MOIS.indexOf(m[2]) + 1; an = Number(m[3]); }
+    else {
+      m = /(?:^|[^0-9])(\d{1,2}) (\d{1,2}) (\d{4})(?![0-9])/.exec(t);
+      if (m) { j = Number(m[1]); mo = Number(m[2]); an = Number(m[3]); }
+    }
+    if (m) {
+      var d = new Date(Date.UTC(an, mo - 1, j));
+      if (d.getUTCFullYear() === an && d.getUTCMonth() === mo - 1 && d.getUTCDate() === j) {
+        out.du = an + "-" + deux(mo) + "-" + deux(j);
+      }
+    }
+    var reste = m ? t.slice(m.index + m[0].length) : t;
+    var h = /(?:^|[^0-9])(\d{1,2}) ?h(?: ?(\d{2}))?(?![a-z0-9])/.exec(reste);
+    if (h && Number(h[1]) < 24 && Number(h[2] || 0) < 60) out.de = deux(Number(h[1])) + ":" + deux(Number(h[2] || 0));
+    return out;
+  }
+
+  function optionsSelect(sel, items, valeur, vide) {
+    vider(sel);
+    if (vide !== null) sel.appendChild(el("option", {value: "", text: vide}));
+    var connu = false;
+    items.forEach(function (x) { if (x.v === valeur) connu = true; sel.appendChild(el("option", {value: x.v, text: x.t})); });
+    if (valeur && !connu) sel.appendChild(el("option", {value: valeur, text: "(inconnu dans Asker : " + valeur + ")"}));
+    sel.value = valeur || "";
+  }
+
+  // Ligne « lieux Asker » sous un creneau : site, poste(s) d'entree, lieu de rendez-vous, parking
+  function ligneAsker(cr) {
+    var r = referentiel;
+    var a = cr.asker || {site_id: null, poste_ids: [], lieu_id: null, parking_cle: null};
+    var selS = el("select", {"aria-label": "Site Asker"});
+    var selP = el("select", {"aria-label": "Postes d'entrée Asker", multiple: true, size: "3"});
+    var selL = el("select", {"aria-label": "Lieu de rendez-vous Asker"});
+    var selK = el("select", {"aria-label": "Parking Asker"});
+    function lieu() { return (r.lieux || []).filter(function (x) { return x.id === a.lieu_id; })[0]; }
+    function remplir() {
+      optionsSelect(selS, (r.sites || []).map(function (x) { return {v: x.id, t: x.nom}; }), a.site_id, "Choisir un site...");
+      vider(selP);
+      var postes = (r.postes || []).filter(function (x) { return x.siteId === a.site_id; });
+      postes.forEach(function (x) {
+        var o = el("option", {value: x.id, text: x.nom + (x.parDefaut ? " (par défaut)" : "")});
+        o.selected = a.poste_ids.indexOf(x.id) >= 0;
+        selP.appendChild(o);
+      });
+      a.poste_ids.forEach(function (id) {
+        if (!postes.some(function (x) { return x.id === id; })) {
+          var o = el("option", {value: id, text: "(inconnu dans Asker : " + id + ")"});
+          o.selected = true;
+          selP.appendChild(o);
+        }
+      });
+      optionsSelect(selL, (r.lieux || []).filter(function (x) { return x.siteId === a.site_id; })
+        .map(function (x) { return {v: x.id, t: x.nom}; }), a.lieu_id, "Aucun lieu de rendez-vous");
+      var l = lieu();
+      optionsSelect(selK, ((l && l.parkings) || []).map(function (x) { return {v: x.cle, t: x.nom}; }), a.parking_cle, "Aucun parking");
+    }
+    function maj() { cr.asker = a; }
+    selS.addEventListener("change", function () {
+      a.site_id = selS.value || null;
+      var postes = (r.postes || []).filter(function (x) { return x.siteId === a.site_id; });
+      a.poste_ids = postes.filter(function (x) { return x.parDefaut; }).map(function (x) { return x.id; });
+      a.lieu_id = null; a.parking_cle = null;
+      maj(); remplir();
+    });
+    selP.addEventListener("change", function () {
+      a.poste_ids = Array.prototype.filter.call(selP.options, function (o) { return o.selected; }).map(function (o) { return o.value; });
+      maj();
+    });
+    selL.addEventListener("change", function () {
+      a.lieu_id = selL.value || null;
+      var l = lieu();
+      a.parking_cle = l && l.parkingParDefaut ? l.parkingParDefaut : null;
+      maj(); remplir();
+    });
+    selK.addEventListener("change", function () { a.parking_cle = selK.value || null; maj(); });
+    remplir();
+    var tous = el("button", {"class": "fa-btn", type: "button", onclick: function () {
+      creneauxEdit.forEach(function (x) { x.asker = copieAsker(a); });
+      dessinerCreneaux();
+      toast("success", "Lieux appliqués à tous les créneaux : enregistrez les créneaux.");
+    }}, [icone("content_copy"), "Appliquer ces lieux à tous les créneaux"]);
+    return el("tr", {"class": "fa-cr-asker"}, [el("td", {colspan: "10"}, [el("div", {"class": "fa-cr-asker-g"}, [
+      el("label", null, ["Site (Asker)", selS]), el("label", null, ["Poste(s) d'entrée", selP]),
+      el("label", null, ["Lieu de rendez-vous", selL]), el("label", null, ["Parking", selK]), tous])])]);
   }
 
   function dessinerCreneaux() {
     var tb = vider($("fa-cr-corps"));
     if (!creneauxEdit.length) {
-      tb.appendChild(el("tr", null, [el("td", {"class": "fa-vide", colspan: "7", text: "Aucun créneau. Ajoutez-en un."})]));
+      tb.appendChild(el("tr", null, [el("td", {"class": "fa-vide", colspan: "10", text: "Aucun créneau. Ajoutez-en un."})]));
     }
     creneauxEdit.forEach(function (cr, i) {
       var lib = el("input", {type: "text", maxlength: "120", value: cr.libelle, placeholder: "samedi 12 décembre 2026 à 9 h 00",
                              "aria-label": "Libellé du créneau"});
+      var du = el("input", {type: "date", value: cr.du || "", "aria-label": "Date du créneau"});
+      var de = el("input", {type: "time", value: cr.de || "", "aria-label": "Heure de début"});
+      var a = el("input", {type: "time", value: cr.a || "", "aria-label": "Heure de fin"});
+      du.addEventListener("input", function () { cr.du = du.value; cr.autoDu = false; });
+      de.addEventListener("input", function () { cr.de = de.value; cr.autoDe = false; });
+      a.addEventListener("input", function () { cr.a = a.value; });
       // Voeu : rien choisi (null) = deduit du libelle, comme sur le serveur (store.voeu_du_libelle)
       var selV = el("select", {"aria-label": "Correspond au vœu"});
       function majVoeux() {
@@ -1455,7 +1757,14 @@
       }
       majVoeux();
       selV.addEventListener("change", function () { cr.voeu = selV.value || null; });
-      lib.addEventListener("input", function () { cr.libelle = lib.value; majVoeux(); });
+      lib.addEventListener("input", function () {
+        cr.libelle = lib.value;
+        majVoeux();
+        // date et heure deduites du libelle, seulement dans un champ vide ou deja pre-rempli
+        var h = horaireDuLibelle(cr.libelle);
+        if (h.du && (!cr.du || cr.autoDu)) { cr.du = h.du; cr.autoDu = true; du.value = h.du; }
+        if (h.de && (!cr.de || cr.autoDe)) { cr.de = h.de; cr.autoDe = true; de.value = h.de; }
+      });
       var occ = el("td", {"class": "fa-num"});
       function majOcc() {
         occ.textContent = cr.id ? cr.attribues + " / " + (cr.places || "?") : "nouveau";
@@ -1481,9 +1790,12 @@
       var sup = el("button", {"class": "fa-icon-btn", type: "button", "aria-label": "Supprimer le créneau",
         title: utilise ? "Attribué à " + pluriel(utilise, "candidat") + " : suppression impossible" : "Supprimer",
         disabled: utilise > 0, onclick: function () { creneauxEdit.splice(i, 1); dessinerCreneaux(); }}, [icone("delete")]);
-      tb.appendChild(el("tr", null, [el("td", {"class": "fa-cr-lib"}, [lib]), el("td", {"class": "fa-cr-voeu"}, [selV]),
+      tb.appendChild(el("tr", null, [el("td", {"class": "fa-cr-lib"}, [lib]), el("td", {"class": "fa-cr-date"}, [du]),
+        el("td", {"class": "fa-cr-heure"}, [de]), el("td", {"class": "fa-cr-heure"}, [a]),
+        el("td", {"class": "fa-cr-voeu"}, [selV]),
         el("td", {"class": "fa-cr-places"}, [pl]), occ, el("td", {"class": "fa-cr-places"}, [rs]), occR,
         el("td", null, [sup])]));
+      if (askerActif()) tb.appendChild(ligneAsker(cr));
     });
   }
 
@@ -1504,7 +1816,8 @@
   }
 
   function ajouterCreneau() {
-    creneauxEdit.push({id: null, libelle: "", places: 10, attribues: 0, voeu: null, reserve: 6, reserve_attribuee: 0});
+    creneauxEdit.push({id: null, libelle: "", places: 10, attribues: 0, voeu: null, reserve: 6, reserve_attribuee: 0,
+                       du: "", de: "", a: "", asker: null, autoDu: false, autoDe: false});
     dessinerCreneaux();
     var champs = $("fa-cr-corps").querySelectorAll("input[type=text]");
     if (champs.length) champs[champs.length - 1].focus();
@@ -1512,7 +1825,8 @@
 
   function enregistrerCreneaux() {
     var liste = creneauxEdit.map(function (c) {
-      var x = {libelle: (c.libelle || "").trim(), places: c.places, voeu: c.voeu || null, reserve: c.reserve};
+      var x = {libelle: (c.libelle || "").trim(), places: c.places, voeu: c.voeu || null, reserve: c.reserve,
+               du: c.du || null, de: c.de || null, a: c.a || null, asker: copieAsker(c.asker)};
       if (c.id) x.id = c.id;
       return x;
     });
@@ -1521,6 +1835,9 @@
         !(c.reserve >= 0) || Math.floor(c.reserve) !== c.reserve;
     })) {
       toast("warning", ERREURS.creneaux_invalides); return;
+    }
+    if (liste.some(function (c) { return c.de && c.a && !(c.de < c.a); })) {
+      toast("warning", ERREURS.horaires_invalides); return;
     }
     $("fa-cr-enregistrer").disabled = true;
     api("PUT", "/reglages", {creneaux: liste}).then(function (d) {
@@ -1554,6 +1871,11 @@
     });
     $("fa-f-statut").addEventListener("change", chargerCandidats);
     $("fa-f-decision").addEventListener("change", chargerCandidats);
+    $("fa-f-lp").addEventListener("change", chargerCandidats);
+    $("fa-asker-sync").addEventListener("click", function () { synchroniserAsker(null); });
+    $("fa-asker-sync-un").addEventListener("click", function () {
+      if ($("fa-asker-creneau").value) synchroniserAsker($("fa-asker-creneau").value); });
+    $("fa-asker-actualiser").addEventListener("click", actualiserAsker);
     $("fa-disp-go").addEventListener("click", validerDOffice);
     $("fa-s-apercu").addEventListener("click", apercuSeuils);
     $("fa-s-appliquer").addEventListener("click", appliquerSeuils);

@@ -4,7 +4,7 @@
     python scripts/formation_purge.py --campagne pcorg-2026-12 --confirmer  # supprime
 
 Supprime pour la campagne : candidats, tentatives, envois, imports,
-essais_connexion, journal_admin et les reglages. Sans --confirmer, rien n'est
+essais_connexion, journal_admin, asker_visites, alertes_asker et les reglages. Sans --confirmer, rien n'est
 supprime. Base : formation.store.get_db() (cockpit_formation_dev sauf
 TITAN_ENV=prod), jamais titan / titan_dev. Faire d'abord une sauvegarde
 de la base si un export des resultats est encore attendu.
@@ -19,7 +19,8 @@ if ROOT not in sys.path:
 
 from formation import store  # noqa: E402
 
-COLLECTIONS = ("candidats", "tentatives", "envois", "imports", "essais_connexion", "journal_admin")
+COLLECTIONS = ("candidats", "tentatives", "envois", "imports", "essais_connexion", "journal_admin",
+               "asker_visites", "alertes_asker")
 
 
 def _filtres(campagne):

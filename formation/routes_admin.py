@@ -22,7 +22,7 @@ from bson import ObjectId
 from bson.errors import InvalidId
 from flask import Blueprint, Response, jsonify, render_template, request
 
-from formation import acces, store, tentative
+from formation import acces, laissez_passer, store, tentative
 
 formation_admin_bp = Blueprint("formation_admin", __name__)
 logger = logging.getLogger(__name__)
@@ -32,7 +32,7 @@ STATUTS = ("non_commence", "en_cours", "terminee", "interrompue")
 PURGE_RAPPEL = date(2027, 1, 23)
 EXPORT_COLONNES = (["forms_id", "nom", "prenom", "email", "statut", "debut", "duree_s"]
                    + store.EPREUVES + ["global", "score_dossier", "score_final", "amenagement", "reprises", "drapeaux", "valide_d_office",
-                                      "decision", "creneau", "voeu1", "voeu2"])
+                                      "decision", "creneau", "voeu1", "voeu2", "laissez_passer"])
 FILTRES_DECISION = store.DECISIONS + ("aucune", "dispense")
 STATUTS_CLOS = ("terminee", "interrompue")
 _ADRESSE = re.compile(r"[^@\s,;<>\"]+@[^@\s,;<>\"]+\.[^@\s,;<>\"]+")
@@ -180,7 +180,8 @@ def _lignes(db, fictifs=False):
                  "creneau_force": c.get("creneau_force") is True,
                  "voeu1": _voeu(c.get("voeu1")), "voeu2": _voeu(c.get("voeu2")),
                  "dossier": c.get("score_dossier"), "final": None,
-                 "creneau_libelle": store.libelle_creneau(reg, c.get("creneau")) if c.get("creneau") else None}
+                 "creneau_libelle": store.libelle_creneau(reg, c.get("creneau")) if c.get("creneau") else None,
+                 "laissez_passer": laissez_passer.code(c)}
         if t is not None:
             debut, fin = _utc(t.get("debut")), _utc(t.get("fin"))
             ligne.update({
@@ -203,8 +204,13 @@ def api_candidats():
     decision = (request.args.get("decision") or "").strip()
     if decision and decision not in FILTRES_DECISION:
         return jsonify({"ok": False, "error": "decision_inconnue"}), 400
+    lp = (request.args.get("laissez_passer") or "").strip()
+    if lp and lp not in laissez_passer.FILTRES:
+        return jsonify({"ok": False, "error": "laissez_passer_inconnu"}), 400
     q = (request.args.get("q") or "").strip().lower()
     lignes = _lignes(store.get_db(), fictifs=request.args.get("fictifs") == "1")
+    if lp:
+        lignes = [l for l in lignes if (l["laissez_passer"] or "aucun") == lp]
     if statut:
         lignes = [l for l in lignes if l["statut"] == statut]
     if decision == "dispense":
@@ -251,8 +257,10 @@ def api_tentative(candidat_id):
     cand = {k: c.get(k) for k in ("forms_id", "nom", "prenom", "email", "amenagement", "fictif",
                                   "forms_repondu_le", "importe_le", "tel", "tel_saisi",
                                   "mobile_douteux", "mobile_corrige", "dispense", "dispense_le",
-                                  "decision", "decision_le", "creneau")}
+                                  "decision", "decision_le", "creneau", "asker", "asker_retire",
+                                  "desistement")}
     cand["id"] = candidat_id
+    cand["laissez_passer"] = laissez_passer.code(c)
     cand["creneau_force"] = c.get("creneau_force") is True
     cand["voeu1"], cand["voeu2"] = _voeu(c.get("voeu1")), _voeu(c.get("voeu2"))
     cand["creneau_libelle"] = store.libelle_creneau(reg, c.get("creneau")) if c.get("creneau") else None
@@ -371,11 +379,15 @@ def _creneaux_etat(db, reg):
     complementaires de reserve (sur la reserve)."""
     n = _attribues(db)
     r = _attribues(db, decision="complementaire")
-    return [{"id": c.get("id"), "libelle": c.get("libelle"), "places": c.get("places"),
+    return [dict({"id": c.get("id"), "libelle": c.get("libelle"), "places": c.get("places"),
              "voeu": c.get("voeu") if c.get("voeu") in store.VOEUX else None,
              "voeu_deduit": store.voeu_du_libelle(c.get("libelle")), "voeu_effectif": store.voeu_creneau(c),
              "attribues": n.get(c.get("id"), 0), "reserve": store.reserve_creneau(c),
-             "reserve_attribuee": r.get(c.get("id"), 0)} for c in reg.get("creneaux") or []]
+             "reserve_attribuee": r.get(c.get("id"), 0),
+             "du": c.get("du"), "de": c.get("de"), "a": c.get("a"),
+             "asker": c.get("asker") if isinstance(c.get("asker"), dict) else None},
+             **dict(zip(("du_deduit", "de_deduit"), store.horaire_du_libelle(c.get("libelle")))))
+            for c in reg.get("creneaux") or []]
 
 
 @formation_admin_bp.post("/api/formation/admin/candidat/<candidat_id>/decision")
@@ -680,7 +692,8 @@ def _ligne_export(l):
             + [l["global"], l.get("dossier"), l.get("final"), "oui" if l["amenagement"] else "non", l["reprises"],
                ", ".join(l["drapeaux"]), "oui" if l.get("dispense") else "non",
                l.get("decision"), l.get("creneau_libelle"),
-               store.LIBELLES_VOEU.get(l.get("voeu1")), store.LIBELLES_VOEU.get(l.get("voeu2"))])
+               store.LIBELLES_VOEU.get(l.get("voeu1")), store.LIBELLES_VOEU.get(l.get("voeu2")),
+               laissez_passer.LIBELLES.get(l.get("laissez_passer"))])
 
 
 def _sans_formule(v):
@@ -813,8 +826,9 @@ def api_export_creneaux():
         du = [l for l in convoques if l["creneau"] == c.get("id")]
         ws = _feuille(wb, _nom_feuille(c.get("libelle"), pris), c.get("libelle") or "",
                       "%d / %s places" % (len(du), c.get("places")),
-                      _COLONNES_CRENEAU + ["Hors vœux", "Émargement"],
-                      [info(l) + [hors_voeux(l), None] for l in du], largeurs + [11, 28])
+                      _COLONNES_CRENEAU + ["Hors vœux", "Laissez-passer", "Émargement"],
+                      [info(l) + [hors_voeux(l), laissez_passer.LIBELLES.get(l["laissez_passer"]), None] for l in du],
+                      largeurs + [11, 20, 28])
         reserve = [l for l in comp if l["creneau"] == c.get("id")]
         ws.append([])
         ws.append(["Liste complémentaire (à appeler en cas de désistement)",
@@ -882,8 +896,59 @@ def _valider_creneaux(v):
         voeu = x.get("voeu")
         # null : rien choisi (voeu deduit du libelle) ; "aucun" : aucun voeu, choisi
         out.append({"id": cid, "libelle": lib.strip(), "places": places,
-                    "voeu": voeu if voeu in store.VOEUX else None, "reserve": reserve})
+                    "voeu": voeu if voeu in store.VOEUX else None, "reserve": reserve,
+                    "du": x.get("du") or None, "de": x.get("de") or None, "a": x.get("a") or None,
+                    "asker": _asker_creneau(x.get("asker"))})
     return out
+
+
+_HEURE = re.compile(r"([01][0-9]|2[0-3]):[0-5][0-9]")
+_ID_ASKER = re.compile(r"[^\x00-\x1f\x7f]{1,100}")
+
+
+def _horaires_valides(x):
+    """du (AAAA-MM-JJ), de et a (HH:MM, de < a si les deux sont donnes), chacun facultatif."""
+    du, de, a = x.get("du"), x.get("de"), x.get("a")
+    if du not in (None, ""):
+        if not isinstance(du, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", du):
+            return False
+        try:
+            date.fromisoformat(du)
+        except ValueError:
+            return False
+    for h in (de, a):
+        if h not in (None, "") and (not isinstance(h, str) or not _HEURE.fullmatch(h)):
+            return False
+    return not (de and a and not de < a)
+
+
+def _id_asker(v, vide_permis=True):
+    if v in (None, "") and vide_permis:
+        return True
+    return isinstance(v, str) and bool(_ID_ASKER.fullmatch(v)) and v.strip() == v
+
+
+def _asker_valide(v):
+    """null, ou {site_id, poste_ids[] (20 max), lieu_id|null, parking_cle|null}."""
+    if v is None:
+        return True
+    if not isinstance(v, dict) or set(v) - {"site_id", "poste_ids", "lieu_id", "parking_cle"}:
+        return False
+    postes = v.get("poste_ids", [])
+    if not isinstance(postes, list) or len(postes) > 20 or not all(_id_asker(p, False) for p in postes):
+        return False
+    return all(_id_asker(v.get(k)) for k in ("site_id", "lieu_id", "parking_cle"))
+
+
+def _asker_creneau(v):
+    if not isinstance(v, dict):
+        return None
+    postes = []
+    for p in v.get("poste_ids") or []:
+        if p not in postes:
+            postes.append(p)
+    return {"site_id": v.get("site_id") or None, "poste_ids": postes,
+            "lieu_id": v.get("lieu_id") or None, "parking_cle": v.get("parking_cle") or None}
 
 
 def _date_reglage(v):
@@ -948,6 +1013,12 @@ def _valider_reglages(data, actuels):
                 isinstance(x, dict) and x.get("voeu") not in (None, "") + store.VOEUX
                 for x in data["creneaux"]):
             return None, "voeu_inconnu"
+        if isinstance(data["creneaux"], list):
+            dicts = [x for x in data["creneaux"] if isinstance(x, dict)]
+            if not all(_horaires_valides(x) for x in dicts):
+                return None, "horaires_invalides"
+            if not all(_asker_valide(x.get("asker")) for x in dicts):
+                return None, "asker_invalide"
         cr = _valider_creneaux(data["creneaux"])
         if cr is None:
             return None, "creneaux_invalides"
@@ -1039,6 +1110,7 @@ def api_campagne_compter():
     out = {"ok": True, "n": n}
     if cible == "convocation":
         out["sans_creneau"] = mailer.convoques_sans_creneau(db)
+        out["sans_laissez_passer"] = mailer.convoques_sans_laissez_passer(db)
     return jsonify(out)
 
 
@@ -1139,5 +1211,90 @@ def api_gabarit_apercu():
         return jsonify({"ok": False, "error": "type_inconnu"}), 400
     reg = store.reglages(store.get_db())
     o, texte, html = mailer.rendre({"objet": objet, "corps": corps}, mailer.CANDIDAT_EXEMPLE, reg,
-                                   creneau=mailer.creneau_exemple(reg))
+                                   creneau=mailer.creneau_exemple(reg), lien_convocation=mailer.LIEN_EXEMPLE)
     return jsonify({"ok": True, "objet": o, "texte": texte, "html": html})
+
+
+# --- Laissez-passer Asker (contrat docs/integrations/asker-formation.md) ---------------------
+# Cockpit appelle Asker (meme VM) avec le jeton portail de l'admin connecte ; aucun appel
+# d'Asker vers Cockpit. Pont non configure : 503, l'interface masque le bloc.
+
+def _jeton_portail():
+    return request.cookies.get("access_token") or None
+
+
+def _refus_asker(exc):
+    statut, code, msg = laissez_passer.erreur_lisible(exc)
+    return jsonify({"ok": False, "error": code, "message": msg}), statut
+
+
+@formation_admin_bp.get("/api/formation/admin/asker/etat")
+@_role_required("admin")
+def api_asker_etat():
+    from formation import asker_pont
+    db = store.get_db()
+    return jsonify(_serial({"ok": True, "configure": asker_pont.configure(),
+                            "creneaux": laissez_passer.resume(db), "alertes": laissez_passer.alertes(db)}))
+
+
+@formation_admin_bp.get("/api/formation/admin/asker/referentiel")
+@_role_required("admin")
+def api_asker_referentiel():
+    """Relais du referentiel Asker (sites, postes, lieux et parkings permis a l'admin)."""
+    from formation import asker_pont
+    if not asker_pont.configure():
+        return _refus_asker(asker_pont.AskerNonConfigure())
+    jeton = _jeton_portail()
+    if not jeton:
+        return jsonify({"ok": False, "error": "jeton_portail_absent"}), 401
+    try:
+        d = asker_pont.referentiel(jeton)
+    except (asker_pont.AskerIndisponible, asker_pont.AskerErreur) as exc:
+        return _refus_asker(exc)
+    return jsonify({"ok": True, "sites": d.get("sites") or [], "postes": d.get("postes") or [],
+                    "lieux": d.get("lieux") or []})
+
+
+@formation_admin_bp.post("/api/formation/admin/asker/synchroniser")
+@_role_required("admin")
+def api_asker_synchroniser():
+    """Synchronise les creneaux complets (ou `creneau_id`) avec Asker ; rapport par creneau."""
+    from formation import asker_pont
+    if not asker_pont.configure():
+        return _refus_asker(asker_pont.AskerNonConfigure())
+    jeton = _jeton_portail()
+    if not jeton:
+        return jsonify({"ok": False, "error": "jeton_portail_absent"}), 401
+    creneau_id = _json().get("creneau_id")
+    if creneau_id is not None and not isinstance(creneau_id, str):
+        return jsonify({"ok": False, "error": "creneau_inconnu"}), 400
+    db = store.get_db()
+    try:
+        rapport = laissez_passer.synchroniser(db, jeton, _auteur(), creneau_id=creneau_id or None)
+    except ValueError as exc:
+        return jsonify({"ok": False, "error": str(exc)}), 400
+    except asker_pont.AskerNonConfigure as exc:
+        return _refus_asker(exc)
+    return jsonify(_serial({"ok": True, "creneaux": rapport, "resume": laissez_passer.resume(db)}))
+
+
+@formation_admin_bp.post("/api/formation/admin/asker/actualiser")
+@_role_required("admin")
+def api_asker_actualiser():
+    from formation import asker_pont
+    db = store.get_db()
+    try:
+        res = laissez_passer.actualiser(db)
+    except (asker_pont.AskerNonConfigure, asker_pont.AskerIndisponible, asker_pont.AskerErreur) as exc:
+        return _refus_asker(exc)
+    store.journal(db, "asker_actualisation", _auteur(), **res)
+    return jsonify(_serial(dict(res, ok=True, resume=laissez_passer.resume(db),
+                                alertes=laissez_passer.alertes(db))))
+
+
+@formation_admin_bp.post("/api/formation/admin/asker/alerte/<alerte_id>/traiter")
+@_role_required("admin")
+def api_asker_alerte_traiter(alerte_id):
+    if not laissez_passer.traiter_alerte(store.get_db(), alerte_id, _auteur()):
+        return jsonify({"ok": False, "error": "alerte_introuvable"}), 404
+    return jsonify({"ok": True})

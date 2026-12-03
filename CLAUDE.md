@@ -94,6 +94,8 @@ Pas de tests automatisés ni de linter configurés.
 | `COCKPIT_CAMERA_KEY` | Cle maitre (32 octets base64) des mots de passe cameras chiffres (`camera_secrets.py`). Variable utilisateur du compte de Cockpit | — (identifiants et pilotage cameras indisponibles) |
 | `COCKPIT_PONT_URL_BIBLER` | URL interne de Bibler pour le pont postes / consignes (`bibler_pont.py`) | — (fonctionnalite masquee, relais en 503 `bibler_non_configure`) |
 | `COCKPIT_PONT_SECRET_BIBLER` | Secret HS256 du jeton de service vers Bibler, 32 caracteres min., meme valeur que `BIBLER_PONT_SECRET_COCKPIT` cote Bibler (cote Bibler aussi `BIBLER_PONT_IPS_COCKPIT` : IP de Cockpit admises) | — (relais en 503) |
+| `COCKPIT_PONT_URL_ASKER` | URL locale d'Asker pour les laissez-passer des convoques a la selection PC Organisation (`formation/asker_pont.py`, contrat `docs/integrations/asker-formation.md`) | `http://127.0.0.1:4007` |
+| `COCKPIT_PONT_SECRET_ASKER` | Secret `X-Cockpit-Cle` du pont Asker, 32 caracteres min., meme valeur que `ASKER_PONT_SECRET_COCKPIT` cote Asker ; le jeton portail de l'admin est relaye en `Authorization: Bearer` | — (interface Asker masquee, relais en 503 `asker_non_configure`) |
 | `ALFRED_HEALTH_URL` | Sonde de santé du wrapper | dérivée d'`ALFRED_ASK_URL` (`/alfred/health`) |
 | `BALISES_INGEST_SECRET` | Secret HMAC partagé avec le récepteur Teltonika (`/api/balises/ingest`, `/api/balises/whitelist`), 32 caractères min. Aussi dans l'environnement du service `BalisesRecepteur` | — (ingestion refusée, 503) |
 | `BALISES_INGEST_ALLOWED_IPS` | IP sources admises sur l'ingestion des balises | `127.0.0.1,::1` |

@@ -48,6 +48,21 @@
 
         <!-- Candidats -->
         <section class="fa-panel" data-panel="candidats">
+          <div id="fa-asker-alertes"></div>
+          <div class="fa-card" id="fa-asker" hidden>
+            <div class="fa-card-h">
+              <h2>Laissez-passer Asker</h2>
+              <div class="fa-inline">
+                <button class="fa-btn fa-primary" id="fa-asker-sync"><span class="material-symbols-outlined">sync</span> Synchroniser tout</button>
+                <select id="fa-asker-creneau" aria-label="Créneau à synchroniser"></select>
+                <button class="fa-btn" id="fa-asker-sync-un"><span class="material-symbols-outlined">sync</span> Synchroniser ce créneau</button>
+                <button class="fa-btn" id="fa-asker-actualiser"><span class="material-symbols-outlined">refresh</span> Actualiser</button>
+              </div>
+            </div>
+            <p class="fa-muted">Chaque créneau complet (date, heures, site et poste d'entrée : onglet Réglages) devient une visite Asker avec ses convoqués (vrais candidats, hors validés d'office) : laissez-passer, plan et QR code sur la page <code>/v</code>, lien envoyé par la convocation (<code>{lien_convocation}</code>). Asker n'envoie aucun e-mail. Un candidat qui n'est plus convoqué sur le créneau est retiré de la visite. Les états (confirmé, arrivé, désisté) sont relus toutes les 3 minutes.</p>
+            <div id="fa-asker-resume"></div>
+            <div id="fa-asker-rapport"></div>
+          </div>
           <div class="fa-card">
             <div class="fa-card-h">
               <h2>Import de l'export Forms</h2>
@@ -120,6 +135,18 @@
                 <option value="non_retenu">Non retenu</option>
                 <option value="dispense">Validé d'office</option>
               </select>
+              <select id="fa-f-lp" aria-label="Laissez-passer">
+                <option value="">Tous les laissez-passer</option>
+                <option value="aucun">Sans laissez-passer</option>
+                <option value="envoye">Envoyé</option>
+                <option value="confirme">Confirmé</option>
+                <option value="arrive">Arrivé</option>
+                <option value="desiste">Désisté</option>
+                <option value="retire">Retiré</option>
+                <option value="a_valider">À valider dans Asker</option>
+                <option value="refoule">Refoulé</option>
+                <option value="absent">Absent</option>
+              </select>
               <input type="search" id="fa-f-q" placeholder="Nom, prénom, e-mail, id Forms" autocomplete="off">
               <label class="fa-check"><input type="checkbox" id="fa-f-fictifs"> Afficher les fictifs</label>
               <span class="fa-spacer"></span>
@@ -151,6 +178,7 @@
             <p class="fa-muted">Le type choisi porte le gabarit, l'aperçu, l'essai, le comptage et l'envoi ci-dessous. Jamais deux e-mails du même type à un candidat ; fictifs et validés d'office exclus.</p>
             <div class="fa-kpis" id="fa-effectifs"></div>
             <div id="fa-sans-creneau"></div>
+            <div id="fa-sans-lp"></div>
           </div>
           <div class="fa-grid2">
             <div class="fa-card">
@@ -266,10 +294,11 @@
                 <button class="fa-btn fa-primary" id="fa-cr-enregistrer"><span class="material-symbols-outlined">save</span> Enregistrer les créneaux</button>
               </div>
             </div>
-            <p class="fa-muted">Le libellé est écrit tel quel dans la convocation (<code>{creneau}</code>), par exemple « samedi 12 décembre 2026 à 9 h 00 ». Un créneau attribué à un candidat ne peut pas être supprimé. Dépasser les places est permis, mais signalé. « Réserve » : nombre de candidats de la liste complémentaire rattachés au créneau, à appeler en cas de désistement (6 par défaut). « Correspond au vœu » sert à la répartition automatique : sans choix, le vœu est déduit du libellé (jour et heure, ou mois de janvier).</p>
+            <p class="fa-muted">Le libellé est écrit tel quel dans la convocation (<code>{creneau}</code>), par exemple « samedi 12 décembre 2026 à 9 h 00 ». Un créneau attribué à un candidat ne peut pas être supprimé. Dépasser les places est permis, mais signalé. « Réserve » : nombre de candidats de la liste complémentaire rattachés au créneau, à appeler en cas de désistement (6 par défaut). « Correspond au vœu » sert à la répartition automatique : sans choix, le vœu est déduit du libellé (jour et heure, ou mois de janvier). Date et heures : horaires du laissez-passer Asker (pré-remplis depuis le libellé quand c'est possible) ; sous chaque créneau, le site, le ou les postes d'entrée, le lieu de rendez-vous et le parking choisis dans Asker.</p>
+            <p class="fa-muted" id="fa-cr-asker-info" hidden></p>
             <div class="fa-table-wrap fa-cr-wrap">
               <table class="fa-table fa-cr-table">
-                <thead><tr><th>Libellé (texte de l'e-mail)</th><th>Correspond au vœu</th><th class="fa-num">Places</th><th class="fa-num">Attribués / places</th><th class="fa-num">Réserve</th><th class="fa-num">Réserve attribuée</th><th></th></tr></thead>
+                <thead><tr><th>Libellé (texte de l'e-mail)</th><th>Date</th><th>De</th><th>À</th><th>Correspond au vœu</th><th class="fa-num">Places</th><th class="fa-num">Attribués / places</th><th class="fa-num">Réserve</th><th class="fa-num">Réserve attribuée</th><th></th></tr></thead>
                 <tbody id="fa-cr-corps"></tbody>
               </table>
             </div>
