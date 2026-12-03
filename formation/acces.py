@@ -191,6 +191,14 @@ def etat_fenetre(reglages, now):
     return "ouvert"
 
 
+def fenetre_candidat(reglages, candidat, now):
+    """Fenetre vue par un candidat : un compte test de l'equipe (fictif en essais
+    illimites) trouve le test toujours ouvert, avant comme apres la campagne."""
+    if candidat and candidat.get("fictif") is True and candidat.get("essais_illimites") is True:
+        return "ouvert"
+    return etat_fenetre(reglages, now)
+
+
 def poser_cookie(reponse, jeton):
     reponse.set_cookie(COOKIE, jeton, max_age=int(DUREE_JETON.total_seconds()),
                        path=COOKIE_PATH, httponly=True, secure=not est_dev(), samesite="Lax")

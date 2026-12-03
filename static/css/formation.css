@@ -358,3 +358,6 @@ body::after{content:"";position:fixed;right:0;bottom:0;z-index:-1;pointer-events
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 /* Titre d'ecran focalise par programme (annonce aux lecteurs d'ecran) : jamais de cadre */
 h2[tabindex="-1"]:focus,h2[tabindex="-1"]:focus-visible{outline:none;box-shadow:none}
+/* Accueil hors fenetre : connexion repliee, reservee aux comptes test de l'equipe */
+.compte-test{margin:8px 0 12px}
+.compte-test summary{cursor:pointer;color:var(--muted, #6b7280);font-size:.85rem;margin-bottom:8px}

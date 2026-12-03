@@ -207,8 +207,6 @@
 .fa-cr-table th{cursor:default}
 .fa-cr-table input{font:inherit;font-size:13px;padding:6px 9px;border:1px solid var(--line);border-radius:var(--radius-sm);background:#fff;width:100%;box-sizing:border-box}
 .fa-cr-table input:focus{outline:none;border-color:var(--brand);box-shadow:var(--focus-ring)}
-.fa-cr-table td.fa-cr-places{width:110px}
-.fa-cr-table td.fa-cr-lib{min-width:280px}
 .fa-cible-fixe{font-size:13px;font-weight:600;color:var(--text)}
 .fa-cible-fixe[hidden]{display:none}
 .fa-confirm{background:var(--warning-light);border:1px solid var(--warning);border-radius:var(--radius-sm);padding:10px 12px;margin:10px 0}
@@ -216,7 +214,6 @@
 /* Voeux de creneau, repartition automatique */
 .fa-cr-table select{font:inherit;font-size:13px;padding:6px 9px;border:1px solid var(--line);border-radius:var(--radius-sm);background:#fff;width:100%;box-sizing:border-box}
 .fa-cr-table select:focus{outline:none;border-color:var(--brand);box-shadow:var(--focus-ring)}
-.fa-cr-table td.fa-cr-voeu{min-width:240px}
 .fa-rep-wrap{max-height:none;margin:8px 0}
 .fa-rep-table tbody tr{cursor:default}
 .fa-rep-table tbody tr:hover{background:none}
@@ -230,11 +227,26 @@
 .fa-lp-a_valider{background:#fdf1de;color:#9a5b00}
 .fa-alerte-lp{display:flex;align-items:center;gap:10px;padding:10px 14px;margin:0 0 8px;border-radius:var(--radius-md);background:var(--warning-light);border:1px solid var(--warning);color:#92400e}
 .fa-alerte-lp span.fa-alerte-t{flex:1}
-.fa-cr-table tr.fa-cr-asker td{border-top:none;padding-top:0}
-.fa-cr-asker-g{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:8px;align-items:end}
-.fa-cr-asker-g label{display:flex;flex-direction:column;gap:3px;font-size:12px;color:var(--muted)}
-.fa-cr-table select[multiple]{min-height:64px}
-.fa-cr-table td.fa-cr-heure{width:110px}
-.fa-cr-table td.fa-cr-date{width:150px}
+/* Creneaux : ligne principale compacte + bandeau Asker discret dessous, lus comme un seul bloc */
+.fa-cr-table td{padding:6px 6px}
+.fa-cr-table td.fa-cr-lib{min-width:220px}
+.fa-cr-table td.fa-cr-date{width:140px}
+.fa-cr-table td.fa-cr-heure{width:100px}
+.fa-cr-table td.fa-cr-voeu{min-width:190px}
+.fa-cr-table td.fa-cr-places{width:72px}
+.fa-cr-table tr.fa-cr-main td{border-bottom:none;padding-bottom:4px}
+.fa-cr-table tr.fa-cr-asker td{padding:0 6px 8px;white-space:normal}
+.fa-cr-asker-g{display:flex;flex-wrap:wrap;align-items:center;gap:6px 14px;background:#f6f8fb;border:1px solid var(--line);
+  border-radius:var(--radius-sm);padding:6px 10px}
+.fa-cr-asker-t{display:inline-flex;align-items:center;gap:4px;font-size:12px;font-weight:600;color:var(--brand)}
+.fa-cr-asker-t .material-symbols-outlined{font-size:16px}
+.fa-cr-asker-g label,.fa-cr-champ{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--muted);min-width:0}
+.fa-cr-asker-g label > span,.fa-cr-champ > span{white-space:nowrap}
+.fa-cr-table .fa-cr-asker-g select{width:auto;max-width:220px;padding:4px 8px;font-size:12px}
+.fa-cr-postes{display:flex;flex-wrap:wrap;gap:4px 10px;align-items:center}
+.fa-cr-poste{display:inline-flex;align-items:center;gap:4px;font-size:12px;color:var(--text);white-space:nowrap;cursor:pointer}
+.fa-cr-table .fa-cr-poste input{width:auto;padding:0;margin:0}
+.fa-btn-sm{padding:4px 10px;font-size:12px;white-space:nowrap;margin-left:auto}
+.fa-btn-sm .material-symbols-outlined{font-size:16px}
 .fa-lien-lp{word-break:break-all;font-size:12px}
 .fa-card[hidden],.fa-muted[hidden]{display:none}

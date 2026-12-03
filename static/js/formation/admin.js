@@ -1732,11 +1732,11 @@
   }
 
   // Ligne « lieux Asker » sous un creneau : site, poste(s) d'entree, lieu de rendez-vous, parking
-  function ligneAsker(cr) {
+  function ligneAsker(cr, premier) {
     var r = referentiel;
     var a = cr.asker || {site_id: null, poste_ids: [], lieu_id: null, parking_cle: null};
     var selS = el("select", {"aria-label": "Site Asker"});
-    var selP = el("select", {"aria-label": "Postes d'entrée Asker", multiple: true, size: "3"});
+    var selP = el("div", {"class": "fa-cr-postes", role: "group", "aria-label": "Postes d'entrée Asker"});
     var selL = el("select", {"aria-label": "Lieu de rendez-vous Asker"});
     var selK = el("select", {"aria-label": "Parking Asker"});
     function lieu() { return (r.lieux || []).filter(function (x) { return x.id === a.lieu_id; })[0]; }
@@ -1744,17 +1744,20 @@
       optionsSelect(selS, (r.sites || []).map(function (x) { return {v: x.id, t: x.nom}; }), a.site_id, "Choisir un site...");
       vider(selP);
       var postes = (r.postes || []).filter(function (x) { return x.siteId === a.site_id; });
-      postes.forEach(function (x) {
-        var o = el("option", {value: x.id, text: x.nom + (x.parDefaut ? " (par défaut)" : "")});
-        o.selected = a.poste_ids.indexOf(x.id) >= 0;
-        selP.appendChild(o);
-      });
+      var choix = postes.map(function (x) { return {v: x.id, t: x.nom + (x.parDefaut ? " (par défaut)" : "")}; });
       a.poste_ids.forEach(function (id) {
-        if (!postes.some(function (x) { return x.id === id; })) {
-          var o = el("option", {value: id, text: "(inconnu dans Asker : " + id + ")"});
-          o.selected = true;
-          selP.appendChild(o);
-        }
+        if (!postes.some(function (x) { return x.id === id; })) choix.push({v: id, t: "(inconnu dans Asker : " + id + ")"});
+      });
+      if (!choix.length) selP.appendChild(el("span", {"class": "fa-muted", text: a.site_id ? "Aucun poste" : "Choisir d'abord le site"}));
+      choix.forEach(function (x) {
+        var cb = el("input", {type: "checkbox", value: x.v});
+        cb.checked = a.poste_ids.indexOf(x.v) >= 0;
+        cb.addEventListener("change", function () {
+          a.poste_ids = Array.prototype.filter.call(selP.querySelectorAll("input"), function (c) { return c.checked; })
+            .map(function (c) { return c.value; });
+          maj();
+        });
+        selP.appendChild(el("label", {"class": "fa-cr-poste"}, [cb, x.t]));
       });
       optionsSelect(selL, (r.lieux || []).filter(function (x) { return x.siteId === a.site_id; })
         .map(function (x) { return {v: x.id, t: x.nom}; }), a.lieu_id, "Aucun lieu de rendez-vous");
@@ -1769,10 +1772,6 @@
       a.lieu_id = null; a.parking_cle = null;
       maj(); remplir();
     });
-    selP.addEventListener("change", function () {
-      a.poste_ids = Array.prototype.filter.call(selP.options, function (o) { return o.selected; }).map(function (o) { return o.value; });
-      maj();
-    });
     selL.addEventListener("change", function () {
       a.lieu_id = selL.value || null;
       var l = lieu();
@@ -1781,14 +1780,19 @@
     });
     selK.addEventListener("change", function () { a.parking_cle = selK.value || null; maj(); });
     remplir();
-    var tous = el("button", {"class": "fa-btn", type: "button", onclick: function () {
+    // un seul bouton de recopie, sur le premier creneau (le meme sur chaque ligne alourdissait tout)
+    var tous = premier && creneauxEdit.length > 1 ? el("button", {"class": "fa-btn fa-btn-sm", type: "button",
+      title: "Recopier le site, les postes, le lieu et le parking de ce créneau sur tous les autres", onclick: function () {
       creneauxEdit.forEach(function (x) { x.asker = copieAsker(a); });
       dessinerCreneaux();
-      toast("success", "Lieux appliqués à tous les créneaux : enregistrez les créneaux.");
-    }}, [icone("content_copy"), "Appliquer ces lieux à tous les créneaux"]);
+      toast("success", "Lieux recopiés sur tous les créneaux : enregistrez les créneaux.");
+    }}, [icone("content_copy"), "Recopier sur tous"]) : null;
     return el("tr", {"class": "fa-cr-asker"}, [el("td", {colspan: "10"}, [el("div", {"class": "fa-cr-asker-g"}, [
-      el("label", null, ["Site (Asker)", selS]), el("label", null, ["Poste(s) d'entrée", selP]),
-      el("label", null, ["Lieu de rendez-vous", selL]), el("label", null, ["Parking", selK]), tous])])]);
+      el("span", {"class": "fa-cr-asker-t"}, [icone("badge"), "Asker"]),
+      el("label", null, [el("span", {text: "Site"}), selS]),
+      el("div", {"class": "fa-cr-champ"}, [el("span", {text: "Postes"}), selP]),
+      el("label", null, [el("span", {text: "Lieu"}), selL]),
+      el("label", null, [el("span", {text: "Parking"}), selK]), tous])])]);
   }
 
   function dessinerCreneaux() {
@@ -1852,12 +1856,12 @@
       var sup = el("button", {"class": "fa-icon-btn", type: "button", "aria-label": "Supprimer le créneau",
         title: utilise ? "Attribué à " + pluriel(utilise, "candidat") + " : suppression impossible" : "Supprimer",
         disabled: utilise > 0, onclick: function () { creneauxEdit.splice(i, 1); dessinerCreneaux(); }}, [icone("delete")]);
-      tb.appendChild(el("tr", null, [el("td", {"class": "fa-cr-lib"}, [lib]), el("td", {"class": "fa-cr-date"}, [du]),
+      tb.appendChild(el("tr", {"class": askerActif() ? "fa-cr-main" : null}, [el("td", {"class": "fa-cr-lib"}, [lib]), el("td", {"class": "fa-cr-date"}, [du]),
         el("td", {"class": "fa-cr-heure"}, [de]), el("td", {"class": "fa-cr-heure"}, [a]),
         el("td", {"class": "fa-cr-voeu"}, [selV]),
         el("td", {"class": "fa-cr-places"}, [pl]), occ, el("td", {"class": "fa-cr-places"}, [rs]), occR,
         el("td", null, [sup])]));
-      if (askerActif()) tb.appendChild(ligneAsker(cr));
+      if (askerActif()) tb.appendChild(ligneAsker(cr, i === 0));
     });
   }
 

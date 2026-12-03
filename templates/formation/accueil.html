@@ -41,7 +41,8 @@
     commencé, vous pouvez vous reconnecter ci-dessous.</p></div>
     {% endif %}
 
-    {% if fenetre in ("ouvert", "apres") %}
+    {% set ferme = fenetre not in ("ouvert", "apres") %}
+    {% if not ferme %}
     <div class="rules">
       <h3>À savoir avant de vous connecter</h3>
       <ul>
@@ -58,18 +59,20 @@
 
     <p class="etroit avis">Ce test se passe sur un ordinateur ou une tablette en mode paysage. Revenez depuis
     un ordinateur : vos identifiants restent valables.</p>
+    {% endif %}
 
+    {% if ferme %}<details class="compte-test"><summary>Compte test de l'équipe</summary>{% endif %}
     <form id="formation-connexion" autocomplete="on" novalidate>
       <label>Adresse e-mail utilisée dans le questionnaire
         <input type="email" name="email" required autocomplete="email" spellcheck="false"></label>
       <label>4 derniers chiffres de votre téléphone mobile
         <input type="text" name="tel4" required inputmode="numeric" pattern="[0-9]{4}" maxlength="4"
           autocomplete="off"></label>
-      <div class="row"><button class="btn big" type="submit"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4"/><path d="m10 17 5-5-5-5"/><path d="M15 12H3"/></svg><span>{% if fenetre == "ouvert" %}Accéder au test{% else %}Me reconnecter{% endif %}</span></button></div>
+      <div class="row"><button class="btn big" type="submit"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4"/><path d="m10 17 5-5-5-5"/><path d="M15 12H3"/></svg><span>{% if fenetre == "ouvert" or ferme %}Accéder au test{% else %}Me reconnecter{% endif %}</span></button></div>
       <p id="formation-message" class="erreur" role="alert"></p>
       <p class="aide">Un problème pour vous identifier ? Répondez à l'e-mail d'invitation en indiquant votre numéro de mobile.</p>
     </form>
-    {% endif %}
+    {% if ferme %}</details>{% endif %}
 
     {% if contact_rgpd %}
     <section id="formation-rgpd" class="rgpd">

@@ -464,6 +464,29 @@ def test_non_configure_tant_que_reply_to_vide(app, db):
     assert r.get_json() == {"ok": False, "fenetre": "non_configure"}
 
 
+def test_compte_test_jamais_ferme(app, db):
+    _candidat(db)
+    _illimite(db)
+    for reglage in ({"ouverte": False}, {"ouverte": True, "reply_to": ""}):
+        _fenetre(db, **reglage)
+        db["tentatives"].delete_many({})
+        c = Client(app, ip="10.0.9.%d" % len(reglage))
+        page = c.get("").get_data(as_text=True)
+        assert 'id="formation-connexion"' in page
+        r = c.connexion()
+        assert r.status_code == 200, r.get_json()
+        assert c.get("/api/etat").get_json()["fenetre"] == "ouvert"
+        assert c.post("/api/commencer", {"accepte": True}).status_code == 200
+    # avant l'ouverture : connexion repliee sous « Compte test de l'equipe »
+    page = Client(app, ip="10.0.9.8").get("").get_data(as_text=True)
+    assert "compte-test" in page and 'id="formation-connexion"' in page
+    # un vrai candidat reste refuse hors fenetre
+    db["candidats"].update_many({}, {"$set": {"fictif": False}})
+    db["tentatives"].delete_many({})
+    _fenetre(db, ouverte=False)
+    assert Client(app, ip="10.0.9.9").connexion().status_code == 403
+
+
 def test_accueil_mention_rgpd(app, db):
     page = Client(app).get("").get_data(as_text=True)
     assert 'data-fenetre="ouvert"' in page

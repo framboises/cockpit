@@ -205,7 +205,7 @@ def api_connexion():
     if cand.get("dispense") is True:  # valide d'office (bonne paire) : pas de test
         return _err(403, fenetre="dispense", message=acces.MESSAGE_DISPENSE)
     _rejouer_si_illimite(db, cand, now)
-    fenetre = acces.etat_fenetre(store.reglages(db), now)
+    fenetre = acces.fenetre_candidat(store.reglages(db), cand, now)
     if fenetre != "ouvert" and tentative.active(db, str(cand["_id"])) is None:
         return _err(403, fenetre=fenetre)
     try:
@@ -225,7 +225,7 @@ def api_connexion():
 @api_session
 def api_etat(db, cand, sid, t, now):
     return jsonify({"ok": True, "etat": tentative.etat_client(t),
-                    "fenetre": acces.etat_fenetre(store.reglages(db), now)})
+                    "fenetre": acces.fenetre_candidat(store.reglages(db), cand, now)})
 
 
 @formation_bp.post("/api/commencer")
@@ -235,7 +235,7 @@ def api_commencer(db, cand, sid, t, now):
     if d is None or d.get("accepte") is not True:
         return _err(400, error="accepte")
     r = store.reglages(db)
-    fenetre = acces.etat_fenetre(r, now)
+    fenetre = acces.fenetre_candidat(r, cand, now)
     if fenetre != "ouvert":
         return _err(403, fenetre=fenetre)
     etat = tentative.commencer(db, cand, sid, r.get("coef_amenagement"), now)
