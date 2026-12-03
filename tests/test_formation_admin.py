@@ -18,7 +18,7 @@ from flask_wtf.csrf import CSRFProtect, generate_csrf
 from pymongo import MongoClient
 from pymongo.errors import PyMongoError
 
-from formation import acces, store
+from formation import acces, store, tentative
 
 EN_TETE = (["forms_id", "nom", "prenom", "email", "statut", "debut", "duree_s"]
            + store.EPREUVES + ["global", "score_dossier", "score_final", "amenagement", "reprises", "drapeaux", "valide_d_office",
@@ -373,6 +373,47 @@ def test_valider_d_office_une_liste(env):
     assert env.db["journal_admin"].count_documents({"action": {"$in": ["dispense_lot", "dispense"]}}) == 3
     assert _post(env.client, "/api/formation/admin/candidats/dispense", {"emails": "  "}).status_code == 400
     assert env.client.post("/api/formation/admin/candidats/dispense", json={"emails": "a@x.fr"}).status_code == 400
+
+
+def test_comptes_test_ajout_liste_suppression(env):
+    vrai = _cand(env.db, "vrai@x.fr")
+    url = "/api/formation/admin/comptes-test"
+    assert env.client.post(url, json={"email": "t@x.fr", "tel": "0611223344"}).status_code == 400  # CSRF
+    assert _post(env.client, url, {"email": "pas-une-adresse", "tel": "0611223344"}).get_json()["error"] == "adresse_invalide"
+    assert _post(env.client, url, {"email": "t@x.fr", "tel": "12"}).get_json()["error"] == "mobile_invalide"
+    r = _post(env.client, url, {"email": "VRAI@x.fr", "tel": "0611223344"})
+    assert r.status_code == 409 and r.get_json()["error"] == "email_candidat"
+    assert env.db["candidats"].find_one({"_id": ObjectId(vrai)})["fictif"] is False  # intact
+    r = _post(env.client, url, {"prenom": " Ludo ", "email": " T@X.fr ", "tel": "+33 6 11 22 33 44", "amenagement": True})
+    assert r.status_code == 200
+    d = r.get_json()
+    assert d["cree"] is True and d["email"] == "t@x.fr" and d["tel4"] == "3344"
+    c = env.db["candidats"].find_one({"email": "t@x.fr"})
+    assert (c["fictif"], c["essais_illimites"], c["tel"], c["prenom"], c["nom"], c["amenagement"]) == (
+        True, True, "0611223344", "Ludo", "Test", True)
+    # identification immediate, essais illimites
+    assert acces.essayer(env.db, "t@x.fr", "3344", "10.4.4.4", datetime.now(timezone.utc))[0] == "ok"
+    assert tentative.peut_sauter(c)
+    # meme adresse : mise a jour, pas de doublon
+    r = _post(env.client, url, {"email": "t@x.fr", "tel": "0699887766"})
+    assert r.get_json()["cree"] is False and env.db["candidats"].count_documents({"email": "t@x.fr"}) == 1
+    liste = env.client.get(url).get_json()["comptes"]
+    assert [(x["email"], x["tel4"], x["statut"]) for x in liste] == [("t@x.fr", "7766", "non_commence")]
+    # hors campagne, hors liste par defaut
+    from formation import mailer
+    assert mailer.compter(env.db, "non_invites") == 1
+    emails = [l["email"] for l in env.client.get("/api/formation/admin/candidats").get_json()["candidats"]]
+    assert emails == ["vrai@x.fr"]
+    # suppression : jamais un vrai candidat
+    assert _post(env.client, "/api/formation/admin/compte-test/%s/supprimer" % vrai).status_code == 404
+    assert env.db["candidats"].count_documents({"_id": ObjectId(vrai)}) == 1
+    _tentative(env.db, d["id"])
+    r = _post(env.client, "/api/formation/admin/compte-test/%s/supprimer" % d["id"])
+    assert r.get_json() == {"ok": True, "tentatives": 1}
+    assert env.db["candidats"].count_documents({"email": "t@x.fr"}) == 0
+    assert env.db["tentatives"].count_documents({"candidat_id": d["id"]}) == 0
+    assert env.client.get(url).get_json()["comptes"] == []
+    assert env.db["journal_admin"].count_documents({"action": {"$in": ["compte_test", "compte_test_supprime"]}}) == 3
 
 
 # --- Statistiques et exports --------------------------------------------------------

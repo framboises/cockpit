@@ -57,7 +57,11 @@
     asker_invalide: "Créneaux : lieux Asker invalides (rechargez la page).",
     jeton_portail_absent: "Session portail introuvable : reconnectez-vous au portail pour parler à Asker.",
     alerte_introuvable: "Alerte introuvable : rechargez la page.",
-    laissez_passer_inconnu: "Filtre de laissez-passer inconnu."
+    laissez_passer_inconnu: "Filtre de laissez-passer inconnu.",
+    mobile_invalide: "Mobile invalide : 10 chiffres commençant par 0 (ou +33).",
+    email_candidat: "Cette adresse est celle d'un vrai candidat : choisissez-en une autre pour le compte test.",
+    compte_test_introuvable: "Compte test introuvable : rechargez la page.",
+    amenagement_invalide: "Requête invalide."
   };
   // Laissez-passer Asker (laissez_passer.LIBELLES)
   var LP = {envoye: "Envoyé", confirme: "Confirmé", arrive: "Arrivé", desiste: "Désisté", retire: "Retiré",
@@ -227,7 +231,7 @@
       p.hidden = p.getAttribute("data-panel") !== nom;
     });
     try { history.replaceState(null, "", "#" + nom); } catch (e) { /* sans effet */ }
-    if (nom === "candidats") { chargerCandidats(); chargerAsker(); }
+    if (nom === "candidats") { chargerCandidats(); chargerAsker(); chargerComptesTest(); }
     if (nom === "campagne") { chargerGabarit(); chargerEtat(); }
     if (nom === "resultats") chargerStats();
     if (nom === "reglages") chargerReglages();
@@ -943,6 +947,61 @@
         : pluriel(r.maj, "laissez-passer") + " mis à jour.");
       chargerAsker();
       chargerCandidats();
+    });
+  }
+
+  // --- Comptes test --------------------------------------------------------------------------
+
+  function chargerComptesTest() {
+    api("GET", "/comptes-test").then(function (d) {
+      var z = vider($("fa-ct-liste"));
+      if (!d.ok) { z.appendChild(el("p", {"class": "fa-muted", text: message(d)})); return; }
+      if (!d.comptes.length) { z.appendChild(el("p", {"class": "fa-muted", text: "Aucun compte test."})); return; }
+      z.appendChild(el("table", {"class": "fa-ct-table"}, [
+        el("thead", null, [el("tr", null, ["Nom", "E-mail", "Mobile", "Identifiant", "Aménagement", "Test", ""].map(function (t) {
+          return el("th", {text: t}); }))]),
+        el("tbody", null, d.comptes.map(function (c) {
+          return el("tr", null, [
+            el("td", {text: (c.prenom + " " + c.nom).trim()}),
+            el("td", {text: c.email}),
+            el("td", {text: c.tel || ""}),
+            el("td", {text: c.tel4 ? "e-mail + " + c.tel4 : ""}),
+            el("td", {text: c.amenagement ? "Oui" : "Non"}),
+            el("td", null, [pill(c.statut)]),
+            el("td", null, [el("button", {"class": "fa-btn", type: "button", title: "Supprimer ce compte test",
+              onclick: function () { supprimerCompteTest(c); }}, [icone("delete"), " Supprimer"])])]);
+        }))]));
+    });
+  }
+
+  function ajouterCompteTest(e) {
+    e.preventDefault();
+    var corps = {prenom: $("fa-ct-prenom").value, nom: $("fa-ct-nom").value, email: $("fa-ct-email").value.trim(),
+                 tel: $("fa-ct-tel").value, amenagement: $("fa-ct-amen").checked};
+    var b = $("fa-ct-go");
+    b.disabled = true;
+    api("POST", "/comptes-test", corps).then(function (r) {
+      b.disabled = false;
+      if (!r.ok) { toast("error", message(r)); return; }
+      toast("success", (r.cree ? "Compte test ajouté" : "Compte test mis à jour") + " : " + r.email + " + " + r.tel4 + ".");
+      ["fa-ct-prenom", "fa-ct-nom", "fa-ct-email", "fa-ct-tel"].forEach(function (i) { $(i).value = ""; });
+      $("fa-ct-amen").checked = false;
+      chargerComptesTest();
+      if ($("fa-f-fictifs").checked) chargerCandidats();
+    });
+  }
+
+  function supprimerCompteTest(c) {
+    modale("Supprimer le compte test",
+      el("p", {text: "Supprimer " + c.email + " avec ses tentatives et ses envois ? Cette suppression est définitive."}),
+      "Supprimer", "fa-danger").then(function (ok) {
+      if (!ok) return;
+      api("POST", "/compte-test/" + encodeURIComponent(c.id) + "/supprimer", {}).then(function (r) {
+        if (!r.ok) { toast("error", message(r)); return; }
+        toast("success", "Compte test supprimé.");
+        chargerComptesTest();
+        if ($("fa-f-fictifs").checked) chargerCandidats();
+      });
     });
   }
 
@@ -1880,6 +1939,7 @@
       if ($("fa-asker-creneau").value) synchroniserAsker($("fa-asker-creneau").value); });
     $("fa-asker-actualiser").addEventListener("click", actualiserAsker);
     $("fa-disp-go").addEventListener("click", validerDOffice);
+    $("fa-ct-form").addEventListener("submit", ajouterCompteTest);
     $("fa-s-apercu").addEventListener("click", apercuSeuils);
     $("fa-s-appliquer").addEventListener("click", appliquerSeuils);
     ["fa-s-initiale", "fa-s-comp"].forEach(function (i) {

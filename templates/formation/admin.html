@@ -79,6 +79,20 @@
             <div id="fa-import-rapport"></div>
           </div>
 
+          <div class="fa-card">
+            <h2>Comptes test</h2>
+            <p class="fa-muted">Pour essayer le test sur <code>/test-pc-organisation</code> : identification par l'e-mail et les 4 derniers chiffres du mobile. Essais illimités (le test repart à zéro à chaque connexion) et bouton « Passer cette épreuve ». Un compte test ne reçoit aucun e-mail de campagne et n'apparaît ni dans les statistiques, ni dans les exports, ni dans la répartition ou les laissez-passer. Jamais sur l'adresse d'un vrai candidat ; même adresse qu'un compte test existant : il est mis à jour.</p>
+            <form id="fa-ct-form" class="fa-ct-form">
+              <label class="fa-field">Prénom<input type="text" id="fa-ct-prenom" maxlength="60" placeholder="Compte" autocomplete="off"></label>
+              <label class="fa-field">Nom<input type="text" id="fa-ct-nom" maxlength="60" placeholder="Test" autocomplete="off"></label>
+              <label class="fa-field">E-mail<input type="email" id="fa-ct-email" maxlength="200" required autocomplete="off" placeholder="prenom.nom@exemple.fr"></label>
+              <label class="fa-field">Mobile<input type="tel" id="fa-ct-tel" maxlength="40" required autocomplete="off" placeholder="06 12 34 56 78"></label>
+              <label class="fa-check fa-ct-amen"><input type="checkbox" id="fa-ct-amen"> Aménagement de temps</label>
+              <button type="submit" class="fa-btn fa-primary" id="fa-ct-go"><span class="material-symbols-outlined">person_add</span> Ajouter</button>
+            </form>
+            <div id="fa-ct-liste"></div>
+          </div>
+
           <div class="fa-grid2">
             <div class="fa-card">
               <h2>Valider d'office (dispense du test, direct en formation)</h2>

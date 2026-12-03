@@ -648,6 +648,86 @@ def api_debloquer(candidat_id):
     return jsonify({"ok": True, "supprimes": n})
 
 
+# --- Comptes test (candidats fictifs en essais illimites, saisis a la main) -------------
+
+def _texte_court(v, n=60):
+    s = re.sub(r"\s+", " ", str(v or "")).strip()
+    return s[:n]
+
+
+@formation_admin_bp.get("/api/formation/admin/comptes-test")
+@_role_required("admin")
+def api_comptes_test():
+    db = store.get_db()
+    out = []
+    for c in db["candidats"].find({"campagne": store.CAMPAGNE, "fictif": True}).sort([("nom", 1), ("prenom", 1)]):
+        cid = str(c["_id"])
+        t = db["tentatives"].find_one({"campagne": store.CAMPAGNE, "candidat_id": cid}, {"statut": 1},
+                                      sort=[("debut", -1)])
+        out.append({"id": cid, "prenom": c.get("prenom") or "", "nom": c.get("nom") or "",
+                    "email": c.get("email"), "tel": c.get("tel"), "tel4": c.get("tel4"),
+                    "amenagement": c.get("amenagement") is True,
+                    "essais_illimites": c.get("essais_illimites") is True,
+                    "statut": t["statut"] if t else "non_commence"})
+    return jsonify({"ok": True, "comptes": out})
+
+
+@formation_admin_bp.post("/api/formation/admin/comptes-test")
+@_role_required("admin")
+def api_compte_test_ajouter():
+    """Compte test saisi a la main (e-mail + mobile) : candidat `fictif` en essais
+    illimites (rejoue a chaque connexion, bouton « Passer cette epreuve »), exclu des
+    envois, statistiques, exports, repartition et laissez-passer. Jamais sur l'adresse
+    d'un vrai candidat. Meme adresse qu'un compte test existant : mis a jour."""
+    from formation.normalise import normaliser_email, normaliser_tel
+    d = _json()
+    email = normaliser_email(str(d.get("email") or "")[:200])
+    if not email or not _ADRESSE.fullmatch(email):
+        return jsonify({"ok": False, "error": "adresse_invalide"}), 400
+    tel = normaliser_tel(str(d.get("tel") or "")[:40])
+    if not tel:
+        return jsonify({"ok": False, "error": "mobile_invalide"}), 400
+    amenagement = d.get("amenagement", False)
+    if not isinstance(amenagement, bool):
+        return jsonify({"ok": False, "error": "amenagement_invalide"}), 400
+    prenom = _texte_court(d.get("prenom")) or "Compte"
+    nom = _texte_court(d.get("nom")) or "Test"
+    db = store.get_db()
+    existant = db["candidats"].find_one({"campagne": store.CAMPAGNE, "email": email})
+    if existant is not None and existant.get("fictif") is not True:
+        return jsonify({"ok": False, "error": "email_candidat"}), 409
+    now = _maintenant()
+    champs = {"nom": nom, "prenom": prenom, "tel": tel, "tel4": tel[-4:], "mobile_douteux": False,
+              "amenagement": amenagement, "fictif": True, "essais_illimites": True, "maj_le": now}
+    res = db["candidats"].update_one(
+        {"campagne": store.CAMPAGNE, "email": email},
+        {"$set": champs, "$setOnInsert": {"importe_le": now, "forms_id": None, "forms_repondu_le": now}},
+        upsert=True)
+    cree = res.upserted_id is not None
+    cid = str(res.upserted_id) if cree else str(existant["_id"])
+    store.journal(db, "compte_test", _auteur(), candidat_id=cid, cree=cree, tel4=tel[-4:])
+    return jsonify({"ok": True, "id": cid, "cree": cree, "email": email, "tel4": tel[-4:]})
+
+
+@formation_admin_bp.post("/api/formation/admin/compte-test/<candidat_id>/supprimer")
+@_role_required("admin")
+def api_compte_test_supprimer(candidat_id):
+    """Efface un compte test, ses tentatives, envois et essais de connexion. Refuse
+    (404) sur un vrai candidat : seul un `fictif` est efface."""
+    db = store.get_db()
+    oid = _oid(candidat_id)
+    c = db["candidats"].find_one({"_id": oid, "campagne": store.CAMPAGNE, "fictif": True}) if oid else None
+    if c is None:
+        return jsonify({"ok": False, "error": "compte_test_introuvable"}), 404
+    par_id = {"campagne": store.CAMPAGNE, "candidat_id": candidat_id}
+    n_t = db["tentatives"].delete_many(par_id).deleted_count
+    db["envois"].delete_many(par_id)
+    acces.debloquer(db, c.get("email"))
+    db["candidats"].delete_one({"_id": oid, "fictif": True})
+    store.journal(db, "compte_test_supprime", _auteur(), candidat_id=candidat_id, tentatives=n_t)
+    return jsonify({"ok": True, "tentatives": n_t})
+
+
 # --- Resultats --------------------------------------------------------------------
 
 @formation_admin_bp.get("/api/formation/admin/stats")
