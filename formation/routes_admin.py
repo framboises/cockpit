@@ -648,6 +648,43 @@ def api_debloquer(candidat_id):
     return jsonify({"ok": True, "supprimes": n})
 
 
+# --- Candidat ajoute a la main (hors export Forms) -------------------------------------
+
+@formation_admin_bp.post("/api/formation/admin/candidats/ajouter")
+@_role_required("admin")
+def api_candidat_ajouter():
+    """Vrai candidat saisi a la main (prenom, nom, e-mail, mobile), traite comme un
+    importe : invite par la campagne, decisions, creneaux, exports. `ajout_manuel` :
+    absent des « absents du fichier » d'un reimport. Mobile saisi = `mobile_corrige`
+    (un reimport ne l'ecrase pas). Adresse deja connue : 409, rien ne change."""
+    from formation.normalise import normaliser_email, normaliser_tel
+    d = _json()
+    prenom, nom = _texte_court(d.get("prenom")), _texte_court(d.get("nom"))
+    if not prenom or not nom:
+        return jsonify({"ok": False, "error": "nom_requis"}), 400
+    email = normaliser_email(str(d.get("email") or "")[:200])
+    if not email or not _ADRESSE.fullmatch(email):
+        return jsonify({"ok": False, "error": "adresse_invalide"}), 400
+    tel = normaliser_tel(str(d.get("tel") or "")[:40])
+    if not tel:
+        return jsonify({"ok": False, "error": "mobile_invalide"}), 400
+    db = store.get_db()
+    now = _maintenant()
+    res = db["candidats"].update_one(
+        {"campagne": store.CAMPAGNE, "email": email},
+        {"$setOnInsert": {"nom": nom, "prenom": prenom, "tel": tel, "tel4": tel[-4:], "tel_saisi": tel,
+                          "mobile_douteux": False, "mobile_corrige": True, "forms_id": None,
+                          "forms_repondu_le": None, "voeu1": None, "voeu2": None, "score_dossier": None,
+                          "amenagement": False, "fictif": False, "ajout_manuel": True,
+                          "importe_le": now, "maj_le": now}},
+        upsert=True)
+    if res.upserted_id is None:
+        return jsonify({"ok": False, "error": "email_existe"}), 409
+    cid = str(res.upserted_id)
+    store.journal(db, "candidat_ajoute", _auteur(), candidat_id=cid, tel4=tel[-4:])
+    return jsonify({"ok": True, "id": cid, "email": email, "tel4": tel[-4:]})
+
+
 # --- Comptes test (candidats fictifs en essais illimites, saisis a la main) -------------
 
 def _texte_court(v, n=60):

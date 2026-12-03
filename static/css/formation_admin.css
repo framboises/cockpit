@@ -22,7 +22,8 @@
 .fa-ct-table th{text-align:left;font-weight:600;color:var(--muted);padding:6px 8px;border-bottom:1px solid var(--line)}
 .fa-ct-table td{padding:6px 8px;border-bottom:1px solid var(--line);white-space:nowrap;vertical-align:middle}
 .fa-ct-table td:last-child{text-align:right}
-@media (max-width:900px){.fa-ct-form{grid-template-columns:1fr 1fr}}
+.fa-ac-form{grid-template-columns:repeat(4,minmax(140px,1fr)) auto}
+@media (max-width:900px){.fa-ct-form,.fa-ac-form{grid-template-columns:1fr 1fr}}
 
 /* Boutons */
 .fa-btn{display:inline-flex;align-items:center;gap:6px;padding:7px 12px;border-radius:var(--radius-sm);

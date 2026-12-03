@@ -202,7 +202,8 @@ def importer(db, fichier, auteur, now=None):
 
     presents = set(par_email)
     rapport["absents_du_fichier"] = sorted(
-        d["email"] for d in col.find({"campagne": store.CAMPAGNE, "fictif": {"$ne": True}}, {"email": 1})
+        d["email"] for d in col.find({"campagne": store.CAMPAGNE, "fictif": {"$ne": True}, "ajout_manuel": {"$ne": True}},
+                    {"email": 1})
         if d["email"] not in presents)
 
     db["imports"].insert_one(dict(rapport, campagne=store.CAMPAGNE, auteur=auteur, t=now))

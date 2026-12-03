@@ -61,7 +61,9 @@
     mobile_invalide: "Mobile invalide : 10 chiffres commençant par 0 (ou +33).",
     email_candidat: "Cette adresse est celle d'un vrai candidat : choisissez-en une autre pour le compte test.",
     compte_test_introuvable: "Compte test introuvable : rechargez la page.",
-    amenagement_invalide: "Requête invalide."
+    amenagement_invalide: "Requête invalide.",
+    nom_requis: "Prénom et nom obligatoires.",
+    email_existe: "Cette adresse est déjà dans la base : cherchez le candidat dans la liste."
   };
   // Laissez-passer Asker (laissez_passer.LIBELLES)
   var LP = {envoye: "Envoyé", confirme: "Confirmé", arrive: "Arrivé", desiste: "Désisté", retire: "Retiré",
@@ -946,6 +948,23 @@
       toast(r.desistements ? "warning" : "success", r.desistements ? pluriel(r.desistements, "désistement") + " : voir les alertes en tête de l'onglet."
         : pluriel(r.maj, "laissez-passer") + " mis à jour.");
       chargerAsker();
+      chargerCandidats();
+    });
+  }
+
+  // --- Candidat ajoute a la main -------------------------------------------------------------
+
+  function ajouterCandidat(e) {
+    e.preventDefault();
+    var corps = {prenom: $("fa-ac-prenom").value, nom: $("fa-ac-nom").value, email: $("fa-ac-email").value.trim(),
+                 tel: $("fa-ac-tel").value};
+    var b = $("fa-ac-go");
+    b.disabled = true;
+    api("POST", "/candidats/ajouter", corps).then(function (r) {
+      b.disabled = false;
+      if (!r.ok) { toast("error", message(r)); return; }
+      toast("success", "Candidat ajouté : " + r.email + " + " + r.tel4 + ".");
+      ["fa-ac-prenom", "fa-ac-nom", "fa-ac-email", "fa-ac-tel"].forEach(function (i) { $(i).value = ""; });
       chargerCandidats();
     });
   }
@@ -1944,6 +1963,7 @@
     $("fa-asker-actualiser").addEventListener("click", actualiserAsker);
     $("fa-disp-go").addEventListener("click", validerDOffice);
     $("fa-ct-form").addEventListener("submit", ajouterCompteTest);
+    $("fa-ac-form").addEventListener("submit", ajouterCandidat);
     $("fa-s-apercu").addEventListener("click", apercuSeuils);
     $("fa-s-appliquer").addEventListener("click", appliquerSeuils);
     ["fa-s-initiale", "fa-s-comp"].forEach(function (i) {

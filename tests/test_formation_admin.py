@@ -375,6 +375,32 @@ def test_valider_d_office_une_liste(env):
     assert env.client.post("/api/formation/admin/candidats/dispense", json={"emails": "a@x.fr"}).status_code == 400
 
 
+def test_ajouter_un_candidat_a_la_main(env):
+    url = "/api/formation/admin/candidats/ajouter"
+    ok = {"prenom": " Jean ", "nom": "Dupont", "email": " J.Dupont@X.fr ", "tel": "+33 6 11 22 33 44"}
+    assert env.client.post(url, json=ok).status_code == 400  # CSRF
+    assert _post(env.client, url, dict(ok, nom=" ")).get_json()["error"] == "nom_requis"
+    assert _post(env.client, url, dict(ok, email="x")).get_json()["error"] == "adresse_invalide"
+    assert _post(env.client, url, dict(ok, tel="12")).get_json()["error"] == "mobile_invalide"
+    r = _post(env.client, url, ok)
+    assert r.status_code == 200 and r.get_json()["email"] == "j.dupont@x.fr" and r.get_json()["tel4"] == "3344"
+    c = env.db["candidats"].find_one({"email": "j.dupont@x.fr"})
+    assert (c["prenom"], c["nom"], c["tel"], c["fictif"], c["ajout_manuel"], c["mobile_corrige"]) == (
+        "Jean", "Dupont", "0611223344", False, True, True)
+    r = _post(env.client, url, dict(ok, prenom="Autre"))
+    assert r.status_code == 409 and r.get_json()["error"] == "email_existe"
+    assert env.db["candidats"].find_one({"email": "j.dupont@x.fr"})["prenom"] == "Jean"
+    # vrai candidat : liste, campagne, connexion
+    emails = [l["email"] for l in env.client.get("/api/formation/admin/candidats").get_json()["candidats"]]
+    assert emails == ["j.dupont@x.fr"]
+    from formation import mailer
+    assert mailer.compter(env.db, "non_invites") == 1
+    assert acces.essayer(env.db, "j.dupont@x.fr", "3344", "10.5.5.5", datetime.now(timezone.utc))[0] == "ok"
+    assert env.db["journal_admin"].count_documents({"action": "candidat_ajoute"}) == 1
+    for u in ("export.csv", "export.xlsx", "export/creneaux.xlsx", "stats"):
+        assert env.client.get("/api/formation/admin/" + u).status_code == 200, u
+
+
 def test_comptes_test_ajout_liste_suppression(env):
     vrai = _cand(env.db, "vrai@x.fr")
     url = "/api/formation/admin/comptes-test"

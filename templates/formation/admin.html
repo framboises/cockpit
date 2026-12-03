@@ -80,6 +80,18 @@
           </div>
 
           <div class="fa-card">
+            <h2>Ajouter un candidat</h2>
+            <p class="fa-muted">Candidat hors export Forms : il est traité comme un importé (invitation par la campagne, décision, créneau, exports) et s'identifie avec son e-mail et les 4 derniers chiffres de son mobile. Une adresse déjà connue est refusée. Un réimport ne le signale pas comme absent du fichier et ne change pas son mobile.</p>
+            <form id="fa-ac-form" class="fa-ct-form fa-ac-form">
+              <label class="fa-field">Prénom<input type="text" id="fa-ac-prenom" maxlength="60" required autocomplete="off"></label>
+              <label class="fa-field">Nom<input type="text" id="fa-ac-nom" maxlength="60" required autocomplete="off"></label>
+              <label class="fa-field">E-mail<input type="email" id="fa-ac-email" maxlength="200" required autocomplete="off" placeholder="prenom.nom@exemple.fr"></label>
+              <label class="fa-field">Mobile<input type="tel" id="fa-ac-tel" maxlength="40" required autocomplete="off" placeholder="06 12 34 56 78"></label>
+              <button type="submit" class="fa-btn fa-primary" id="fa-ac-go"><span class="material-symbols-outlined">person_add</span> Ajouter le candidat</button>
+            </form>
+          </div>
+
+          <div class="fa-card">
             <h2>Comptes test</h2>
             <p class="fa-muted">Pour essayer le test sur <code>/test-pc-organisation</code> : identification par l'e-mail et les 4 derniers chiffres du mobile. Essais illimités (le test repart à zéro à chaque connexion) et bouton « Passer cette épreuve ». Un compte test ne reçoit aucun e-mail de campagne et n'apparaît ni dans les statistiques, ni dans les exports, ni dans la répartition ou les laissez-passer. Jamais sur l'adresse d'un vrai candidat ; même adresse qu'un compte test existant : il est mis à jour.</p>
             <form id="fa-ct-form" class="fa-ct-form">
