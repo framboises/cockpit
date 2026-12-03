@@ -22,6 +22,12 @@
 .fa-ct-table th{text-align:left;font-weight:600;color:var(--muted);padding:6px 8px;border-bottom:1px solid var(--line)}
 .fa-ct-table td{padding:6px 8px;border-bottom:1px solid var(--line);white-space:nowrap;vertical-align:middle}
 .fa-ct-table td:last-child{text-align:right}
+.fa-ct-wrap{max-height:none;margin-top:6px}
+.fa-ct-table select{font:inherit;font-size:12px;padding:4px 8px;border:1px solid var(--line);border-radius:var(--radius-sm);background:#fff;max-width:200px}
+.fa-ct-table select:disabled{opacity:.5}
+.fa-ct-table td .fa-muted{font-size:12px}
+.fa-ct-mail{flex-wrap:nowrap;gap:6px}
+.fa-ct-mail .fa-btn-sm{margin-left:0}
 .fa-ac-form{grid-template-columns:repeat(4,minmax(140px,1fr)) auto}
 @media (max-width:900px){.fa-ct-form,.fa-ac-form{grid-template-columns:1fr 1fr}}
 
@@ -250,4 +256,4 @@
 .fa-btn-sm{padding:4px 10px;font-size:12px;white-space:nowrap;margin-left:auto}
 .fa-btn-sm .material-symbols-outlined{font-size:16px}
 .fa-lien-lp{word-break:break-all;font-size:12px}
-.fa-card[hidden],.fa-muted[hidden],.fa-field[hidden]{display:none}
+.fa-card[hidden],.fa-muted[hidden],.fa-field[hidden],.fa-btn[hidden]{display:none}

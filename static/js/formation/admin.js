@@ -63,6 +63,9 @@
     compte_test_introuvable: "Compte test introuvable : rechargez la page.",
     amenagement_invalide: "Requête invalide.",
     nom_requis: "Prénom et nom obligatoires.",
+    parcours_different: "Ce type d'e-mail ne correspond pas au parcours du compte test : changez d'abord son parcours.",
+    sans_creneau: "Compte test sans créneau : choisissez-en un avant la convocation.",
+    sans_laissez_passer: "Pas encore de laissez-passer Asker : « Synchroniser les comptes test avec Asker » d'abord.",
     nombre_invalide: "Nombre de candidats : entier de 1 à 1000.",
     email_existe: "Cette adresse est déjà dans la base : cherchez le candidat dans la liste."
   };
@@ -972,25 +975,87 @@
 
   // --- Comptes test --------------------------------------------------------------------------
 
+  var TYPES_EMAIL = {invitation: "Invitation", convocation: "Convocation", complementaire: "Liste complémentaire", refus: "Refus"};
+  var TYPE_DE_DECISION = {convoque: "convocation", complementaire: "complementaire", non_retenu: "refus"};
+
   function chargerComptesTest() {
     api("GET", "/comptes-test").then(function (d) {
       var z = vider($("fa-ct-liste"));
+      $("fa-ct-asker").hidden = !(d.ok && d.asker && d.comptes.length);
       if (!d.ok) { z.appendChild(el("p", {"class": "fa-muted", text: message(d)})); return; }
       if (!d.comptes.length) { z.appendChild(el("p", {"class": "fa-muted", text: "Aucun compte test."})); return; }
-      z.appendChild(el("table", {"class": "fa-ct-table"}, [
-        el("thead", null, [el("tr", null, ["Nom", "E-mail", "Mobile", "Identifiant", "Aménagement", "Test", ""].map(function (t) {
+      z.appendChild(el("div", {"class": "fa-table-wrap fa-ct-wrap"}, [el("table", {"class": "fa-ct-table"}, [
+        el("thead", null, [el("tr", null, ["Nom", "Identifiant", "Test", "Parcours", "Créneau", "Laissez-passer", "E-mail réel", ""].map(function (t) {
           return el("th", {text: t}); }))]),
-        el("tbody", null, d.comptes.map(function (c) {
-          return el("tr", null, [
-            el("td", {text: (c.prenom + " " + c.nom).trim()}),
-            el("td", {text: c.email}),
-            el("td", {text: c.tel || ""}),
-            el("td", {text: c.tel4 ? "e-mail + " + c.tel4 : ""}),
-            el("td", {text: c.amenagement ? "Oui" : "Non"}),
-            el("td", null, [pill(c.statut)]),
-            el("td", null, [el("button", {"class": "fa-btn", type: "button", title: "Supprimer ce compte test",
-              onclick: function () { supprimerCompteTest(c); }}, [icone("delete"), " Supprimer"])])]);
-        }))]));
+        el("tbody", null, d.comptes.map(function (c) { return ligneCompteTest(c, d); }))])]));
+    });
+  }
+
+  function ligneCompteTest(c, d) {
+    var selD = el("select", {"aria-label": "Parcours du compte test"});
+    [["", "Aucun"], ["convoque", DECISIONS.convoque], ["complementaire", DECISIONS.complementaire],
+     ["non_retenu", DECISIONS.non_retenu]].forEach(function (x) { selD.appendChild(el("option", {value: x[0], text: x[1]})); });
+    selD.value = c.decision || "";
+    var selC = el("select", {"aria-label": "Créneau du compte test"});
+    selC.appendChild(el("option", {value: "", text: "Aucun"}));
+    d.creneaux.forEach(function (x) { selC.appendChild(el("option", {value: x.id, text: x.libelle})); });
+    selC.value = c.creneau || "";
+    function majCreneau() { selC.disabled = ["convoque", "complementaire"].indexOf(selD.value) < 0; }
+    majCreneau();
+    function enregistrer() {
+      majCreneau();
+      api("POST", "/compte-test/" + encodeURIComponent(c.id) + "/parcours",
+          {decision: selD.value || null, creneau: selC.disabled ? null : (selC.value || null)}).then(function (r) {
+        if (!r.ok) { toast("error", message(r)); return; }
+        toast("success", "Parcours du compte test enregistré" + (r.decision === "convoque" && r.creneau && d.asker
+          ? " : synchronisez les comptes test avec Asker pour son laissez-passer." : "."));
+        chargerComptesTest();
+      });
+    }
+    selD.addEventListener("change", enregistrer);
+    selC.addEventListener("change", enregistrer);
+    var lp = c.laissez_passer ? [el("span", {"class": "fa-lp fa-lp-" + c.laissez_passer, text: LP[c.laissez_passer] || c.laissez_passer})] : [el("span", {"class": "fa-muted", text: "aucun"})];
+    if (c.lien) lp.push(" ", el("a", {href: c.lien, target: "_blank", rel: "noopener", text: "ouvrir"}));
+    var selE = el("select", {"aria-label": "Type d'e-mail à envoyer"});
+    Object.keys(TYPES_EMAIL).forEach(function (k) {
+      var deja = c.emails_test && c.emails_test[k];
+      selE.appendChild(el("option", {value: k, text: TYPES_EMAIL[k] + (deja ? " (envoyé " + fmtDate(deja) + ")" : "")}));
+    });
+    selE.value = TYPE_DE_DECISION[c.decision] || "invitation";
+    var envoyer = el("button", {"class": "fa-btn fa-btn-sm", type: "button", title: "Envoyer maintenant l'e-mail réel à " + c.email,
+      onclick: function () {
+        envoyer.disabled = true;
+        api("POST", "/compte-test/" + encodeURIComponent(c.id) + "/email", {type: selE.value}).then(function (r) {
+          envoyer.disabled = false;
+          if (!r.ok) { toast("error", message(r)); return; }
+          toast("success", TYPES_EMAIL[selE.value] + " envoyée à " + c.email + ".");
+          chargerComptesTest();
+        });
+      }}, [icone("send"), "Envoyer"]);
+    return el("tr", null, [
+      el("td", null, [el("b", {text: (c.prenom + " " + c.nom).trim()}), el("div", {"class": "fa-muted", text: c.email})]),
+      el("td", {text: c.tel4 ? "e-mail + " + c.tel4 : ""}),
+      el("td", null, [pill(c.statut)]),
+      el("td", null, [selD]), el("td", null, [selC]),
+      el("td", null, lp),
+      el("td", null, [el("div", {"class": "fa-inline fa-ct-mail"}, [selE, envoyer])]),
+      el("td", null, [el("button", {"class": "fa-icon-btn", type: "button", title: "Supprimer ce compte test", "aria-label": "Supprimer ce compte test",
+        onclick: function () { supprimerCompteTest(c); }}, [icone("delete")])])]);
+  }
+
+  function synchroniserComptesTest() {
+    var b = $("fa-ct-asker");
+    b.disabled = true;
+    api("POST", "/asker/synchroniser", {seulement_tests: true}).then(function (r) {
+      b.disabled = false;
+      if (!r.ok) { toast("error", message(r)); return; }
+      var tests = (r.creneaux || []).map(function (x) { return x.test; }).filter(Boolean);
+      var erreurs = tests.filter(function (x) { return x.statut === "erreur" || x.statut === "incomplet"; });
+      if (!tests.length) toast("warning", "Aucun compte test en liste initiale sur un créneau.");
+      else if (erreurs.length) toast("error", erreurs.map(function (x) {
+        return x.libelle + " : " + (x.erreur ? x.erreur.message : "créneau incomplet (" + x.manques.join(", ") + ")"); }).join(" ; "));
+      else toast("success", "Visites TEST synchronisées : " + pluriel(tests.reduce(function (n, x) { return n + x.synchronises; }, 0), "laissez-passer") + ".");
+      chargerComptesTest();
     });
   }
 
@@ -2031,6 +2096,7 @@
     $("fa-asker-actualiser").addEventListener("click", actualiserAsker);
     $("fa-disp-go").addEventListener("click", validerDOffice);
     $("fa-ct-form").addEventListener("submit", ajouterCompteTest);
+    $("fa-ct-asker").addEventListener("click", synchroniserComptesTest);
     $("fa-ac-form").addEventListener("submit", ajouterCandidat);
     $("fa-rp-apercu").addEventListener("click", apercuRepecher);
     $("fa-rp-appliquer").addEventListener("click", appliquerRepecher);

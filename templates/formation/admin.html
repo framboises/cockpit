@@ -92,8 +92,12 @@
           </div>
 
           <div class="fa-card">
-            <h2>Comptes test</h2>
-            <p class="fa-muted">Pour essayer le test sur <code>/test-pc-organisation</code> : identification par l'e-mail et les 4 derniers chiffres du mobile. Essais illimités (le test repart à zéro à chaque connexion) et bouton « Passer cette épreuve ». Un compte test ne reçoit aucun e-mail de campagne et n'apparaît ni dans les statistiques, ni dans les exports, ni dans la répartition ou les laissez-passer. Jamais sur l'adresse d'un vrai candidat ; même adresse qu'un compte test existant : il est mis à jour.</p>
+            <div class="fa-card-h">
+              <h2>Comptes test</h2>
+              <button class="fa-btn" id="fa-ct-asker" type="button" hidden><span class="material-symbols-outlined">sync</span> Synchroniser les comptes test avec Asker</button>
+            </div>
+            <p class="fa-muted">Parcours réel de bout en bout : donnez un parcours et un créneau à un compte test, synchronisez-le avec Asker (visite <b>TEST</b> séparée, jamais dans celle des vrais candidats), puis envoyez-lui l'e-mail réel du type choisi (gabarit enregistré, vrai lien de laissez-passer). Un compte test ne prend aucune place ni réserve et ne déclenche aucune alerte de désistement. </p>
+            <p class="fa-muted">Pour essayer le test sur <code>/test-pc-organisation</code> : identification par l'e-mail et les 4 derniers chiffres du mobile. Essais illimités (le test repart à zéro à chaque connexion) et bouton « Passer cette épreuve ». Un compte test ne reçoit aucun e-mail des campagnes (seulement ceux envoyés ici) et n'apparaît ni dans la liste par défaut, ni dans les statistiques, les exports, la répartition, les décisions par score ou le résumé Asker. Jamais sur l'adresse d'un vrai candidat ; même adresse qu'un compte test existant : il est mis à jour.</p>
             <form id="fa-ct-form" class="fa-ct-form">
               <label class="fa-field">Prénom<input type="text" id="fa-ct-prenom" maxlength="60" placeholder="Compte" autocomplete="off"></label>
               <label class="fa-field">Nom<input type="text" id="fa-ct-nom" maxlength="60" placeholder="Test" autocomplete="off"></label>

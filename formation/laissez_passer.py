@@ -11,6 +11,10 @@ docs/integrations/asker-formation.md, client formation/asker_pont.py).
   des laissez-passer ; un passage a `desistee` pose `desistement` et cree une alerte
   d'administration (collection `alertes_asker`) avec le premier complementaire de
   reserve du creneau par score final, encore sans laissez-passer.
+- Comptes test (fictifs en essais illimites) convoques sur un creneau : visite Asker
+  SEPAREE `<campagne>:<id du creneau>:test` (mot d'accueil « TEST - ... »), jamais
+  dans la visite des vrais candidats ; leurs etats sont relus comme les autres, un
+  desistement ne cree aucune alerte. Ils ne comptent dans aucun resume.
 """
 import logging
 import threading
@@ -25,6 +29,7 @@ logger = logging.getLogger(__name__)
 
 INTERVALLE_S = 180
 MOT_ACCUEIL = "Sélection des opérateurs du PC Organisation"
+MOT_ACCUEIL_TEST = "TEST - " + MOT_ACCUEIL + " (comptes test de l'équipe)"
 MAX_VISITEURS = 200
 
 # Code affiche (colonne « Laissez-passer », filtre, exports) -> libelle
@@ -67,8 +72,8 @@ def _maintenant():
     return datetime.now(timezone.utc)
 
 
-def reference(creneau_id):
-    return "%s:%s" % (store.CAMPAGNE, creneau_id)
+def reference(creneau_id, test=False):
+    return "%s:%s%s" % (store.CAMPAGNE, creneau_id, ":test" if test else "")
 
 
 def code(cand):
@@ -123,17 +128,22 @@ def manques(cr):
     return out
 
 
-def _convoques(db, creneau_id):
-    return list(db["candidats"].find(
-        {"campagne": store.CAMPAGNE, "decision": "convoque", "creneau": creneau_id,
-         "fictif": {"$ne": True}, "dispense": {"$ne": True}}).sort([("nom", 1), ("prenom", 1), ("_id", 1)]))
+def _convoques(db, creneau_id, test=False):
+    """Convoques du creneau : vrais candidats non dispenses, ou (test) comptes test."""
+    filtre = {"campagne": store.CAMPAGNE, "decision": "convoque", "creneau": creneau_id,
+              "dispense": {"$ne": True}}
+    if test:
+        filtre["fictif"] = True
+    else:
+        filtre["fictif"] = {"$ne": True}
+    return list(db["candidats"].find(filtre).sort([("nom", 1), ("prenom", 1), ("_id", 1)]))
 
 
-def _corps(cr, convoques):
+def _corps(cr, convoques, test=False):
     a = cr["asker"]
     return {"siteId": a["site_id"], "posteIds": list(a["poste_ids"]), "lieuId": a.get("lieu_id"),
             "parkingCle": a.get("parking_cle"), "du": cr["du"], "de": cr["de"], "a": cr["a"],
-            "motAccueil": MOT_ACCUEIL,
+            "motAccueil": MOT_ACCUEIL_TEST if test else MOT_ACCUEIL,
             "visiteurs": [{"reference": str(c["_id"]), "prenom": (c.get("prenom") or "").strip(),
                            "nom": (c.get("nom") or "").strip(), "email": c.get("email") or "",
                            "telephone": c.get("tel") or None} for c in convoques]}
@@ -204,6 +214,10 @@ def _nom(c):
 
 
 def _alerte_desistement(db, reg, cand, creneau_id, now):
+    if cand.get("fictif") is True:  # compte test : aucune alerte, aucun complementaire propose
+        store.journal(db, "asker_desistement_compte_test", "systeme", candidat_id=str(cand["_id"]),
+                      creneau=creneau_id)
+        return
     lib = store.libelle_creneau(reg, creneau_id) or creneau_id
     comp = premier_complementaire(db, reg, creneau_id)
     if comp is not None:
@@ -245,8 +259,10 @@ def traiter_alerte(db, alerte_id, auteur):
 
 # --- Synchronisation -------------------------------------------------------------------------
 
-def synchroniser(db, jeton, auteur, creneau_id=None, now=None):
+def synchroniser(db, jeton, auteur, creneau_id=None, now=None, seulement_tests=False):
     """Synchronise chaque creneau complet (ou le seul demande) ; rend le rapport par creneau.
+    Visite des comptes test en plus (rapport `test`) quand le creneau en a, ou en avait.
+    `seulement_tests` : la visite des vrais candidats n'est pas touchee.
     Leve ValueError("creneau_inconnu") et AskerNonConfigure."""
     if not asker_pont.configure():
         raise asker_pont.AskerNonConfigure("pont Asker non configure")
@@ -257,29 +273,40 @@ def synchroniser(db, jeton, auteur, creneau_id=None, now=None):
         creneaux = [c for c in creneaux if c["id"] == creneau_id]
         if not creneaux:
             raise ValueError("creneau_inconnu")
-    rapport = [_synchroniser_un(db, reg, jeton, cr, now) for cr in creneaux]
-    store.journal(db, "asker_synchronisation", auteur, creneau=creneau_id, creneaux=[
+    rapport = []
+    for cr in creneaux:
+        out = None if seulement_tests else _synchroniser_un(db, reg, jeton, cr, now)
+        test = None
+        if _convoques(db, cr["id"], test=True) or db["asker_visites"].find_one({"_id": reference(cr["id"], True)}):
+            test = _synchroniser_un(db, reg, jeton, cr, now, test=True)
+        if out is None:
+            if test is None:
+                continue
+            out = dict(test)
+        out["test"] = test
+        rapport.append(out)
+    store.journal(db, "asker_synchronisation", auteur, creneau=creneau_id, seulement_tests=seulement_tests, creneaux=[
         {k: r.get(k) for k in ("id", "statut", "synchronises", "nouveaux", "retires", "statut_visite")}
         | ({"erreur": r["erreur"]["code"]} if r.get("erreur") else {}) for r in rapport])
     return rapport
 
 
-def _synchroniser_un(db, reg, jeton, cr, now):
-    ref = reference(cr["id"])
+def _synchroniser_un(db, reg, jeton, cr, now, test=False):
+    ref = reference(cr["id"], test)
     out = {"id": cr["id"], "libelle": cr.get("libelle"), "reference": ref, "statut": None,
            "manques": manques(cr), "synchronises": 0, "nouveaux": 0, "retires": 0,
            "statut_visite": None, "a_valider": False, "erreur": None, "absents_reponse": 0}
     if out["manques"]:
         out["statut"] = "incomplet"
         return out
-    convoques = _convoques(db, cr["id"])
+    convoques = _convoques(db, cr["id"], test)
     if len(convoques) > MAX_VISITEURS:
         out["statut"] = "erreur"
         out["erreur"] = {"statut": None, "code": "trop_de_visiteurs",
                          "message": "Plus de %d convoqués sur ce créneau : Asker n'en accepte pas autant." % MAX_VISITEURS}
         return out
     try:
-        rep = asker_pont.synchroniser_visite(jeton, ref, _corps(cr, convoques))
+        rep = asker_pont.synchroniser_visite(jeton, ref, _corps(cr, convoques, test))
     except (asker_pont.AskerIndisponible, asker_pont.AskerErreur, asker_pont.AskerNonConfigure) as exc:
         _, c, msg = erreur_lisible(exc)
         out["statut"] = "erreur"
@@ -317,7 +344,7 @@ def _synchroniser_un(db, reg, jeton, cr, now):
             out["retires"] += 1
     db["asker_visites"].update_one({"_id": ref}, {"$set": {
         "campagne": store.CAMPAGNE, "creneau": cr["id"], "visite_id": rep.get("visiteId"),
-        "statut": statut_visite, "synchronise_le": now}}, upsert=True)
+        "statut": statut_visite, "synchronise_le": now, "test": test}}, upsert=True)
     return out
 
 
@@ -367,7 +394,8 @@ def resume(db):
                     "synchronise_le": v.get("synchronise_le"), "statut_visite": v.get("statut"),
                     "convoques": len(conv), "laissez_passer": sum(1 for x in codes if x),
                     "confirmes": codes.count("confirme"), "arrives": codes.count("arrive"),
-                    "desistes": codes.count("desiste"), "a_valider": codes.count("a_valider")})
+                    "desistes": codes.count("desiste"), "a_valider": codes.count("a_valider"),
+                    "comptes_test": len(_convoques(db, cr["id"], test=True))})
     return out
 
 

@@ -156,6 +156,39 @@ def envoyer_essai(db, adresse, auteur, typ="invitation"):
 _ADRESSE = re.compile(r"[^@\s,;<>]+@[^@\s,;<>]+\.[^@\s,;<>]+")
 
 
+def envoyer_compte_test(db, cand, typ, auteur):
+    """E-mail reel du type a un compte test (fictif), tout de suite,
+    hors campagne (aucun `envois`). Memes exigences que la campagne pour le type :
+    decision correspondante, creneau pour la convocation, laissez-passer si le gabarit
+    contient {lien_convocation}. Leve ValueError avec le code d'erreur."""
+    if cand.get("fictif") is not True:
+        raise ValueError("compte_test_introuvable")
+    if typ not in TYPES_GABARIT:
+        raise ValueError("type_inconnu")
+    reg = store.reglages(db)
+    for k in ("reply_to", "contact_rgpd"):
+        v = reg.get(k)
+        if not isinstance(v, str) or not v.strip():
+            raise ValueError(k + "_vide")
+    adresse = (cand.get("email") or "").strip()
+    if not _ADRESSE.fullmatch(adresse):
+        raise ValueError("adresse_invalide")
+    creneau = None
+    if typ in store.TYPES_DECISION:
+        if cand.get("decision") != store.DECISION_DU_TYPE[typ]:
+            raise ValueError("parcours_different")
+        creneau = _creneau_valide(reg, cand)
+        if typ == "convocation":
+            if not creneau:
+                raise ValueError("sans_creneau")
+            if exige_lien_convocation(gabarit_du_type(reg, typ)) and not lien_du_candidat(cand):
+                raise ValueError("sans_laissez_passer")
+    objet, texte, html = rendre(gabarit_du_type(reg, typ), cand, reg, creneau=creneau)
+    _smtp(_message(objet, texte, html, adresse, reg), [adresse])
+    db["candidats"].update_one({"_id": cand["_id"]}, {"$set": {"emails_test." + typ: datetime.now(timezone.utc)}})
+    store.journal(db, "compte_test_email", auteur, candidat_id=str(cand["_id"]), type=typ)
+
+
 def _creneau_valide(reg, c):
     """Libelle du creneau attribue au candidat convoque, ou None."""
     return store.libelle_creneau(reg, c.get("creneau")) if c.get("creneau") else None

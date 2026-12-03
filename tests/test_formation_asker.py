@@ -381,7 +381,8 @@ def test_synchroniser_les_creneaux(env, asker):
     assert rap["s2"]["statut"] == "incomplet" and "poste d'entrée" in rap["s2"]["manques"]
     assert rap["d1"]["statut"] == "synchronise" and rap["d1"]["synchronises"] == 0   # liste vide envoyee
     puts = {p["url"].rsplit("/", 1)[1]: p for p in asker.puts()}
-    assert set(puts) == {REF_S1, REF_D1}
+    assert set(puts) == {REF_S1, REF_D1, REF_S1 + ":test"}  # le fictif : visite TEST a part
+    assert [v["email"] for v in puts[REF_S1 + ":test"]["json"]["visiteurs"]] == ["f@x.fr"]
     p = puts[REF_S1]
     assert p["headers"]["Authorization"] == "Bearer " + JETON and p["headers"]["X-Cockpit-Cle"] == SECRET
     assert p["timeout"] == (3, 15) and p["allow_redirects"] is False
@@ -661,3 +662,71 @@ def test_lien_asker_controle_avant_enregistrement():
     for mauvais in ("javascript:alert(1)", "http://asker.lemans.org/v#x", "https://asker.lemans.org/autre#x",
                     "data:text/html,x", "https://a.org/v#x\"onmouseover=1", None, 42, "https://" + "a" * 600):
         assert lien_sur(mauvais) is None, mauvais
+
+
+# --- Comptes test : parcours reel, visite TEST separee, comptes nulle part --------------------
+
+def test_compte_test_parcours_reel(env, asker, monkeypatch):
+    _creneaux(env.db)
+    _gabarit_complet(env.db)
+    vrai = _cand(env.db, "vrai@x.fr")
+    t = _cand(env.db, "test@x.fr", prenom="Ludo", decision=None, creneau=None, fictif=True, essais_illimites=True)
+    envoyes = []
+    monkeypatch.setattr(mailer, "_smtp", lambda msg, dest: envoyes.append((msg, dest)))
+    # parcours : liste initiale sur s1 (fictif seulement)
+    url = "/compte-test/%s/parcours" % t
+    assert _post(env.client, "/compte-test/%s/parcours" % vrai, {"decision": "convoque", "creneau": "s1"}).status_code == 404
+    assert _post(env.client, url, {"decision": "convoque", "creneau": "zz"}).get_json()["error"] == "creneau_inconnu"
+    assert _post(env.client, url, {"decision": "convoque", "creneau": "s1"}).get_json()["creneau"] == "s1"
+    # ne prend aucune place
+    cr = {c["id"]: c for c in env.client.get("/api/formation/admin/reglages").get_json()["creneaux"]}
+    assert cr["s1"]["attribues"] == 1
+    # convocation impossible avant le laissez-passer
+    r = _post(env.client, "/compte-test/%s/email" % t, {"type": "convocation"})
+    assert r.get_json()["error"] == "sans_laissez_passer" and not envoyes
+    assert _post(env.client, "/compte-test/%s/email" % t, {"type": "refus"}).get_json()["error"] == "parcours_different"
+    # synchronisation des seuls comptes test : visite TEST, la visite reelle n'est pas touchee
+    r = _post(env.client, "/asker/synchroniser", {"seulement_tests": True})
+    assert r.status_code == 200, r.get_json()
+    ref_test = REF_S1 + ":test"
+    puts = {p["url"].rsplit("/", 1)[1]: p["json"] for p in asker.puts()}
+    assert set(puts) == {ref_test}
+    assert [v["reference"] for v in puts[ref_test]["visiteurs"]] == [t]
+    assert puts[ref_test]["motAccueil"].startswith("TEST - ")
+    assert _c(env.db, t)["asker"]["lien"] == "https://asker.test/v#" + t
+    # synchronisation complete : le vrai candidat n'est jamais dans la visite TEST, et inversement
+    _post(env.client, "/asker/synchroniser")
+    assert list(asker.visites[REF_S1]["visiteurs"]) == [vrai]
+    assert list(asker.visites[ref_test]["visiteurs"]) == [t]
+    res = {c["id"]: c for c in env.client.get("/api/formation/admin/asker/etat").get_json()["creneaux"]}
+    assert res["s1"]["convoques"] == 1 and res["s1"]["laissez_passer"] == 1 and res["s1"]["comptes_test"] == 1
+    # e-mail reel avec le vrai lien, hors campagne
+    r = _post(env.client, "/compte-test/%s/email" % t, {"type": "convocation"})
+    assert r.status_code == 200, r.get_json()
+    msg, dest = envoyes[-1]
+    texte = "".join(part.get_payload(decode=True).decode("utf-8") for part in msg.walk()
+                    if part.get_content_type() == "text/plain")
+    assert dest == ["test@x.fr"] and "https://asker.test/v#" + t in texte
+    assert "[ESSAI]" not in str(msg["Subject"])
+    assert env.db["envois"].count_documents({}) == 0
+    assert mailer.compter(env.db, "convocation") == 1  # le vrai candidat seulement
+    liste = env.client.get("/api/formation/admin/comptes-test").get_json()
+    c = liste["comptes"][0]
+    assert c["laissez_passer"] == "envoye" and c["lien"] and "convocation" in c["emails_test"]
+    assert liste["creneaux"][0]["id"] == "s1"
+    # etats relus ; un desistement de compte test ne cree aucune alerte
+    asker.poser_etat(ref_test, t, "desistee")
+    laissez_passer.actualiser(env.db)
+    assert _c(env.db, t)["asker"]["etat"] == "desistee"
+    assert env.db["alertes_asker"].count_documents({}) == 0
+    # retire du creneau : retire de la visite TEST
+    _post(env.client, url, {"decision": "non_retenu"})
+    assert _c(env.db, t)["creneau"] is None
+    _post(env.client, "/asker/synchroniser", {"seulement_tests": True})
+    assert asker.visites[ref_test]["visiteurs"][t]["etat"] == "retiree"
+    assert _post(env.client, "/compte-test/%s/email" % t, {"type": "refus"}).status_code == 200
+    # un creneau qui n'a que des comptes test peut etre supprime
+    _post(env.client, url, {"decision": "convoque", "creneau": "d1"})
+    r = _post(env.client, "/reglages", {"creneaux": [x for x in CRENEAUX if x["id"] != "d1"]}, methode="put")
+    assert r.status_code == 200, r.get_json()
+    assert _c(env.db, t)["creneau"] is None

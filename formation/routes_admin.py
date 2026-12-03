@@ -361,10 +361,10 @@ def api_dispense(candidat_id):
 
 # --- Decisions apres le test ---------------------------------------------------------
 
-def _attribues(db, fictifs=True, decision="convoque"):
+def _attribues(db, fictifs=False, decision="convoque"):
     """{creneau_id: nombre de candidats de la decision sur ce creneau} : convoques (places)
-    ou complementaires (reserve). Fictifs compris par defaut : une place prise par un
-    fictif de recette se voit ; la repartition automatique et l'export les excluent."""
+    ou complementaires (reserve). Comptes test (fictifs) exclus par defaut (03/12) : ils
+    ne prennent jamais de place."""
     out = {}
     filtre = {"campagne": store.CAMPAGNE, "decision": decision, "creneau": {"$ne": None}}
     if not fictifs:
@@ -770,8 +770,71 @@ def api_comptes_test():
                     "email": c.get("email"), "tel": c.get("tel"), "tel4": c.get("tel4"),
                     "amenagement": c.get("amenagement") is True,
                     "essais_illimites": c.get("essais_illimites") is True,
-                    "statut": t["statut"] if t else "non_commence"})
-    return jsonify({"ok": True, "comptes": out})
+                    "statut": t["statut"] if t else "non_commence",
+                    "decision": c.get("decision"), "creneau": c.get("creneau"),
+                    "laissez_passer": laissez_passer.code(c), "lien": mailer_lien(c),
+                    "emails_test": c.get("emails_test") or {}})
+    from formation import asker_pont
+    reg = store.reglages(db)
+    creneaux = [{"id": c["id"], "libelle": c.get("libelle")} for c in reg.get("creneaux") or [] if c.get("id")]
+    return jsonify(_serial({"ok": True, "comptes": out, "creneaux": creneaux, "asker": asker_pont.configure()}))
+
+
+def mailer_lien(c):
+    from formation import mailer
+    return mailer.lien_du_candidat(c)
+
+
+def _compte_test(db, candidat_id):
+    oid = _oid(candidat_id)
+    return db["candidats"].find_one({"_id": oid, "campagne": store.CAMPAGNE, "fictif": True}) if oid else None
+
+
+@formation_admin_bp.post("/api/formation/admin/compte-test/<candidat_id>/parcours")
+@_role_required("admin")
+def api_compte_test_parcours(candidat_id):
+    """Decision et creneau d'un compte test (pour recevoir le parcours reel : laissez-passer
+    Asker dans la visite TEST du creneau, e-mails). Ne prend aucune place."""
+    data = _json()
+    decision = data.get("decision")
+    if decision is not None and decision not in store.DECISIONS:
+        return jsonify({"ok": False, "error": "decision_invalide"}), 400
+    creneau = data.get("creneau") or None
+    db = store.get_db()
+    c = _compte_test(db, candidat_id)
+    if c is None:
+        return jsonify({"ok": False, "error": "compte_test_introuvable"}), 404
+    if decision not in ("convoque", "complementaire"):
+        creneau = None
+    reg = store.reglages(db)
+    if creneau is not None and store.libelle_creneau(reg, creneau) is None:
+        return jsonify({"ok": False, "error": "creneau_inconnu"}), 400
+    db["candidats"].update_one({"_id": c["_id"]}, {"$set": {
+        "decision": decision, "creneau": creneau, "creneau_force": False,
+        "decision_le": _maintenant() if decision else None}})
+    store.journal(db, "compte_test_parcours", _auteur(), candidat_id=candidat_id, decision=decision, creneau=creneau)
+    return jsonify({"ok": True, "decision": decision, "creneau": creneau})
+
+
+@formation_admin_bp.post("/api/formation/admin/compte-test/<candidat_id>/email")
+@_role_required("admin")
+def api_compte_test_email(candidat_id):
+    """Envoie tout de suite a un compte test l'e-mail reel d'un type (gabarit enregistre,
+    vrai lien de laissez-passer), hors campagne : ni file, ni suivi des envois."""
+    from formation import mailer
+    typ = _json().get("type")
+    db = store.get_db()
+    c = _compte_test(db, candidat_id)
+    if c is None:
+        return jsonify({"ok": False, "error": "compte_test_introuvable"}), 404
+    try:
+        mailer.envoyer_compte_test(db, c, typ, _auteur())
+    except ValueError as exc:
+        return jsonify({"ok": False, "error": str(exc)}), 400
+    except Exception as exc:  # relais SMTP
+        logger.warning("formation e-mail compte test : %s", exc)
+        return jsonify({"ok": False, "error": "smtp"}), 502
+    return jsonify({"ok": True, "type": typ})
 
 
 @formation_admin_bp.post("/api/formation/admin/comptes-test")
@@ -1238,6 +1301,10 @@ def api_reglages_put():
         if any(cid not in gardes for cid in utilises):
             return jsonify({"ok": False, "error": "creneau_utilise"}), 400
     reg = store.maj_reglages(db, champs, _auteur())
+    if "creneaux" in champs:
+        # comptes test d'un creneau supprime : ils perdent le creneau (jamais bloquant)
+        db["candidats"].update_many({"campagne": store.CAMPAGNE, "fictif": True, "creneau": {"$nin": list(gardes) + [None]}},
+                                    {"$set": {"creneau": None}})
     return jsonify({"ok": True, "reglages": _reglages_json(reg), "creneaux": _creneaux_etat(db, reg)})
 
 
@@ -1447,12 +1514,14 @@ def api_asker_synchroniser():
     jeton = _jeton_portail()
     if not jeton:
         return jsonify({"ok": False, "error": "jeton_portail_absent"}), 401
-    creneau_id = _json().get("creneau_id")
+    data = _json()
+    creneau_id = data.get("creneau_id")
     if creneau_id is not None and not isinstance(creneau_id, str):
         return jsonify({"ok": False, "error": "creneau_inconnu"}), 400
     db = store.get_db()
     try:
-        rapport = laissez_passer.synchroniser(db, jeton, _auteur(), creneau_id=creneau_id or None)
+        rapport = laissez_passer.synchroniser(db, jeton, _auteur(), creneau_id=creneau_id or None,
+                                              seulement_tests=data.get("seulement_tests") is True)
     except ValueError as exc:
         return jsonify({"ok": False, "error": str(exc)}), 400
     except asker_pont.AskerNonConfigure as exc:
