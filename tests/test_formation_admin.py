@@ -703,6 +703,42 @@ def test_decider_par_score(env):
     assert env.client.post(url, json={"initiale": 1, "complementaire": 0, "appliquer": False}).status_code == 400
 
 
+def test_repecher_des_non_retenus(env):
+    ids = {}
+    for i, (email, note, dec) in enumerate([("a@x.fr", 30, "non_retenu"), ("b@x.fr", 35, "non_retenu"),
+                                             ("c@x.fr", 20, "non_retenu"), ("d@x.fr", 80, "convoque"),
+                                             ("e@x.fr", 38, "non_retenu")]):
+        cid = _cand(env.db, email, forms_id=i + 1)
+        _tentative(env.db, cid, scores={e: note for e in store.EPREUVES})
+        env.db["candidats"].update_one({"_id": ObjectId(cid)}, {"$set": {"decision": dec}})
+        ids[email] = cid
+    env.db["candidats"].update_one({"_id": ObjectId(ids["e@x.fr"])}, {"$set": {"dispense": True}})
+    env.db["envois"].insert_one({"campagne": store.CAMPAGNE, "candidat_id": ids["b@x.fr"], "type": "refus",
+                                 "statut": "envoye"})
+    url = "/api/formation/admin/decisions/repecher"
+    assert _post(env.client, url, {"n": 2}).get_json()["error"] == "appliquer_invalide"
+    assert _post(env.client, url, {"n": 0, "appliquer": False}).get_json()["error"] == "nombre_invalide"
+    r = _post(env.client, url, {"n": 2, "appliquer": False}).get_json()
+    assert [(c["email"], c["refus_envoye"]) for c in r["candidats"]] == [("b@x.fr", True), ("a@x.fr", False)]
+    assert r["restants"] == 1 and r["modifies"] == 0
+    assert env.db["candidats"].count_documents({"decision": "complementaire"}) == 0  # apercu
+    r = _post(env.client, url, {"n": 2, "appliquer": True}).get_json()
+    assert r["modifies"] == 2
+    c = env.db["candidats"].find_one({"email": "b@x.fr"})
+    assert (c["decision"], c["creneau"]) == ("complementaire", None)
+    assert env.db["candidats"].find_one({"email": "e@x.fr"})["decision"] == "non_retenu"  # dispense : jamais
+    # par liste d'adresses
+    r = _post(env.client, url, {"emails": "C@x.fr; d@x.fr inconnu@y.fr", "appliquer": True}).get_json()
+    assert [c["email"] for c in r["candidats"]] == ["c@x.fr"] and r["modifies"] == 1
+    assert r["autres"] == [{"email": "d@x.fr", "decision": "convoque"}] and r["inconnus"] == ["inconnu@y.fr"]
+    assert env.db["candidats"].find_one({"email": "d@x.fr"})["decision"] == "convoque"
+    assert env.db["journal_admin"].count_documents({"action": "repechage_complementaire"}) == 2
+    assert _post(env.client, url, {"emails": " ", "appliquer": False}).get_json()["error"] == "emails_vides"
+    # la campagne de refus ne les vise plus, celle de la liste complementaire oui
+    from formation import mailer
+    assert mailer.compter(env.db, "complementaire") == 3
+
+
 def test_creneaux_dans_les_reglages(env):
     url = "/api/formation/admin/reglages"
     r = _post(env.client, url, {"creneaux": [

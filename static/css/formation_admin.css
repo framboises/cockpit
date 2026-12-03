@@ -250,4 +250,4 @@
 .fa-btn-sm{padding:4px 10px;font-size:12px;white-space:nowrap;margin-left:auto}
 .fa-btn-sm .material-symbols-outlined{font-size:16px}
 .fa-lien-lp{word-break:break-all;font-size:12px}
-.fa-card[hidden],.fa-muted[hidden]{display:none}
+.fa-card[hidden],.fa-muted[hidden],.fa-field[hidden]{display:none}

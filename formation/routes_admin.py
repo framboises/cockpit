@@ -470,6 +470,71 @@ def api_decisions_seuils():
     return jsonify(dict(out, ok=True, appliquer=appliquer, sans_test=sans_test))
 
 
+@formation_admin_bp.post("/api/formation/admin/decisions/repecher")
+@_role_required("admin")
+def api_decisions_repecher():
+    """Non retenus repasses en liste complementaire (sans creneau : la repartition les
+    place ensuite sur la reserve). Choix : les `n` meilleurs scores finaux parmi les
+    non retenus, ou une liste d'e-mails collee. Vrais candidats, non dispenses,
+    decision `non_retenu` au moment de l'ecriture. appliquer false : apercu. Chaque
+    candidat porte `refus_envoye` (refus deja parti : il recevra quand meme l'e-mail
+    de liste complementaire, a prevenir)."""
+    from formation.normalise import normaliser_email
+    data = _json()
+    appliquer = data.get("appliquer")
+    if not isinstance(appliquer, bool):
+        return jsonify({"ok": False, "error": "appliquer_invalide"}), 400
+    db = store.get_db()
+    non_retenus = [l for l in _lignes(db) if l["decision"] == "non_retenu" and not l["dispense"]]
+    autres = []
+    inconnus = []
+    if data.get("emails") is not None:
+        brut = data.get("emails")
+        if isinstance(brut, list):
+            brut = " ".join(str(x) for x in brut)
+        if not isinstance(brut, str) or not brut.strip():
+            return jsonify({"ok": False, "error": "emails_vides"}), 400
+        trouves = re.findall(r"[^\s,;<>()\"']+@[^\s,;<>()\"']+", brut[:100000])
+        emails = sorted({e for e in (normaliser_email(x.strip(".")) for x in trouves) if e})
+        if not emails:
+            return jsonify({"ok": False, "error": "emails_vides"}), 400
+        par_email = {l["email"]: l for l in non_retenus}
+        choisis = [par_email[e] for e in emails if e in par_email]
+        for e in emails:
+            if e in par_email:
+                continue
+            c = db["candidats"].find_one({"campagne": store.CAMPAGNE, "email": e, "fictif": {"$ne": True}},
+                                         {"decision": 1, "dispense": 1})
+            if c is None:
+                inconnus.append(e)
+            else:
+                autres.append({"email": e, "decision": "dispense" if c.get("dispense") is True else c.get("decision")})
+    else:
+        n = data.get("n")
+        if not isinstance(n, int) or isinstance(n, bool) or not 1 <= n <= 1000:
+            return jsonify({"ok": False, "error": "nombre_invalide"}), 400
+        choisis = sorted([l for l in non_retenus if l["final"] is not None],
+                         key=lambda l: (-l["final"], _cle_nom(l)))[:n]
+    refus = {e["candidat_id"] for e in db["envois"].find(
+        {"campagne": store.CAMPAGNE, "type": "refus", "statut": "envoye",
+         "candidat_id": {"$in": [l["id"] for l in choisis]}}, {"candidat_id": 1})}
+    candidats = [{"id": l["id"], "nom": l["nom"], "prenom": l["prenom"], "email": l["email"],
+                  "final": l["final"], "refus_envoye": l["id"] in refus} for l in choisis]
+    out = {"ok": True, "appliquer": appliquer, "candidats": candidats, "autres": autres,
+           "inconnus": inconnus, "restants": len(non_retenus) - len(choisis), "modifies": 0}
+    if appliquer and candidats:
+        r = db["candidats"].update_many(
+            {"_id": {"$in": [ObjectId(c["id"]) for c in candidats]}, "campagne": store.CAMPAGNE,
+             "decision": "non_retenu", "dispense": {"$ne": True}, "fictif": {"$ne": True}},
+            {"$set": {"decision": "complementaire", "creneau": None, "creneau_force": False,
+                      "decision_le": _maintenant()}})
+        out["modifies"] = r.modified_count
+        store.journal(db, "repechage_complementaire", _auteur(), modifies=r.modified_count,
+                      candidats=[c["id"] for c in candidats],
+                      refus_deja_envoyes=sum(1 for c in candidats if c["refus_envoye"]))
+    return jsonify(_serial(out))
+
+
 def _cle_nom(l):
     """Tri par nom puis prenom, sans tenir compte de la casse ni des accents."""
     def simple(t):

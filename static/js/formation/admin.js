@@ -63,6 +63,7 @@
     compte_test_introuvable: "Compte test introuvable : rechargez la page.",
     amenagement_invalide: "Requête invalide.",
     nom_requis: "Prénom et nom obligatoires.",
+    nombre_invalide: "Nombre de candidats : entier de 1 à 1000.",
     email_existe: "Cette adresse est déjà dans la base : cherchez le candidat dans la liste."
   };
   // Laissez-passer Asker (laissez_passer.LIBELLES)
@@ -1047,6 +1048,73 @@
     });
   }
 
+  // --- Repechage : non retenus -> liste complementaire ------------------------------------------
+
+  var apercuRepechage = null;
+
+  function paramsRepechage() {
+    var mode = document.querySelector('input[name="fa-rp-mode"]:checked').value;
+    return mode === "emails" ? {emails: $("fa-rp-emails").value} : {n: Number($("fa-rp-n").value)};
+  }
+
+  function invaliderRepechage() {
+    apercuRepechage = null;
+    $("fa-rp-appliquer").disabled = true;
+    $("fa-rp-emails-l").hidden = document.querySelector('input[name="fa-rp-mode"]:checked').value !== "emails";
+  }
+
+  function afficherRepechage(r) {
+    var z = vider($("fa-rp-res"));
+    var refus = r.candidats.filter(function (c) { return c.refus_envoye; }).length;
+    z.appendChild(el("div", {"class": "fa-kpis"}, [
+      kpi(r.appliquer ? r.modifies : r.candidats.length, r.appliquer ? "passés en liste complémentaire" : "à passer en liste complémentaire"),
+      kpi(refus, "refus déjà envoyé", refus > 0), kpi(r.restants, "non retenus restants")]));
+    if (r.candidats.length) {
+      z.appendChild(el("div", {"class": "fa-table-wrap fa-rep-wrap"}, [el("table", {"class": "fa-table fa-rep-table"}, [
+        el("thead", null, [el("tr", null, ["Nom", "Prénom", "E-mail", "Score final", ""].map(function (t) { return el("th", {text: t}); }))]),
+        el("tbody", null, r.candidats.map(function (c) {
+          return el("tr", null, [el("td", {text: c.nom}), el("td", {text: c.prenom}), el("td", {text: c.email}),
+            el("td", {"class": "fa-num", text: fmtNum(c.final)}),
+            el("td", null, [c.refus_envoye ? el("span", {"class": "fa-plein", text: "refus déjà envoyé"}) : null])]);
+        }))])]));
+    }
+    var autres = listeRapport("Pas en « non retenu » (ignorés)", r.autres, function (x) {
+      return x.email + " : " + (x.decision ? (DECISIONS[x.decision] || x.decision) : "sans décision"); });
+    var inc = listeRapport("Adresses inconnues de la base", r.inconnus, function (e) { return e; });
+    if (autres || inc) z.appendChild(el("div", {"class": "fa-rapport"}, [autres, inc]));
+    z.appendChild(el("p", {"class": "fa-muted", text: r.appliquer
+      ? "Fait. Prochaine étape : « Répartir les convoqués sur les créneaux » avec la liste complémentaire, puis la campagne « Liste complémentaire »."
+      : "Aperçu seulement : rien n'est écrit."}));
+  }
+
+  function apercuRepecher() {
+    var p = paramsRepechage();
+    api("POST", "/decisions/repecher", Object.assign({appliquer: false}, p)).then(function (r) {
+      if (!r.ok) { toast("error", message(r)); return; }
+      afficherRepechage(r);
+      apercuRepechage = JSON.stringify(p);
+      $("fa-rp-appliquer").disabled = !r.candidats.length;
+    });
+  }
+
+  function appliquerRepecher() {
+    var p = paramsRepechage();
+    if (apercuRepechage !== JSON.stringify(p)) { toast("warning", "Faites d'abord l'aperçu."); return; }
+    modale("Passer en liste complémentaire",
+      el("p", {text: "Les candidats de l'aperçu passent de « non retenu » à « liste complémentaire », sans créneau. Aucun e-mail ne part ici."}),
+      "Passer en liste complémentaire").then(function (ok) {
+      if (!ok) return;
+      $("fa-rp-appliquer").disabled = true;
+      api("POST", "/decisions/repecher", Object.assign({appliquer: true}, p)).then(function (r) {
+        if (!r.ok) { toast("error", message(r)); return; }
+        afficherRepechage(r);
+        apercuRepechage = null;
+        toast("success", pluriel(r.modifies, "candidat") + " en liste complémentaire.");
+        chargerCandidats();
+      });
+    });
+  }
+
   var apercuSeuilsFait = null;
 
   function seuilsSaisis() {
@@ -1964,6 +2032,10 @@
     $("fa-disp-go").addEventListener("click", validerDOffice);
     $("fa-ct-form").addEventListener("submit", ajouterCompteTest);
     $("fa-ac-form").addEventListener("submit", ajouterCandidat);
+    $("fa-rp-apercu").addEventListener("click", apercuRepecher);
+    $("fa-rp-appliquer").addEventListener("click", appliquerRepecher);
+    document.querySelectorAll('input[name="fa-rp-mode"]').forEach(function (b) { b.addEventListener("change", invaliderRepechage); });
+    ["fa-rp-n", "fa-rp-emails"].forEach(function (i) { $(i).addEventListener("input", invaliderRepechage); });
     $("fa-s-apercu").addEventListener("click", apercuSeuils);
     $("fa-s-appliquer").addEventListener("click", appliquerSeuils);
     ["fa-s-initiale", "fa-s-comp"].forEach(function (i) {

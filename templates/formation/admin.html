@@ -129,6 +129,23 @@
           </div>
 
           <div class="fa-card">
+            <h2>Repêcher des non retenus en liste complémentaire</h2>
+            <p class="fa-muted">Passe des candidats « non retenu » en liste complémentaire, sans créneau. Soit les meilleurs scores finaux parmi les non retenus, soit une liste d'adresses collée. Ensuite, « Répartir les convoqués sur les créneaux » (avec la liste complémentaire) les place sur la réserve. Un refus encore en file pour eux ne part pas ; un refus <b>déjà envoyé</b> est signalé : ils recevront quand même l'e-mail de liste complémentaire.</p>
+            <div class="fa-inline">
+              <label class="fa-check"><input type="radio" name="fa-rp-mode" value="n" checked> Les</label>
+              <input type="number" id="fa-rp-n" class="fa-input-court fa-seuil" min="1" max="1000" step="1" value="40" aria-label="Nombre de candidats">
+              <span class="fa-muted">meilleurs scores</span>
+              <label class="fa-check"><input type="radio" name="fa-rp-mode" value="emails"> Une liste d'adresses</label>
+            </div>
+            <label class="fa-field" id="fa-rp-emails-l" hidden>Adresses e-mail<textarea id="fa-rp-emails" rows="3" placeholder="prenom.nom@exemple.fr; autre@exemple.fr"></textarea></label>
+            <div class="fa-inline">
+              <button class="fa-btn" id="fa-rp-apercu"><span class="material-symbols-outlined">visibility</span> Aperçu</button>
+              <button class="fa-btn fa-primary" id="fa-rp-appliquer" disabled><span class="material-symbols-outlined">group_add</span> Passer en liste complémentaire</button>
+            </div>
+            <div id="fa-rp-res"></div>
+          </div>
+
+          <div class="fa-card">
             <h2>Répartir les convoqués sur les créneaux</h2>
             <p class="fa-muted">Pour chaque candidat de la liste initiale <b>sans créneau</b> (vrais candidats, hors validés d'office) : premier créneau qui correspond à son 1er vœu et qui a encore de la place, sinon à son 2e vœu. Ceux qui restent sont ensuite placés <b>d'office</b> (« hors vœux », à prévenir) sur le premier créneau qui a encore de la place, dans l'ordre des réglages ; un candidat dont le 1er vœu est janvier n'est jamais placé d'office en décembre. Les places ne sont jamais dépassées et un créneau déjà attribué n'est jamais changé. Avec la liste complémentaire : même règle, par score final, sur la <b>réserve</b> de chaque créneau (candidats à appeler en cas de désistement). Vœu et réserve d'un créneau : onglet Réglages.</p>
             <div class="fa-inline">
