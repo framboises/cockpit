@@ -651,3 +651,13 @@ def test_exports_laissez_passer(env, asker):
     rows = list(wb[wb.sheetnames[0]].iter_rows(min_row=4, values_only=True))
     assert rows[0][9:12] == ("Hors vœux", "Laissez-passer", "Émargement")
     assert rows[1][0] == "Alpha" and rows[1][10] == "Confirmé"
+
+
+def test_lien_asker_controle_avant_enregistrement():
+    from formation.laissez_passer import lien_sur
+    assert lien_sur("https://asker.lemans.org/v#AbC-123_x") == "https://asker.lemans.org/v#AbC-123_x"
+    assert lien_sur("https://asker.lemans.org/v?langue=en#AbC") == "https://asker.lemans.org/v?langue=en#AbC"
+    assert lien_sur("http://127.0.0.1:4007/v#AbC") == "http://127.0.0.1:4007/v#AbC"
+    for mauvais in ("javascript:alert(1)", "http://asker.lemans.org/v#x", "https://asker.lemans.org/autre#x",
+                    "data:text/html,x", "https://a.org/v#x\"onmouseover=1", None, 42, "https://" + "a" * 600):
+        assert lien_sur(mauvais) is None, mauvais

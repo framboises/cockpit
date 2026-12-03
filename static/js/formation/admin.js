@@ -819,8 +819,11 @@
           navigator.clipboard.writeText(a.lien).then(function () { toast("success", "Lien du laissez-passer copié."); },
             function () { toast("warning", "Copie impossible : sélectionnez le lien à la main."); });
         }}, [icone("content_copy"), "Copier le lien"]);
-        box.appendChild(el("div", {"class": "fa-actions-d"}, [el("a", {"class": "fa-lien-lp", href: a.lien, target: "_blank",
-          rel: "noopener noreferrer", text: a.lien}), copier]));
+        // lien deja controle par le serveur (laissez_passer.lien_sur) ; jamais un autre schema que http(s)
+        var lienSur = /^https?:\/\//i.test(a.lien || "");
+        box.appendChild(el("div", {"class": "fa-actions-d"}, [lienSur
+          ? el("a", {"class": "fa-lien-lp", href: a.lien, target: "_blank", rel: "noopener noreferrer", text: a.lien})
+          : el("span", {"class": "fa-muted", text: "Lien invalide reçu d'Asker"}), copier]));
       }
     } else if (c.asker_retire) {
       box.appendChild(el("p", {"class": "fa-muted", text: "Retiré de la visite Asker le " + fmtDate(c.asker_retire.le) + "."}));

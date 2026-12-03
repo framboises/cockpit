@@ -44,6 +44,25 @@ MESSAGES = {
 }
 
 
+
+def lien_sur(lien):
+    """Lien de page visiteur rendu par Asker, garde seulement s'il est sur : https (ou http
+    vers la machine locale en developpement), page /v, 500 caracteres max. Sinon None : le lien
+    est affiche dans l'administration et ecrit dans l'e-mail de convocation (jamais de javascript:)."""
+    from urllib.parse import urlsplit
+    if not isinstance(lien, str) or len(lien) > 500:
+        return None
+    try:
+        u = urlsplit(lien)
+    except ValueError:
+        return None
+    local = u.hostname in ("127.0.0.1", "localhost", "::1")
+    if u.scheme != "https" and not (u.scheme == "http" and local):
+        return None
+    if not u.hostname or u.path.rstrip("/") != "/v" or any(c in lien for c in "\"<> "):
+        return None
+    return lien
+
 def _maintenant():
     return datetime.now(timezone.utc)
 
@@ -281,11 +300,11 @@ def _synchroniser_un(db, reg, jeton, cr, now):
             out["nouveaux"] += 1
             db["candidats"].update_one({"_id": c["_id"]}, {
                 "$set": {"asker": {"reference_visite": ref, "participation_id": v.get("participationId"),
-                                   "lien": v.get("lien"), "etat": None, "statut_visite": statut_visite,
+                                   "lien": lien_sur(v.get("lien")), "etat": None, "statut_visite": statut_visite,
                                    "maj": now}},
                 "$unset": {"asker_retire": ""}})
         _appliquer(db, reg, cid, ref, cr["id"], {
-            "participation_id": v.get("participationId"), "lien": v.get("lien"), "etat": v.get("etat"),
+            "participation_id": v.get("participationId"), "lien": lien_sur(v.get("lien")), "etat": v.get("etat"),
             "statut_visite": statut_visite, "maj": now}, now)
         out["synchronises"] += 1
     # Retraits : candidats de cette visite absents de la liste envoyee
