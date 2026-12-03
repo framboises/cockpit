@@ -543,8 +543,10 @@ def test_decision_par_candidat(env):
     # au-dela des places : autorise mais signale
     r = _post(env.client, "/api/formation/admin/candidat/%s/decision" % b, {"decision": "convoque", "creneau": "s1"})
     assert r.status_code == 200 and r.get_json()["depassement"] is True
-    # creneau remis a null hors liste initiale
+    # liste complementaire : le creneau (de reserve) est garde ; non retenu : remis a null
     r = _post(env.client, url, {"decision": "complementaire", "creneau": "s1"})
+    assert r.get_json()["creneau"] == "s1" and r.get_json()["depassement"] is False
+    r = _post(env.client, url, {"decision": "non_retenu", "creneau": "s1"})
     assert r.get_json()["creneau"] is None
     assert env.db["candidats"].find_one({"_id": ObjectId(a)})["creneau"] is None
     # retrait de la decision
@@ -762,36 +764,42 @@ def _repartition(db):
 def test_repartir_par_score_apercu_puis_appliquer(env):
     ids = _repartition(env.db)
     url = "/api/formation/admin/creneaux/repartir"
-    r = _post(env.client, url, {"ordre": "score", "appliquer": False})
+    r = _post(env.client, url, {"ordre": "score", "appliquer": False, "complementaires": False})
     assert r.status_code == 200, r.get_json()
     d = r.get_json()
-    assert d["appliquer"] is False and d["ordre"] == "score"
+    assert d["appliquer"] is False and d["ordre"] == "score" and d["complementaires"] is None
     par = {c["id"]: c for c in d["creneaux"]}
     assert (par["s1"]["avant"], par["s1"]["ajoutes"], par["s1"]["places"]) == (1, 1, 2)
-    assert (par["s2"]["avant"], par["s2"]["ajoutes"]) == (0, 1)
-    assert (par["d2"]["avant"], par["d2"]["ajoutes"]) == (0, 1)   # sans (2e voeu dim_am)
-    assert (par["j1"]["avant"], par["j1"]["ajoutes"]) == (0, 1)
+    assert (par["s1"]["voeu1"], par["s1"]["voeu2"], par["s1"]["forces"]) == (1, 0, 0)
+    assert (par["s2"]["avant"], par["s2"]["ajoutes"], par["s2"]["voeu2"]) == (0, 1, 1)   # b80
+    # d2 : sans (2e voeu dim_am), puis c70 et e50 forces (s1, s2 pleins : premier creneau libre)
+    assert (par["d2"]["ajoutes"], par["d2"]["voeu2"], par["d2"]["forces"]) == (3, 1, 2)
+    assert (par["j1"]["ajoutes"], par["j1"]["voeu1"], par["j1"]["forces"]) == (2, 1, 1)  # d60, f40 force
     assert par["z1"]["ajoutes"] == 0 and par["s1"]["voeu"] == "sam_matin"
-    assert d["places"] == 4 and d["candidats"] == 7
-    np = {x["id"]: x for x in d["non_places"]}
-    assert set(np) == {ids["c70"], ids["e50"], ids["f40"]}
-    assert np[ids["c70"]]["motif"] == "complet" and np[ids["c70"]]["voeu1"] == "sam_matin"
-    assert np[ids["e50"]]["motif"] == "voeu_sans_creneau"
-    assert np[ids["f40"]]["motif"] == "sans_voeu"
-    assert np[ids["c70"]]["nom"] == "Xavier" and np[ids["c70"]]["global"] == 70
+    assert d["places"] == 7 and d["candidats"] == 7 and d["non_places"] == []
+    forces = {x["id"]: x for x in d["forces"]}
+    assert set(forces) == {ids["c70"], ids["e50"], ids["f40"]}
+    assert forces[ids["c70"]]["creneau"] == "d2" and forces[ids["c70"]]["voeu1"] == "sam_matin"
+    assert forces[ids["c70"]]["creneau_libelle"] == "Dimanche 13 décembre après-midi"
+    assert forces[ids["f40"]]["creneau"] == "j1" and forces[ids["c70"]]["nom"] == "Xavier"
+    assert forces[ids["c70"]]["final"] == 70
     # apercu : rien n'est ecrit
     assert env.db["candidats"].count_documents({"creneau": {"$ne": None}}) == 2
     assert env.db["journal_admin"].count_documents({"action": "repartition_creneaux"}) == 0
-    r = _post(env.client, url, {"ordre": "score", "appliquer": True}).get_json()
-    assert r["appliquer"] is True and r["places"] == 4
-    cr = {k: env.db["candidats"].find_one({"_id": ObjectId(v)}).get("creneau") for k, v in ids.items()}
-    assert cr == {"deja": "s1", "fic": "s1", "fic2": None, "a90": "s1", "b80": "s2", "c70": None,
-                  "d60": "j1", "e50": None, "f40": None, "sans": "d2", "comp": None, "disp": None}
+    r = _post(env.client, url, {"ordre": "score", "appliquer": True, "complementaires": False}).get_json()
+    assert r["appliquer"] is True and r["places"] == 7
+    docs = {k: env.db["candidats"].find_one({"_id": ObjectId(v)}) for k, v in ids.items()}
+    cr = {k: c.get("creneau") for k, c in docs.items()}
+    assert cr == {"deja": "s1", "fic": "s1", "fic2": None, "a90": "s1", "b80": "s2", "c70": "d2",
+                  "d60": "j1", "e50": "d2", "f40": "j1", "sans": "d2", "comp": None, "disp": None}
+    assert {k for k, c in docs.items() if c.get("creneau_force") is True} == {"c70", "e50", "f40"}
+    assert docs["a90"]["creneau_force"] is False and docs["sans"]["creneau_force"] is False
     j = env.db["journal_admin"].find_one({"action": "repartition_creneaux"})
-    assert j["auteur"] == "doa@aco.fr" and j["details"]["ordre"] == "score" and j["details"]["places"] == 4
-    # deuxieme passage : jamais de reattribution, plus de place pour c70
-    r = _post(env.client, url, {"ordre": "score", "appliquer": True}).get_json()
-    assert r["places"] == 0 and r["candidats"] == 3
+    assert j["auteur"] == "doa@aco.fr" and j["details"]["ordre"] == "score" and j["details"]["places"] == 7
+    assert j["details"]["forces"] == 3
+    # deuxieme passage : jamais de reattribution
+    r = _post(env.client, url, {"ordre": "score", "appliquer": True, "complementaires": False}).get_json()
+    assert r["places"] == 0 and r["candidats"] == 0
     assert {c["id"]: c["avant"] for c in r["creneaux"]}["s1"] == 2
 
 
@@ -805,13 +813,15 @@ def test_repartir_par_ordre_alphabetique(env):
     assert r["places"] == 1
     assert env.db["candidats"].find_one({"_id": ObjectId(b)})["creneau"] == "s1"
     assert [x["id"] for x in r["non_places"]] == [a, c]
+    assert [x["motif"] for x in r["non_places"]] == ["complet", "complet"]
     r = _post(env.client, "/api/formation/admin/creneaux/repartir", {"ordre": "score", "appliquer": False}).get_json()
     assert r["places"] == 0
 
 
 def test_repartir_parametres_et_csrf(env):
     url = "/api/formation/admin/creneaux/repartir"
-    for corps in ({"ordre": "hasard", "appliquer": False}, {"ordre": "score", "appliquer": "oui"}, {}):
+    for corps in ({"ordre": "hasard", "appliquer": False}, {"ordre": "score", "appliquer": "oui"}, {},
+                  {"ordre": "score", "appliquer": False, "complementaires": "oui"}):
         assert _post(env.client, url, corps).status_code == 400, corps
     assert env.client.post(url, json={"ordre": "score", "appliquer": True}).status_code == 400  # sans CSRF
     r = _post(env.client, url, {"ordre": "score", "appliquer": False})
@@ -846,11 +856,11 @@ def test_export_par_creneau(env):
     assert ws["A1"].value.startswith("Samedi 12/12 [matin]") and ws["A1"].font.bold
     assert ws["A2"].value == "2 / 3 places"
     rows = list(ws.iter_rows(min_row=4, values_only=True))
-    assert list(rows[0]) == ["Nom", "Prénom", "Mobile", "E-mail", "Score test", "Score dossier", "Score final", "Vœu 1", "Vœu 2", "Émargement"]
-    assert [x[0] for x in rows[1:]] == ["=HYPERLINK(1)", "Zola"]
+    assert list(rows[0]) == ["Nom", "Prénom", "Mobile", "E-mail", "Score test", "Score dossier", "Score final", "Vœu 1", "Vœu 2", "Hors vœux", "Émargement"]
+    assert [x[0] for x in rows[1:3]] == ["=HYPERLINK(1)", "Zola"]
     # score test 55, pas de score de dossier : le score final vaut le test
     assert rows[2][2:9] == ("0612345678", "z@x.fr", 55, None, 55, "Samedi 12 matin", "Dimanche 13 après-midi")
-    assert rows[2][9] is None
+    assert rows[2][9] is None and rows[2][10] is None
     assert ws.cell(row=5, column=1).data_type == "s"   # jamais une formule
     assert ws.freeze_panes == "A5"
     assert wb[noms[1]]["A2"].value == "0 / 2 places" and wb[noms[2]]["A2"].value == "0 / 2 places"
@@ -859,6 +869,7 @@ def test_export_par_creneau(env):
     lc = list(wb["Liste complémentaire"].iter_rows(min_row=4, values_only=True))
     assert [x[1] for x in lc[1:]] == ["Comp2", "Comp1"]   # score decroissant
     assert lc[0][0] == "Rang" and lc[1][0] == 1 and lc[1][8] == "Session de janvier"
+    assert lc[0][10:12] == ("Créneau de réserve", "Hors vœux") and lc[1][10] is None
     vo = list(wb["Validés d'office"].iter_rows(min_row=4, values_only=True))
     assert [x[0] for x in vo[1:]] == ["Valide"]
 
@@ -884,3 +895,219 @@ def test_repartir_sur_les_creneaux_de_production_sans_voeu_explicite(env):
     assert r["creneaux"][4]["voeu"] == "janvier" and r["non_places"] == []
     assert env.db["candidats"].find_one({"email": "j00@x.fr"})["creneau"] == "c4"
     assert env.db["candidats"].find_one({"email": "j19@x.fr"})["creneau"] == "c5"
+
+
+# --- Repartition forcee, reserve des listes complementaires (03/12) ---------------------
+
+LIBELLES_PROD = ["samedi 12 décembre 2026 à 8h30", "samedi 12 décembre 2026 à 14h00",
+                 "dimanche 13 décembre 2026 à 8h30", "dimanche 13 décembre 2026 à 14h00",
+                 "samedi 30 janvier 2027 à 8h30", "samedi 30 janvier 2027 à 14h00",
+                 "dimanche 31 janvier 2027 à 8h30", "dimanche 31 janvier 2027 à 14h00"]
+
+
+def _creneaux_prod(db, places=2, reserve=None):
+    cr = []
+    for i, l in enumerate(LIBELLES_PROD):
+        c = {"id": "c%d" % i, "libelle": l, "places": places}
+        if reserve is not None:
+            c["reserve"] = reserve
+        cr.append(c)
+    db["reglages"].update_one({"_id": store.CAMPAGNE}, {"$set": {"creneaux": cr}}, upsert=True)
+
+
+def test_decision_creneau_de_reserve_et_creneau_force(env):
+    _creneaux(env.db)
+    a = _cand(env.db, "a@x.fr")
+    url = "/api/formation/admin/candidat/%s/decision" % a
+    r = _post(env.client, url, {"decision": "complementaire", "creneau": "d1"})
+    assert r.status_code == 200 and r.get_json()["creneau"] == "d1"
+    # liste complementaire -> liste initiale sans creneau precise : il garde son creneau
+    env.db["candidats"].update_one({"_id": ObjectId(a)}, {"$set": {"creneau_force": True}})
+    r = _post(env.client, url, {"decision": "convoque"})
+    c = env.db["candidats"].find_one({"_id": ObjectId(a)})
+    assert r.get_json()["creneau"] == "d1" and c["decision"] == "convoque" and c["creneau"] == "d1"
+    assert c["creneau_force"] is True        # meme creneau : la marque « hors voeux » reste
+    # attribution manuelle d'un autre creneau : creneau_force remis a false
+    _post(env.client, url, {"decision": "convoque", "creneau": "s1"})
+    c = env.db["candidats"].find_one({"_id": ObjectId(a)})
+    assert c["creneau"] == "s1" and c["creneau_force"] is False
+    env.db["candidats"].update_one({"_id": ObjectId(a)}, {"$set": {"creneau_force": True}})
+    _post(env.client, url, {"decision": "convoque", "creneau": None})
+    c = env.db["candidats"].find_one({"_id": ObjectId(a)})
+    assert c["creneau"] is None and c["creneau_force"] is False
+    r = _post(env.client, url, {"decision": "complementaire", "creneau": "zz"})
+    assert r.status_code == 400 and r.get_json()["error"] == "creneau_inconnu"
+    # sans decision : creneau remis a null
+    _post(env.client, url, {"decision": "complementaire", "creneau": "s1"})
+    assert _post(env.client, url, {"decision": None, "creneau": "s1"}).get_json()["creneau"] is None
+    # la ligne et la fiche portent creneau_force
+    env.db["candidats"].update_one({"_id": ObjectId(a)}, {"$set": {
+        "decision": "complementaire", "creneau": "s1", "creneau_force": True}})
+    l = env.client.get("/api/formation/admin/candidats").get_json()["candidats"][0]
+    assert l["creneau_force"] is True and l["creneau_libelle"].startswith("samedi")
+    d = env.client.get("/api/formation/admin/tentative/%s" % a).get_json()
+    assert d["candidat"]["creneau_force"] is True
+    # decompte : les complementaires comptent en reserve, pas dans les places
+    assert [(x["id"], x["attribues"], x["reserve_attribuee"], x["reserve"]) for x in d["creneaux"]] == [
+        ("s1", 0, 1, 6), ("d1", 0, 0, 6)]
+
+
+def test_reserve_dans_les_reglages(env):
+    url = "/api/formation/admin/reglages"
+    r = _post(env.client, url, {"creneaux": [
+        {"id": "s1", "libelle": "samedi 12 décembre 2026 à 8h30", "places": 18, "reserve": 4},
+        {"id": "s2", "libelle": "samedi 12 décembre 2026 à 14h00", "places": 18, "reserve": 0},
+        {"id": "s3", "libelle": "dimanche 13 décembre 2026 à 8h30", "places": 18}]}, "put")
+    assert r.status_code == 200, r.get_json()
+    assert [c["reserve"] for c in r.get_json()["creneaux"]] == [4, 0, 6]
+    assert [c["reserve"] for c in store.reglages(env.db)["creneaux"]] == [4, 0, 6]
+    g = env.client.get(url).get_json()["creneaux"]
+    assert [(c["reserve"], c["reserve_attribuee"]) for c in g] == [(4, 0), (0, 0), (6, 0)]
+    for mauvais in (-1, True, 1.5, "3", 10001):
+        r = _post(env.client, url, {"creneaux": [{"id": "s1", "libelle": "x", "places": 1, "reserve": mauvais}]}, "put")
+        assert r.status_code == 400 and r.get_json()["error"] == "creneaux_invalides", mauvais
+    # creneau sans champ reserve (saisi avant le 03/12) : 6 par defaut
+    env.db["reglages"].update_one({"_id": store.CAMPAGNE}, {"$set": {"creneaux": [
+        {"id": "s1", "libelle": "samedi", "places": 18}]}})
+    assert env.client.get(url).get_json()["creneaux"][0]["reserve"] == 6
+    # un creneau de reserve attribue ne se supprime pas
+    a = _cand(env.db, "a@x.fr")
+    _post(env.client, "/api/formation/admin/candidat/%s/decision" % a, {"decision": "complementaire", "creneau": "s1"})
+    r = _post(env.client, url, {"creneaux": []}, "put")
+    assert r.status_code == 400 and r.get_json()["error"] == "creneau_utilise"
+
+
+def test_repartir_force_sur_les_creneaux_de_production(env):
+    """Vœu 1, vœu 2, puis place forcee sur le premier creneau libre dans l'ordre des
+    reglages (autres dates de decembre d'abord, puis janvier). Jamais au-dela des places."""
+    _creneaux_prod(env.db, places=2)
+    ids = {}
+    for i, note in enumerate([100, 99, 98, 97, 96, 95]):
+        ids["s%d" % note] = _convoque(env.db, "s%d@x.fr" % note, "S%d" % note, "sam_matin", "aucun", note)
+    ids["v2"] = _convoque(env.db, "v2@x.fr", "V2", "sam_matin", "dim_matin", 90)
+    ids["sam_am"] = _convoque(env.db, "am@x.fr", "Am", "sam_am", None, 50)
+    for note in range(80, 73, -1):
+        ids["j%d" % note] = _convoque(env.db, "j%d@x.fr" % note, "J%d" % note, "janvier", "aucun", note)
+    ids["n40"] = _convoque(env.db, "n40@x.fr", "N40", None, None, 40)
+    ids["n30"] = _convoque(env.db, "n30@x.fr", "N30", None, None, 30)
+    url = "/api/formation/admin/creneaux/repartir"
+    r = _post(env.client, url, {"ordre": "score", "appliquer": True})
+    assert r.status_code == 200, r.get_json()
+    d = r.get_json()
+    par = {c["id"]: (c["ajoutes"], c["voeu1"], c["voeu2"], c["forces"]) for c in d["creneaux"]}
+    assert par == {"c0": (2, 2, 0, 0), "c1": (2, 1, 0, 1), "c2": (2, 0, 1, 1), "c3": (2, 0, 0, 2),
+                   "c4": (2, 2, 0, 0), "c5": (2, 2, 0, 0), "c6": (2, 2, 0, 0), "c7": (2, 1, 0, 1)}
+    assert d["places"] == 16 and d["candidats"] == 17
+    cr = {k: env.db["candidats"].find_one({"_id": ObjectId(v)}) for k, v in ids.items()}
+    assert [cr[k]["creneau"] for k in ("s100", "s99", "s98", "s97", "s96", "s95")] == ["c0", "c0", "c1", "c2", "c3", "c3"]
+    assert cr["v2"]["creneau"] == "c2" and cr["v2"]["creneau_force"] is False
+    assert cr["n40"]["creneau"] == "c7" and cr["n40"]["creneau_force"] is True
+    assert [x["id"] for x in d["forces"]] == [ids[k] for k in ("s98", "s97", "s96", "s95", "n40")]
+    assert d["forces"][0]["creneau_libelle"] == "samedi 12 décembre 2026 à 14h00"
+    assert d["forces"][0]["voeu1"] == "sam_matin" and d["forces"][0]["voeu2"] == "aucun"
+    assert [(x["id"], x["motif"]) for x in d["non_places"]] == [(ids["n30"], "complet")]
+    for c in d["creneaux"]:
+        assert c["avant"] + c["ajoutes"] <= c["places"]
+
+
+def test_repartir_janvier_jamais_force_en_decembre(env):
+    """1er vœu janvier : vœu 1, vœu 2, puis seulement un creneau de janvier ; sinon non place
+    (janvier_complet) meme s'il reste de la place en decembre."""
+    env.db["reglages"].update_one({"_id": store.CAMPAGNE}, {"$set": {"creneaux": [
+        {"id": "s1", "libelle": LIBELLES_PROD[0], "places": 5},
+        {"id": "j1", "libelle": LIBELLES_PROD[4], "places": 1},
+        {"id": "j2", "libelle": "Session de rattrapage", "places": 3}]}}, upsert=True)
+    a = _convoque(env.db, "a@x.fr", "A", "janvier", "aucun", 90)
+    b = _convoque(env.db, "b@x.fr", "B", "janvier", None, 80)
+    c = _convoque(env.db, "c@x.fr", "C", "janvier", "sam_matin", 70)   # 2e voeu decembre : permis
+    r = _post(env.client, "/api/formation/admin/creneaux/repartir", {"ordre": "score", "appliquer": True}).get_json()
+    assert env.db["candidats"].find_one({"_id": ObjectId(a)})["creneau"] == "j1"
+    assert env.db["candidats"].find_one({"_id": ObjectId(b)})["creneau"] is None
+    cc = env.db["candidats"].find_one({"_id": ObjectId(c)})
+    assert cc["creneau"] == "s1" and cc["creneau_force"] is False
+    assert [(x["id"], x["motif"]) for x in r["non_places"]] == [(b, "janvier_complet")]
+    assert r["forces"] == []
+
+
+def test_repartir_la_liste_complementaire_en_reserve(env):
+    env.db["reglages"].update_one({"_id": store.CAMPAGNE}, {"$set": {"creneaux": [
+        {"id": "c0", "libelle": LIBELLES_PROD[0], "places": 1, "reserve": 1},
+        {"id": "c1", "libelle": LIBELLES_PROD[1], "places": 1, "reserve": 2},
+        {"id": "c4", "libelle": LIBELLES_PROD[4], "places": 1, "reserve": 1}]}}, upsert=True)
+    conv = _convoque(env.db, "conv@x.fr", "Conv", "sam_matin", None, 90)
+    k = {}
+    # ordre alpha demande : la liste complementaire reste traitee par score final decroissant
+    for cle, nom, v1, v2, note in (("k1", "Zz", "sam_matin", "aucun", 70), ("k2", "Yy", "sam_matin", "sam_am", 65),
+                                   ("k3", "Xx", "janvier", None, 60), ("k4", "Ww", "janvier", "aucun", 55),
+                                   ("k5", "Vv", None, None, 50), ("k6", "Aa", "sam_matin", None, 45)):
+        k[cle] = _convoque(env.db, cle + "@x.fr", nom, v1, v2, note, decision="complementaire")
+    _convoque(env.db, "kf@x.fr", "Fictif", "sam_matin", None, 99, decision="complementaire", fictif=True)
+    kd = _convoque(env.db, "kd@x.fr", "Dispense", "sam_matin", None, 99, decision="complementaire", dispense=True)
+    url = "/api/formation/admin/creneaux/repartir"
+    r = _post(env.client, url, {"ordre": "alpha", "appliquer": False}).get_json()
+    assert r["places"] == 1 and {c["id"]: c["ajoutes"] for c in r["creneaux"]}["c0"] == 1
+    lc = r["complementaires"]
+    assert lc["candidats"] == 6 and lc["places"] == 4
+    par = {c["id"]: c for c in lc["creneaux"]}
+    assert (par["c0"]["reserve"], par["c0"]["avant"], par["c0"]["ajoutes"], par["c0"]["voeu1"]) == (1, 0, 1, 1)
+    assert (par["c1"]["reserve"], par["c1"]["ajoutes"], par["c1"]["voeu2"], par["c1"]["forces"]) == (2, 2, 1, 1)
+    assert (par["c4"]["ajoutes"], par["c4"]["voeu1"]) == (1, 1)
+    assert [x["id"] for x in lc["forces"]] == [k["k5"]] and lc["forces"][0]["creneau"] == "c1"
+    assert [(x["id"], x["motif"]) for x in lc["non_places"]] == [(k["k4"], "janvier_complet"), (k["k6"], "complet")]
+    assert env.db["candidats"].count_documents({"decision": "complementaire", "creneau": {"$ne": None}}) == 0
+    r = _post(env.client, url, {"ordre": "alpha", "appliquer": True}).get_json()
+    assert r["complementaires"]["places"] == 4
+    cr = {c: env.db["candidats"].find_one({"_id": ObjectId(v)}) for c, v in k.items()}
+    assert {c: x.get("creneau") for c, x in cr.items()} == {
+        "k1": "c0", "k2": "c1", "k3": "c4", "k4": None, "k5": "c1", "k6": None}
+    assert cr["k5"]["creneau_force"] is True and cr["k1"]["creneau_force"] is False
+    assert cr["k1"]["decision"] == "complementaire"
+    assert env.db["candidats"].find_one({"_id": ObjectId(conv)})["creneau"] == "c0"
+    assert env.db["candidats"].find_one({"_id": ObjectId(kd)}).get("creneau") is None
+    j = env.db["journal_admin"].find_one({"action": "repartition_creneaux"})
+    assert j["details"]["complementaires"]["places"] == 4
+    # decompte des reglages : places (convoques) et reserve (complementaires) separees
+    g = {c["id"]: c for c in env.client.get("/api/formation/admin/reglages").get_json()["creneaux"]}
+    assert (g["c0"]["attribues"], g["c0"]["reserve_attribuee"]) == (1, 1)
+    assert (g["c1"]["attribues"], g["c1"]["reserve_attribuee"]) == (0, 2)
+
+
+def test_repartir_sans_la_liste_complementaire(env):
+    _creneaux_prod(env.db, places=2)
+    _convoque(env.db, "k@x.fr", "K", "sam_matin", None, 70, decision="complementaire")
+    r = _post(env.client, "/api/formation/admin/creneaux/repartir",
+              {"ordre": "score", "appliquer": True, "complementaires": False}).get_json()
+    assert r["complementaires"] is None
+    assert env.db["candidats"].find_one({"email": "k@x.fr"}).get("creneau") is None
+
+
+def test_export_par_creneau_avec_la_reserve(env):
+    import openpyxl
+    _creneaux_prod(env.db, places=3, reserve=2)
+    _convoque(env.db, "a@x.fr", "Alpha", "sam_matin", None, 60, creneau="c0")
+    f = _convoque(env.db, "b@x.fr", "Beta", "dim_am", None, 50, creneau="c0")
+    env.db["candidats"].update_one({"_id": ObjectId(f)}, {"$set": {"creneau_force": True}})
+    _convoque(env.db, "k1@x.fr", "Kilo", "sam_matin", None, 40, creneau="c0", decision="complementaire")
+    k2 = _convoque(env.db, "k2@x.fr", "Lima", "dim_am", None, 45, creneau="c0", decision="complementaire")
+    env.db["candidats"].update_one({"_id": ObjectId(k2)}, {"$set": {"creneau_force": True, "tel": "0699999999"}})
+    _convoque(env.db, "k3@x.fr", "Mike", "sam_am", None, 44, decision="complementaire")
+    wb = openpyxl.load_workbook(io.BytesIO(env.client.get("/api/formation/admin/export/creneaux.xlsx").get_data()))
+    ws = wb[wb.sheetnames[0]]
+    assert ws["A2"].value == "2 / 3 places"
+    rows = list(ws.iter_rows(min_row=4, values_only=True))
+    assert [x[0] for x in rows[1:3]] == ["Alpha", "Beta"]
+    assert rows[1][9] is None and rows[2][9] == "oui"
+    i = [n for n, x in enumerate(rows) if x[0] == "Liste complémentaire (à appeler en cas de désistement)"]
+    assert len(i) == 1
+    i = i[0]
+    assert rows[i][1] == "2 / 2 en réserve"
+    assert list(rows[i + 1][:4]) == ["Rang", "Nom", "Prénom", "Mobile"] and rows[i + 1][10] == "Hors vœux"
+    assert [x[:4] for x in rows[i + 2:i + 4]] == [(1, "Lima", "A", "0699999999"), (2, "Kilo", "A", "0612345678")]
+    assert rows[i + 2][10] == "oui" and rows[i + 3][10] is None
+    assert len(rows) == i + 4
+    # creneau sans reserve : section presente, vide
+    rows2 = list(wb[wb.sheetnames[1]].iter_rows(min_row=4, values_only=True))
+    assert any(x[0] == "Liste complémentaire (à appeler en cas de désistement)" and x[1] == "0 / 2 en réserve" for x in rows2)
+    lc = list(wb["Liste complémentaire"].iter_rows(min_row=4, values_only=True))
+    assert [(x[1], x[10], x[11]) for x in lc[1:]] == [
+        ("Lima", LIBELLES_PROD[0], "oui"), ("Mike", None, None), ("Kilo", LIBELLES_PROD[0], None)]

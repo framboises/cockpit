@@ -44,12 +44,13 @@
     creneau_inconnu: "Créneau inconnu : rechargez la page.",
     dispense: "Candidat validé d'office : il ne reçoit pas de décision.",
     seuils_invalides: "Seuils entre 0 et 100, le seuil complémentaire au plus égal à celui de la liste initiale.",
-    creneaux_invalides: "Créneaux : libellé obligatoire (une ligne, 120 caractères), places entières de 1 à 10000.",
+    creneaux_invalides: "Créneaux : libellé obligatoire (une ligne, 120 caractères), places entières de 1 à 10000, réserve entière de 0 à 10000.",
     creneau_utilise: "Un créneau attribué à un candidat ne peut pas être supprimé : changez d'abord le créneau de ses candidats.",
     gabarit_a_completer: "Le gabarit contient encore « [à compléter] » : complétez-le et enregistrez avant d'envoyer.",
     type_inconnu: "Type d'e-mail inconnu.",
     ordre_invalide: "Ordre de répartition inconnu.",
     appliquer_invalide: "Requête invalide.",
+    complementaires_invalide: "Requête invalide.",
     aucun_creneau: "Aucun créneau : créez-les d'abord dans l'onglet Réglages.",
     voeu_inconnu: "Vœu de créneau inconnu."
   };
@@ -61,8 +62,8 @@
   var VOEUX_COURTS = {sam_matin: "Sam. matin", sam_am: "Sam. a-m", dim_matin: "Dim. matin", dim_am: "Dim. a-m",
                       janvier: "Janvier", aucun: "Aucun"};
   var ORDRE_VOEU = ["sam_matin", "sam_am", "dim_matin", "dim_am", "janvier", "aucun"];
-  var MOTIFS_NON_PLACE = {sans_voeu: "aucun vœu de créneau", voeu_sans_creneau: "aucun créneau ne correspond à ses vœux",
-                          complet: "créneaux de ses vœux complets"};
+  var MOTIFS_NON_PLACE = {complet: "plus aucune place libre sur aucun créneau",
+                          janvier_complet: "1er vœu janvier et créneaux de janvier complets (jamais placé d'office en décembre)"};
   var TYPES_EMAIL = {invitation: "Invitation au test", convocation: "Convocation",
                      complementaire: "Liste complémentaire", refus: "Refus"};
 
@@ -308,7 +309,10 @@
       case "final": return el("td", {"class": "fa-num fa-fort", text: fmtNum(l.final)});
       case "decision": return el("td", null, [etiquetteDecision(l)]);
       case "creneau":
-        if (l.creneau_libelle) return el("td", {text: l.creneau_libelle});
+        if (l.creneau_libelle) return el("td", null, [
+          el("span", {text: (l.decision === "complementaire" ? "Réserve : " : "") + l.creneau_libelle}),
+          l.creneau_force ? el("span", {"class": "fa-tag fa-tag-alerte", text: "hors vœux",
+            title: "Placé d'office par la répartition, hors de ses vœux : à prévenir"}) : null]);
         return el("td", null, [l.decision === "convoque" && !l.dispense
           ? el("span", {"class": "fa-tag fa-tag-alerte", text: "sans créneau"}) : null]);
       case "voeux": return el("td", {text: texteVoeux(l, false), title: texteVoeux(l, true) || null});
@@ -719,7 +723,7 @@
       api("POST", "/candidat/" + encodeURIComponent(id) + "/decision", {decision: decision, creneau: creneau}).then(function (r) {
         if (!r.ok) { boutons.forEach(function (b) { b.disabled = false; }); toast("error", message(r)); return; }
         toast(r.depassement ? "warning" : "success", r.depassement
-          ? "Décision enregistrée. Attention : ce créneau dépasse son nombre de places."
+          ? "Décision enregistrée. Attention : ce créneau dépasse son nombre de places" + (r.decision === "complementaire" ? " de réserve." : ".")
           : "Décision enregistrée : " + (r.decision ? DECISIONS[r.decision] : "aucune") + ".");
         chargerCandidats();
         ouvrirDetail(id);
@@ -730,31 +734,45 @@
      ["non_retenu", DECISIONS.non_retenu]].forEach(function (o) {
       var actif = (c.decision || null) === o[0];
       var b = el("button", {type: "button", "class": actif ? "is-on" : null, "aria-pressed": actif ? "true" : "false",
-        text: o[1], onclick: function () { if (!actif) envoyer(o[0], o[0] === "convoque" ? (c.creneau || null) : null); }});
+        text: o[1], onclick: function () {
+          if (!actif) envoyer(o[0], o[0] === "convoque" || o[0] === "complementaire" ? (c.creneau || null) : null);
+        }});
       boutons.push(b);
       choix.appendChild(b);
     });
     box.appendChild(choix);
-    if (c.decision === "convoque") {
-      var sel = el("select", {"aria-label": "Créneau de sélection"}, [el("option", {value: "", text: "Choisir un créneau..."})]);
+    if (c.decision === "convoque" || c.decision === "complementaire") {
+      // Liste initiale : creneau sur les places ; liste complementaire : creneau de reserve
+      // (a appeler en cas de desistement sur ce creneau), compte sur la reserve.
+      var reserve = c.decision === "complementaire";
+      var titreSel = reserve ? "Créneau de réserve" : "Créneau de sélection";
+      var occupe = function (cr) { return reserve ? cr.reserve_attribuee : cr.attribues; };
+      var limite = function (cr) { return reserve ? cr.reserve : cr.places; };
+      var sel = el("select", {"aria-label": titreSel},
+        [el("option", {value: "", text: reserve ? "Aucun créneau de réserve" : "Choisir un créneau..."})]);
       creneaux.forEach(function (cr) {
-        var plein = cr.attribues >= cr.places && cr.id !== c.creneau;
+        var plein = occupe(cr) >= limite(cr) && cr.id !== c.creneau;
         var v = cr.voeu_effectif;
         var rang = v && v === c.voeu1 ? " · 1er vœu" : v && v === c.voeu2 ? " · 2e vœu" : "";
-        sel.appendChild(el("option", {value: cr.id, text: cr.libelle + " (" + cr.attribues + " / " + cr.places + ")" +
-          rang + (plein ? " · complet" : "")}));
+        sel.appendChild(el("option", {value: cr.id, text: cr.libelle + " (" + occupe(cr) + " / " + limite(cr) +
+          (reserve ? " en réserve" : "") + ")" + rang + (plein ? " · complet" : "")}));
       });
       sel.value = c.creneau || "";
-      sel.addEventListener("change", function () { sel.disabled = true; envoyer("convoque", sel.value || null); });
+      sel.addEventListener("change", function () { sel.disabled = true; envoyer(c.decision, sel.value || null); });
       boutons.push(sel);
-      box.appendChild(el("label", {"class": "fa-field"}, ["Créneau de sélection", sel]));
+      box.appendChild(el("label", {"class": "fa-field"}, [titreSel, sel]));
       var cur = creneaux.filter(function (cr) { return cr.id === c.creneau; })[0];
+      if (c.creneau && c.creneau_force) {
+        box.appendChild(el("p", {"class": "fa-plein", text: "Créneau hors vœux : donné d'office par la répartition automatique (vœux : " +
+          (texteVoeux(c, false) || "aucun") + "). Prévenez le candidat ; choisir un autre créneau retire cette marque."}));
+      }
       if (!creneaux.length) {
         box.appendChild(el("p", {"class": "fa-plein", text: "Aucun créneau : créez-les dans l'onglet Réglages."}));
-      } else if (!c.creneau) {
+      } else if (!c.creneau && !reserve) {
         box.appendChild(el("p", {"class": "fa-plein", text: "Sans créneau, la convocation ne partira pas."}));
-      } else if (cur && cur.attribues > cur.places) {
-        box.appendChild(el("p", {"class": "fa-plein", text: "Créneau au-delà de ses places : " + cur.attribues + " / " + cur.places + "."}));
+      } else if (cur && occupe(cur) > limite(cur)) {
+        box.appendChild(el("p", {"class": "fa-plein", text: (reserve ? "Réserve" : "Créneau") + " au-delà de ses places : " +
+          occupe(cur) + " / " + limite(cur) + "."}));
       }
     }
     if (c.decision_le) box.appendChild(el("p", {"class": "fa-muted", text: "Décidé le " + fmtDate(c.decision_le) + "."}));
@@ -850,60 +868,90 @@
 
   var apercuRepartition = null;
 
-  function afficherRepartition(r, applique) {
-    var z = vider($("fa-rep-res"));
+  // Une partie du rapport : convoques (sur les places) ou liste complementaire (sur la reserve)
+  function partieRepartition(r, reserve, applique) {
     var tb = el("tbody");
     r.creneaux.forEach(function (c) {
-      var apres = c.avant + c.ajoutes;
+      var lim = reserve ? c.reserve : c.places, apres = c.avant + c.ajoutes;
       tb.appendChild(el("tr", null, [el("td", {text: c.libelle}), el("td", {text: c.voeu ? VOEUX[c.voeu] : "aucun"}),
-        el("td", {"class": "fa-num", text: String(c.avant)}), el("td", {"class": "fa-num", text: c.ajoutes ? "+" + c.ajoutes : "0"}),
-        el("td", {"class": "fa-num" + (apres >= c.places ? " fa-plein" : ""), text: apres + " / " + c.places})]));
+        el("td", {"class": "fa-num", text: String(c.avant)}),
+        el("td", {"class": "fa-num", text: String(c.voeu1)}), el("td", {"class": "fa-num", text: String(c.voeu2)}),
+        el("td", {"class": "fa-num" + (c.forces ? " fa-plein" : ""), text: String(c.forces)}),
+        el("td", {"class": "fa-num" + (apres >= lim ? " fa-plein" : ""), text: apres + " / " + lim})]));
     });
-    z.appendChild(el("div", {"class": "fa-kpis"}, [kpi(r.candidats, "convoqués sans créneau avant"),
-      kpi(r.places, applique ? "placés" : "à placer"), kpi(r.non_places.length, "non placés", r.non_places.length > 0)]));
-    z.appendChild(el("div", {"class": "fa-table-wrap fa-rep-wrap"}, [el("table", {"class": "fa-table fa-rep-table"}, [
-      el("thead", null, [el("tr", null, [el("th", {text: "Créneau"}), el("th", {text: "Vœu"}),
-        el("th", {"class": "fa-num", text: "Avant"}), el("th", {"class": "fa-num", text: "Ajoutés"}),
-        el("th", {"class": "fa-num", text: "Après / places"})])]), tb])]));
-    z.appendChild(listeRapport("Non placés (à placer à la main dans leur fiche)", r.non_places, function (x) {
-      return x.nom + " " + x.prenom + (x.global === null ? " (sans score)" : " (" + fmtNum(x.global) + ")") +
-        " : " + MOTIFS_NON_PLACE[x.motif] + " ; vœux " + (texteVoeux(x, false) || "aucun");
-    }));
+    var qui = reserve ? "complémentaire" : "convoqué";
+    return el("div", null, [
+      el("h3", {text: reserve ? "Liste complémentaire (réserve de chaque créneau)" : "Liste initiale (places)"}),
+      el("div", {"class": "fa-kpis"}, [kpi(r.candidats, qui + "s sans créneau avant"),
+        kpi(r.places, applique ? "placés" : "à placer"),
+        kpi(r.forces.length, "hors vœux (à prévenir)", r.forces.length > 0),
+        kpi(r.non_places.length, "non placés", r.non_places.length > 0)]),
+      el("div", {"class": "fa-table-wrap fa-rep-wrap"}, [el("table", {"class": "fa-table fa-rep-table"}, [
+        el("thead", null, [el("tr", null, [el("th", {text: "Créneau"}), el("th", {text: "Vœu"}),
+          el("th", {"class": "fa-num", text: "Avant"}), el("th", {"class": "fa-num", text: "Vœu 1"}),
+          el("th", {"class": "fa-num", text: "Vœu 2"}), el("th", {"class": "fa-num", text: "Forcés"}),
+          el("th", {"class": "fa-num", text: reserve ? "Après / réserve" : "Après / places"})])]), tb])]),
+      listeRapport("Placés hors de leurs vœux (à prévenir)", r.forces, function (x) {
+        return x.nom + " " + x.prenom + " : vœux " + (texteVoeux(x, false) || "aucun") + " -> " + x.creneau_libelle;
+      }),
+      listeRapport("Non placés (à placer à la main dans leur fiche)", r.non_places, function (x) {
+        return x.nom + " " + x.prenom + (x.final === null ? " (sans score)" : " (" + fmtNum(x.final) + ")") +
+          " : " + MOTIFS_NON_PLACE[x.motif] + " ; vœux " + (texteVoeux(x, false) || "aucun");
+      })]);
+  }
+
+  function afficherRepartition(r, applique) {
+    var z = vider($("fa-rep-res"));
+    z.appendChild(partieRepartition(r, false, applique));
+    if (r.complementaires) z.appendChild(partieRepartition(r.complementaires, true, applique));
     z.appendChild(el("p", {"class": "fa-muted", text: applique
       ? "Créneaux écrits (fictifs exclus du décompte). Aucun e-mail ne part ici."
       : "Aperçu seulement : rien n'est écrit. Les places prises par des candidats fictifs ne sont pas comptées."}));
   }
 
+  function optionsRepartition() {
+    return {ordre: $("fa-rep-ordre").value, complementaires: $("fa-rep-comp").checked};
+  }
+
+  function nbPlaces(r) { return r.places + (r.complementaires ? r.complementaires.places : 0); }
+
   function apercuRepartir() {
-    var ordre = $("fa-rep-ordre").value;
-    api("POST", "/creneaux/repartir", {ordre: ordre, appliquer: false}).then(function (r) {
+    var o = optionsRepartition();
+    api("POST", "/creneaux/repartir", {ordre: o.ordre, complementaires: o.complementaires, appliquer: false}).then(function (r) {
       if (!r.ok) { toast("error", message(r)); return; }
-      apercuRepartition = {ordre: ordre, n: r};
+      apercuRepartition = {ordre: o.ordre, complementaires: o.complementaires, n: r};
       afficherRepartition(r, false);
-      $("fa-rep-appliquer").disabled = !r.places;
+      $("fa-rep-appliquer").disabled = !nbPlaces(r);
     });
   }
 
   function appliquerRepartir() {
-    var ordre = $("fa-rep-ordre").value, a = apercuRepartition;
-    if (!a || a.ordre !== ordre) {
+    var o = optionsRepartition(), a = apercuRepartition;
+    if (!a || a.ordre !== o.ordre || a.complementaires !== o.complementaires) {
       toast("warning", "Faites d'abord l'aperçu de cette répartition.");
       $("fa-rep-appliquer").disabled = true;
       return;
     }
-    var contenu = el("div", null, [
-      el("p", {text: pluriel(a.n.places, "convoqué") + " sans créneau recevront un créneau selon leurs vœux (" +
-        (ordre === "score" ? "par score global décroissant" : "par nom puis prénom") + ")."}),
-      el("p", {text: a.n.non_places.length ? pluriel(a.n.non_places.length, "convoqué") + " resteront sans créneau." : "Tous les convoqués sans créneau seront placés."}),
+    var n = a.n, lc = n.complementaires;
+    var lignes = [el("li", {text: pluriel(n.places, "convoqué") + " sans créneau recevront un créneau (" +
+      (o.ordre === "score" ? "par score final décroissant" : "par nom puis prénom") + "), dont " +
+      n.forces.length + " hors de leurs vœux."})];
+    if (n.non_places.length) lignes.push(el("li", {text: pluriel(n.non_places.length, "convoqué") + " resteront sans créneau."}));
+    if (lc) {
+      lignes.push(el("li", {text: pluriel(lc.places, "complémentaire") + " recevront un créneau de réserve (par score final décroissant), dont " +
+        lc.forces.length + " hors de leurs vœux."}));
+      if (lc.non_places.length) lignes.push(el("li", {text: pluriel(lc.non_places.length, "complémentaire") + " resteront sans créneau de réserve."}));
+    }
+    var contenu = el("div", null, [el("ul", null, lignes),
       el("p", {"class": "fa-muted", text: "Un créneau déjà attribué n'est jamais changé. Aucun e-mail ne part ici."})]);
-    modale("Répartir les convoqués sur les créneaux", contenu, "Répartir").then(function (ok) {
+    modale("Répartir sur les créneaux", contenu, "Répartir").then(function (ok) {
       if (!ok) return;
       $("fa-rep-appliquer").disabled = true;
-      api("POST", "/creneaux/repartir", {ordre: ordre, appliquer: true}).then(function (r) {
+      api("POST", "/creneaux/repartir", {ordre: o.ordre, complementaires: o.complementaires, appliquer: true}).then(function (r) {
         apercuRepartition = null;
         if (!r.ok) { toast("error", message(r)); return; }
         afficherRepartition(r, true);
-        toast("success", pluriel(r.places, "créneau") + " attribué(s).");
+        toast("success", pluriel(nbPlaces(r), "créneau") + " attribué(s).");
         chargerCandidats();
       });
     });
@@ -949,7 +997,7 @@
   var VARIABLES = {
     invitation: ["{prenom}", "{nom}", "{lien}", "{date_limite}", "{contact}"],
     convocation: ["{prenom}", "{nom}", "{creneau}", "{contact}"],
-    complementaire: ["{prenom}", "{nom}", "{contact}"],
+    complementaire: ["{prenom}", "{nom}", "{creneau}", "{contact}"],
     refus: ["{prenom}", "{nom}", "{contact}"]
   };
   var CIBLES_FIXES = {
@@ -1378,7 +1426,9 @@
 
   function chargerCreneaux(liste) {
     creneauxEdit = liste.map(function (c) {
-      return {id: c.id, libelle: c.libelle || "", places: c.places, attribues: c.attribues || 0, voeu: c.voeu || null};
+      return {id: c.id, libelle: c.libelle || "", places: c.places, attribues: c.attribues || 0, voeu: c.voeu || null,
+              reserve: c.reserve === undefined || c.reserve === null ? 6 : c.reserve,
+              reserve_attribuee: c.reserve_attribuee || 0};
     });
     dessinerCreneaux();
   }
@@ -1386,7 +1436,7 @@
   function dessinerCreneaux() {
     var tb = vider($("fa-cr-corps"));
     if (!creneauxEdit.length) {
-      tb.appendChild(el("tr", null, [el("td", {"class": "fa-vide", colspan: "5", text: "Aucun créneau. Ajoutez-en un."})]));
+      tb.appendChild(el("tr", null, [el("td", {"class": "fa-vide", colspan: "7", text: "Aucun créneau. Ajoutez-en un."})]));
     }
     creneauxEdit.forEach(function (cr, i) {
       var lib = el("input", {type: "text", maxlength: "120", value: cr.libelle, placeholder: "samedi 12 décembre 2026 à 9 h 00",
@@ -1415,11 +1465,24 @@
       var pl = el("input", {type: "number", min: "1", step: "1", value: cr.places ? String(cr.places) : "", "aria-label": "Places"});
       pl.addEventListener("input", function () { cr.places = pl.value === "" ? null : Number(pl.value); majOcc(); });
       majOcc();
+      // Reserve : complementaires a appeler en cas de desistement sur ce creneau
+      var occR = el("td", {"class": "fa-num"});
+      function majOccR() {
+        var trop = cr.id && cr.reserve !== null && cr.reserve_attribuee > cr.reserve;
+        occR.textContent = cr.id ? cr.reserve_attribuee + " / " + (cr.reserve === null ? "?" : cr.reserve) : "nouveau";
+        occR.className = "fa-num" + (trop ? " fa-plein" : "");
+        occR.title = trop ? "Plus de complémentaires que de places de réserve" : "";
+      }
+      var rs = el("input", {type: "number", min: "0", step: "1", value: cr.reserve === null ? "" : String(cr.reserve),
+                            "aria-label": "Réserve (liste complémentaire)"});
+      rs.addEventListener("input", function () { cr.reserve = rs.value === "" ? null : Number(rs.value); majOccR(); });
+      majOccR();
+      var utilise = cr.attribues + cr.reserve_attribuee;
       var sup = el("button", {"class": "fa-icon-btn", type: "button", "aria-label": "Supprimer le créneau",
-        title: cr.attribues ? "Attribué à " + pluriel(cr.attribues, "candidat") + " : suppression impossible" : "Supprimer",
-        disabled: cr.attribues > 0, onclick: function () { creneauxEdit.splice(i, 1); dessinerCreneaux(); }}, [icone("delete")]);
+        title: utilise ? "Attribué à " + pluriel(utilise, "candidat") + " : suppression impossible" : "Supprimer",
+        disabled: utilise > 0, onclick: function () { creneauxEdit.splice(i, 1); dessinerCreneaux(); }}, [icone("delete")]);
       tb.appendChild(el("tr", null, [el("td", {"class": "fa-cr-lib"}, [lib]), el("td", {"class": "fa-cr-voeu"}, [selV]),
-        el("td", {"class": "fa-cr-places"}, [pl]), occ,
+        el("td", {"class": "fa-cr-places"}, [pl]), occ, el("td", {"class": "fa-cr-places"}, [rs]), occR,
         el("td", null, [sup])]));
     });
   }
@@ -1441,7 +1504,7 @@
   }
 
   function ajouterCreneau() {
-    creneauxEdit.push({id: null, libelle: "", places: 10, attribues: 0, voeu: null});
+    creneauxEdit.push({id: null, libelle: "", places: 10, attribues: 0, voeu: null, reserve: 6, reserve_attribuee: 0});
     dessinerCreneaux();
     var champs = $("fa-cr-corps").querySelectorAll("input[type=text]");
     if (champs.length) champs[champs.length - 1].focus();
@@ -1449,11 +1512,14 @@
 
   function enregistrerCreneaux() {
     var liste = creneauxEdit.map(function (c) {
-      var x = {libelle: (c.libelle || "").trim(), places: c.places, voeu: c.voeu || null};
+      var x = {libelle: (c.libelle || "").trim(), places: c.places, voeu: c.voeu || null, reserve: c.reserve};
       if (c.id) x.id = c.id;
       return x;
     });
-    if (liste.some(function (c) { return !c.libelle || !(c.places >= 1) || Math.floor(c.places) !== c.places; })) {
+    if (liste.some(function (c) {
+      return !c.libelle || !(c.places >= 1) || Math.floor(c.places) !== c.places ||
+        !(c.reserve >= 0) || Math.floor(c.reserve) !== c.reserve;
+    })) {
       toast("warning", ERREURS.creneaux_invalides); return;
     }
     $("fa-cr-enregistrer").disabled = true;
@@ -1496,7 +1562,9 @@
     });
     $("fa-rep-apercu").addEventListener("click", apercuRepartir);
     $("fa-rep-appliquer").addEventListener("click", appliquerRepartir);
-    $("fa-rep-ordre").addEventListener("change", function () { apercuRepartition = null; $("fa-rep-appliquer").disabled = true; });
+    ["fa-rep-ordre", "fa-rep-comp"].forEach(function (i) {
+      $(i).addEventListener("change", function () { apercuRepartition = null; $("fa-rep-appliquer").disabled = true; });
+    });
     $("fa-f-fictifs").addEventListener("change", chargerCandidats);
     var att = null;
     $("fa-f-q").addEventListener("input", function () { clearTimeout(att); att = setTimeout(chargerCandidats, 250); });

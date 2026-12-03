@@ -149,3 +149,14 @@ def test_score_final_70_test_30_dossier():
     assert store.score_final(None, 80) is None
     assert store.score_final(60, None) == 60
     assert store.score_final(60, 80) == 66.0
+
+
+def test_reserve_d_un_creneau():
+    """Places de reserve (liste complementaire) d'un creneau : 6 par defaut, entier >= 0."""
+    assert store.RESERVE_DEFAUT == 6
+    assert store.reserve_creneau({"libelle": "x", "places": 18}) == 6
+    assert store.reserve_creneau({"reserve": None}) == 6
+    assert store.reserve_creneau({"reserve": 0}) == 0
+    assert store.reserve_creneau({"reserve": 3}) == 3
+    for mauvais in (-1, True, 2.5, "4"):
+        assert store.reserve_creneau({"reserve": mauvais}) == 6, mauvais

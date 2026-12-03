@@ -587,3 +587,27 @@ def test_routes_campagne_des_decisions(db, client, monkeypatch):
     r = _post(client, base + "campagne/essai", {"adresse": "moi@gmail.com", "type": "refus"})
     assert r.status_code == 200
     assert str(make_header(decode_header(FauxSMTP.envoyes[-1][0]["Subject"]))) == "[ESSAI] PC Organisation : votre candidature"
+
+
+def test_convocation_jamais_aux_complementaires_de_reserve(db):
+    """Un complementaire avec un creneau de reserve ne recoit jamais la convocation ; le
+    gabarit « liste complementaire » peut citer {creneau} (vide sans creneau) et garde
+    son texte par defaut."""
+    _gabarits_complets(db)
+    _decide(db, "c1@x.fr", "convoque", "s1")
+    _decide(db, "l1@x.fr", "complementaire", "d1", prenom="Léa")
+    _decide(db, "l2@x.fr", "complementaire", None, prenom="Max")
+    assert mailer.compter(db, "convocation") == 1
+    assert [c["email"] for c in mailer._candidats_cibles(db, "convocation")] == ["c1@x.fr"]
+    assert mailer.convoques_sans_creneau(db) == 0
+    assert mailer.compter(db, "complementaire") == 2
+    assert "{creneau}" not in store.GABARITS_DECISION_DEFAUT["complementaire"]["corps"]
+    gd = dict(store.reglages(db)["gabarits_decision"])
+    gd["complementaire"] = {"objet": "Liste complémentaire", "corps": "Bonjour {prenom}, réserve : [{creneau}]"}
+    db["reglages"].update_one({"_id": store.CAMPAGNE}, {"$set": {"gabarits_decision": gd}})
+    mailer.planifier(db, "complementaire", "adm", _now())
+    _fil().traiter_tout(db)
+    textes = sorted(m.get_payload()[0].get_payload(decode=True).decode() for m, _, _ in FauxSMTP.envoyes)
+    assert textes == ["Bonjour Léa, réserve : [dimanche 13 décembre 2026 à 14 h 00]",
+                      "Bonjour Max, réserve : []"]
+    assert db["envois"].count_documents({"type": "convocation"}) == 0

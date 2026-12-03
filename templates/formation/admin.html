@@ -89,13 +89,14 @@
 
           <div class="fa-card">
             <h2>Répartir les convoqués sur les créneaux</h2>
-            <p class="fa-muted">Pour chaque candidat de la liste initiale <b>sans créneau</b> (vrais candidats, hors validés d'office) : premier créneau qui correspond à son 1er vœu et qui a encore de la place, sinon à son 2e vœu, sinon il reste sans créneau (liste ci-dessous). Les places ne sont jamais dépassées et un créneau déjà attribué n'est jamais changé. Vœu d'un créneau : onglet Réglages (par défaut déduit du libellé).</p>
+            <p class="fa-muted">Pour chaque candidat de la liste initiale <b>sans créneau</b> (vrais candidats, hors validés d'office) : premier créneau qui correspond à son 1er vœu et qui a encore de la place, sinon à son 2e vœu. Ceux qui restent sont ensuite placés <b>d'office</b> (« hors vœux », à prévenir) sur le premier créneau qui a encore de la place, dans l'ordre des réglages ; un candidat dont le 1er vœu est janvier n'est jamais placé d'office en décembre. Les places ne sont jamais dépassées et un créneau déjà attribué n'est jamais changé. Avec la liste complémentaire : même règle, par score final, sur la <b>réserve</b> de chaque créneau (candidats à appeler en cas de désistement). Vœu et réserve d'un créneau : onglet Réglages.</p>
             <div class="fa-inline">
               <label class="fa-check">Ordre de priorité
                 <select id="fa-rep-ordre">
                   <option value="score">Score final décroissant</option>
                   <option value="alpha">Nom puis prénom</option>
                 </select></label>
+              <label class="fa-check"><input type="checkbox" id="fa-rep-comp" checked> Inclure la liste complémentaire</label>
               <button class="fa-btn" id="fa-rep-apercu"><span class="material-symbols-outlined">visibility</span> Aperçu</button>
               <button class="fa-btn fa-primary" id="fa-rep-appliquer" disabled><span class="material-symbols-outlined">event_available</span> Appliquer</button>
             </div>
@@ -265,10 +266,10 @@
                 <button class="fa-btn fa-primary" id="fa-cr-enregistrer"><span class="material-symbols-outlined">save</span> Enregistrer les créneaux</button>
               </div>
             </div>
-            <p class="fa-muted">Le libellé est écrit tel quel dans la convocation (<code>{creneau}</code>), par exemple « samedi 12 décembre 2026 à 9 h 00 ». Un créneau attribué à un candidat ne peut pas être supprimé. Dépasser les places est permis, mais signalé. « Correspond au vœu » sert à la répartition automatique : sans choix, le vœu est déduit du libellé (jour et heure, ou mois de janvier).</p>
+            <p class="fa-muted">Le libellé est écrit tel quel dans la convocation (<code>{creneau}</code>), par exemple « samedi 12 décembre 2026 à 9 h 00 ». Un créneau attribué à un candidat ne peut pas être supprimé. Dépasser les places est permis, mais signalé. « Réserve » : nombre de candidats de la liste complémentaire rattachés au créneau, à appeler en cas de désistement (6 par défaut). « Correspond au vœu » sert à la répartition automatique : sans choix, le vœu est déduit du libellé (jour et heure, ou mois de janvier).</p>
             <div class="fa-table-wrap fa-cr-wrap">
               <table class="fa-table fa-cr-table">
-                <thead><tr><th>Libellé (texte de l'e-mail)</th><th>Correspond au vœu</th><th class="fa-num">Places</th><th class="fa-num">Attribués / places</th><th></th></tr></thead>
+                <thead><tr><th>Libellé (texte de l'e-mail)</th><th>Correspond au vœu</th><th class="fa-num">Places</th><th class="fa-num">Attribués / places</th><th class="fa-num">Réserve</th><th class="fa-num">Réserve attribuée</th><th></th></tr></thead>
                 <tbody id="fa-cr-corps"></tbody>
               </table>
             </div>

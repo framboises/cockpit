@@ -188,7 +188,7 @@ def _defauts():
         "expediteur_nom": "PC Organisation - ACO",
         "gabarit": dict(GABARIT_DEFAUT),
         "gabarits_decision": {t: dict(g) for t, g in GABARITS_DECISION_DEFAUT.items()},
-        # Creneaux de selection : [{id, libelle (texte de l'e-mail), places, voeu}]
+        # Creneaux de selection : [{id, libelle (texte de l'e-mail), places, voeu, reserve}]
         "creneaux": [],
         "campagne_arretee": False,
     }
@@ -251,6 +251,19 @@ def voeu_du_libelle(libelle):
     else:
         return None
     return ("sam_" if sam else "dim_") + ("matin" if matin else "am")
+
+
+# Places de reserve d'un creneau (03/12) : candidats de la liste complementaire a appeler
+# en cas de desistement sur ce creneau. Champ `reserve` des creneaux, 6 quand il manque.
+RESERVE_DEFAUT = 6
+
+
+def reserve_creneau(creneau):
+    """Places de reserve d'un creneau des reglages : entier >= 0, sinon RESERVE_DEFAUT."""
+    v = (creneau or {}).get("reserve")
+    if isinstance(v, bool) or not isinstance(v, int) or v < 0:
+        return RESERVE_DEFAUT
+    return v
 
 
 def voeu_creneau(creneau):
