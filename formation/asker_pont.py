@@ -121,7 +121,9 @@ def _appel(methode, chemin, jeton=None, params=None, corps=None, timeout=TIMEOUT
         raise AskerNonConfigure("pont Asker non configure")
     if jeton_requis and not jeton:
         raise ValueError("jeton_portail_absent")
-    entetes = {"X-Cockpit-Cle": _secret(), "Accept": "application/json"}
+    # X-Real-IP : Asker refuse un appel sans adresse cliente (regle W4-07) ; Cockpit l'appelle
+    # directement sur la meme VM, comme le script des jobs d'Asker.
+    entetes = {"X-Cockpit-Cle": _secret(), "Accept": "application/json", "X-Real-IP": "127.0.0.1"}
     if jeton:
         entetes["Authorization"] = "Bearer " + jeton
     kw = {"headers": entetes, "timeout": timeout, "allow_redirects": False, "stream": True}

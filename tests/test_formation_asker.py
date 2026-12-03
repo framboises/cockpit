@@ -254,7 +254,7 @@ def test_entetes_exacts_et_auth_relayee(env, asker):
     a = asker.appels[0]
     assert a["methode"] == "GET" and a["url"] == PREFIXE + "/referentiel"
     assert a["headers"]["Authorization"] == "Bearer " + JETON
-    assert a["headers"]["X-Cockpit-Cle"] == SECRET
+    assert a["headers"]["X-Cockpit-Cle"] == SECRET and a["headers"]["X-Real-IP"] == "127.0.0.1"
     assert a["allow_redirects"] is False and a["timeout"] == (3, 8)
 
 
