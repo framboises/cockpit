@@ -15,6 +15,8 @@ en reutilisant les calculs existants plutot qu'en les re-ecrivant :
     scan_analysis.build_frequentation_prompt_payload ;
   - centre d'alertes (cockpit_alert_history, TTL 7 jours : couverture
     signalee), SOS Field, meteo (donnees_meteo), billetterie vs pic.
+  - radio (radio_retex.block_radio) : chiffres du lot du Mac et seuls textes
+    expurges ; retex_radio.json d'origine rendu tel quel (section_radio).
 
 Chaque bloc est construit independamment (situation_briefing._run_source) :
 un bloc en echec est marque indisponible, jamais bloquant.
@@ -33,6 +35,7 @@ import os
 import time
 from datetime import date, datetime, timedelta, timezone
 
+import radio_retex
 from situation_briefing import (TZ_PARIS, as_utc, jsonable, llm_call, paris_str,
                                 record_usage, _run_source, _trunc)
 
@@ -611,6 +614,7 @@ BLOCK_LABELS = {
     "field": "Tablettes Field / SOS",
     "meteo": "Meteo",
     "billetterie": "Billetterie",
+    "radio": "Radio (lot du Mac)",
 }
 
 
@@ -743,6 +747,8 @@ def build(db, event, year, now_utc=None):
         "meteo": _run_source("meteo", block_meteo, db, info["public_days"], rd),
         "billetterie": _run_source("billetterie", block_billetterie, db, event, year,
                                    info["public_days"]),
+        # Pas en SAISON (_build_saison) : la radio est analysee par epreuve.
+        "radio": _run_source("radio", radio_retex.block_radio, db, event, year),
     }
     if blocs["frequentation"]["statut"] != "ok" and info["public_days"]:
         blocs["presents_live"] = _run_source("presents_live", block_presents_live,
@@ -793,6 +799,9 @@ REGLES D'ANCRAGE (non negociables) :
 - Les jours sont reperes par leur decalage au jour de course (offset : J-2, J, J+1) ET leur jour de semaine ; les editions se comparent au meme offset, jamais a la meme date calendaire.
 - Urgences : EU = detresse vitale, UA = urgence absolue, UR = urgence relative, IMP = implique. Les fiches "majeures" sont EU, UA ou marquees incident.
 - Chiffre ce que tu affirmes. Distingue constat (donnee) et interpretation (hypothese, a formuler comme telle).
+- Bloc "radio" (echanges radio analyses par le modele local du Mac) : utilise-le dans les sections existantes (chronologie, secours, flux_et_acces, alertes_et_reactivite, recommandations_prochaine_edition), sans section a part. Ses textes ("textes", champs *_expurge) sont des propositions du modele local, a presenter comme telles ; les etiquettes entre crochets ([nom], [tel], [plaque], [num]...) masquent des donnees personnelles, ne cherche jamais a les deviner.
+- Agregats MED SPEC (radio.medspec) : si "verifiee" vaut false, cite ces chiffres comme "non verifies" ; un delai a null n'est pas publie (moins de 5 cas), jamais un zero.
+- Canaux piste (radio.chiffres.charge.piste, SEC EVENTS) : charge normale de procedures piste, JAMAIS une saturation ni une surcharge ; seuls les canaux "operationnels" et les saturations par lieu parlent de saturation.
 - **Gras** pour les chiffres cles. Pas de formule de politesse.
 
 FORMAT DE SORTIE : un objet JSON strict, sans texte autour, avec exactement ces 12 cles, chaque valeur etant une chaine (markdown leger : paragraphes, puces "- ", **gras**) :
@@ -819,9 +828,14 @@ CAS SAISON (main courante permanente du site, hors epreuves) : l'"edition" est u
 
 
 def build_prompts(dataset):
-    def _bloc(b):
+    def _bloc(name, b):
         if b["statut"] == "ok":
-            return {"statut": "ok", "donnees": b.get("data")}
+            data = b.get("data")
+            if name == "radio" and isinstance(data, dict):
+                # `affichage` = retex_radio.json d'origine (non expurge) : jamais vers Claude.
+                data = {k: v for k, v in data.items()
+                        if k != "affichage" and not (k == "textes" and not v)}
+            return {"statut": "ok", "donnees": data}
         if b["statut"] == "non_applicable":
             return {"statut": "non_applicable", "raison": b.get("erreur")}
         return {"statut": "indisponible", "raison": b.get("erreur")}
@@ -829,7 +843,7 @@ def build_prompts(dataset):
     payload = {
         "edition": dataset.get("edition"),
         "avertissements": dataset.get("avertissements"),
-        "blocs": {n: _bloc(b) for n, b in (dataset.get("blocs") or {}).items()},
+        "blocs": {n: _bloc(n, b) for n, b in (dataset.get("blocs") or {}).items()},
     }
     ed = dataset.get("edition") or {}
     if is_saison(ed.get("event")):
@@ -893,6 +907,7 @@ def generate(db, event, year, by=None, model=None, on_progress=None, dataset=Non
         "usage": usage,
         "prompt_chars": len(system) + len(user),
         "dataset": dataset,
+        "section_radio": _section_radio(dataset),
     }
     res = db[COLLECTION].insert_one(doc)
     doc["_id"] = res.inserted_id
@@ -901,6 +916,14 @@ def generate(db, event, year, by=None, model=None, on_progress=None, dataset=Non
                  meta={"event": event, "year": year, "version": version,
                        "retex_id": str(res.inserted_id)})
     return doc
+
+
+def _section_radio(dataset):
+    """retex_radio.json d'origine, affiche tel quel dans le HTML (None si bloc non ok)."""
+    rb = ((dataset or {}).get("blocs") or {}).get("radio") or {}
+    if rb.get("statut") != "ok":
+        return None
+    return ((rb.get("data") or {}).get("affichage") or {}).get("retex_radio")
 
 
 _indexes_ok = False
@@ -1150,6 +1173,45 @@ ul{margin:6px 0 10px;padding-left:22px}
 """
 
 
+def _date_paris(v):
+    if isinstance(v, str):
+        try:
+            v = datetime.fromisoformat(v)
+        except ValueError:
+            return v
+    if isinstance(v, datetime):
+        return as_utc(v).astimezone(TZ_PARIS).strftime("%d/%m/%Y")
+    return "-"
+
+
+def _radio_html(doc):
+    """Section << Radio et communications >> : retex_radio.json du Mac tel quel."""
+    rb = ((doc.get("dataset") or {}).get("blocs") or {}).get("radio") or {}
+    sec = doc.get("section_radio")
+    head = "<h2>Radio et communications</h2>"
+    if rb.get("statut") == "purge":
+        return (head + "<p class=\"muted\">Donnees radio purgees le "
+                + _e(_date_paris(rb.get("purge_le"))) + ".</p>")
+    if isinstance(sec, dict):
+        def _liste(v):
+            if isinstance(v, list):
+                return _md("\n".join("- " + str(x).replace("\n", " ") for x in v if x))
+            return _md(v)
+        out = [head, "<p class=\"meta\">Proposition redigee par le modele local, a relire ("
+               + _e(sec.get("redige_par") or "modele local") + ").</p>"]
+        for key, label, fmt in (("synthese", "Synthese", _md),
+                                ("points_forts", "Points forts", _liste),
+                                ("points_amelioration", "Points d'amelioration", _liste),
+                                ("recommandations", "Recommandations", _liste),
+                                ("secours", "Secours", _md)):
+            out.append("<h3>" + _e(label) + "</h3>" + fmt(sec.get(key)))
+        return "".join(out)
+    if rb.get("statut") == "ok":
+        return (head + "<p class=\"muted\">Section radio indisponible : retex_radio.json "
+                "absent du lot.</p>")
+    return ""
+
+
 def render_html(doc):
     ds = doc.get("dataset") or {}
     ed = ds.get("edition") or {}
@@ -1183,6 +1245,7 @@ def render_html(doc):
     else:
         parts.append("<h2>Texte brut du modele</h2><pre style=\"white-space:pre-wrap\">"
                      + _e(doc.get("raw_text")) + "</pre>")
+    parts.append(_radio_html(doc))
     parts.append("<h2>Annexes chiffrees</h2>")
     parts.append(_annexes(ds))
     parts.append("<p class=\"meta\" style=\"margin-top:28px\">Texte redige par IA a partir des "

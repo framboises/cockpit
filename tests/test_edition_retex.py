@@ -68,6 +68,7 @@ def test_build_is_tolerant_to_failing_blocks(monkeypatch):
     assert ds["blocs"]["frequentation"]["statut"] == "ok"
     assert ds["blocs"]["alertes"]["statut"] == "indisponible"   # fenetre inconnue
     assert "main_courante" in ds["blocs_indisponibles"]
+    assert ds["blocs"]["radio"]["statut"] == "indisponible"     # base injoignable
     assert any("NON comparables" in a for a in ds["avertissements"])
     assert any("source de mesure" in a for a in ds["avertissements"])
     json.dumps(ds)
