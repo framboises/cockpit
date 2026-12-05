@@ -37,8 +37,8 @@ def _print_simulation(sim):
     print("Echanges : %d (rattaches %d, cites seulement %d, nouveaux %d)" % (
         e["total"], e["rattaches"], e["cites_seulement"], e["nouveaux"]))
     f = sim["fiches"]
-    print("Fiches : %d dans le lot, %d trouvees, %d introuvables" % (
-        f["dans_lot"], f["trouvees"], f["nb_introuvables"]))
+    print("Fiches : %d dans le lot, %d trouvees, %d introuvables, %d hors epreuve (jamais ecrites)" % (
+        f["dans_lot"], f["trouvees"], f["nb_introuvables"], f["hors_epreuve"]))
     if f["introuvables"]:
         print("  ex. introuvables : " + ", ".join(str(i) for i in f["introuvables"][:5]))
     print("Liens : %d a ecrire, %d ecartes (echange absent du lot)" % (

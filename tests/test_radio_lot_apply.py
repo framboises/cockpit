@@ -20,7 +20,8 @@ def db():
         pytest.skip("MongoDB local injoignable")
     client.drop_database(TEST_DB)
     d = client[TEST_DB]
-    d.pcorg.insert_one({"_id": "f1", "category": "PCO.Securite", "cockpit_rev": 3})
+    d.pcorg.insert_one({"_id": "f1", "category": "PCO.Securite", "cockpit_rev": 3,
+                           "event": "24H CAMIONS", "year": 2026})
     yield d
     client.drop_database(TEST_DB)
     client.close()
@@ -150,13 +151,13 @@ def _lot_with_links(tmp_path, links):
 
 def test_auto_links_sorted_by_signed_ecart(db, tmp_path, audio_root):
     lot = _lot_with_links(tmp_path, [
-        {"tx_id": TX2, "score": 1.0, "ecart_min": 5.0},
-        {"tx_id": TX1, "score": 1.0, "ecart_min": -3.0},
+        {"tx_id": TX2, "score": 1.0, "ecart_min": 3.0},
+        {"tx_id": TX1, "score": 1.0, "ecart_min": -5.0},
         {"tx_id": TX1.replace("0123", "0124"), "score": 1.0, "ecart_min": None}])
     lot["transmissions"][TX1.replace("0123", "0124")] = dict(lot["transmissions"][TX1])
     L.apply(db, lot, audio_root, by="a")
     got = [l["tx_id"] for l in db.pcorg.find_one({"_id": "f1"})["radio_links"]]
-    assert got == [TX1, TX2, TX1.replace("0123", "0124")]
+    assert got == [TX1, TX2, TX1.replace("0123", "0124")]  # -5, 3, None
 
 
 def test_fiche_with_only_orphan_links_loses_old_auto(db, tmp_path, audio_root):
@@ -177,3 +178,16 @@ def test_manual_link_wins_over_auto_same_tx(db, tmp_path, audio_root):
     L.apply(db, lot, audio_root, by="a")
     links = db.pcorg.find_one({"_id": "f1"})["radio_links"]
     assert [(l["tx_id"], l["source"]) for l in links] == [(TX1, "manuel"), (TX2, "auto")]
+
+
+def test_other_event_fiche_never_written(db, lot, audio_root):
+    db.pcorg.insert_one({"_id": "f2", "cockpit_rev": 1, "event": "24H MOTOS", "year": 2026})
+    db.pcorg.insert_one({"_id": "f3", "cockpit_rev": 1, "event": "24H CAMIONS", "year": "2026"})
+    lot["liens"]["f2"] = [{"tx_id": TX1, "score": 1.0, "ecart_min": 0.0}]
+    lot["liens"]["f3"] = [{"tx_id": TX1, "score": 1.0, "ecart_min": 0.0}]
+    sim = L.simulate(db, lot, audio_root)
+    assert sim["fiches"]["hors_epreuve"] == 1 and sim["fiches"]["hors_epreuve_ids"] == ["f2"]
+    assert sim["fiches"]["trouvees"] == 2 and sim["fiches"]["nb_introuvables"] == 0
+    rep = L.apply(db, lot, audio_root, by="a")
+    assert rep["fiches_hors_epreuve"] == 1 and rep["fiches_ecrites"] == 2
+    assert "radio_links" not in db.pcorg.find_one({"_id": "f2"})

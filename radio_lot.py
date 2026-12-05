@@ -50,6 +50,24 @@ def expire_at_from(expire_le):
     return local.astimezone(timezone.utc)
 
 
+def _expiry_bound(periode, version):
+    """Limite de politique : fin de periode + 3 ans + 7 jours, fin de journee Paris (UTC aware).
+
+    None si le lot v1 n'a pas de periode ; refus si periode.fin manque en v2/v3."""
+    fin = periode.get("fin") if isinstance(periode, dict) else None
+    if fin is None and version == 1 and not periode:
+        return None
+    try:
+        jour = datetime.strptime(str(fin), "%Y-%m-%d").date()
+    except ValueError:
+        raise LotError("manifeste_invalide", "periode.fin absente ou illisible : %r" % (fin,))
+    try:
+        jour = jour.replace(year=jour.year + 3)
+    except ValueError:  # 29 fevrier
+        jour = jour.replace(year=jour.year + 3, day=28)
+    return expire_at_from((jour + timedelta(days=7)).isoformat())
+
+
 def _name_is_dangerous(name):
     return (not name or name.startswith("/") or "\\" in name
             or ".." in name.split("/") or "\x00" in name)
@@ -120,6 +138,10 @@ def open_lot(zip_path, now=None):
         expire_at = expire_at_from(manifest.get("expire_le"))
         if expire_at <= now:
             raise LotError("lot_expire", "expire_le %s" % manifest.get("expire_le"))
+        bound = _expiry_bound(manifest.get("periode"), version)
+        if bound is not None and expire_at > bound:
+            raise LotError("expiration_hors_politique",
+                           "expire_le %s au-dela de periode.fin + 3 ans + 7 jours" % manifest.get("expire_le"))
 
         # Fichiers de donnees : presence, taille des analyses, empreintes.
         for name, digest in fichiers.items():
@@ -247,6 +269,19 @@ def _valid_links(lot):
     return valid, dropped
 
 
+def _eligible_fiches(db, lot, fiche_ids, fields=None):
+    """(eligibles {id: doc}, ids hors epreuve) parmi les fiches du lot presentes en base."""
+    proj = dict(fields or {}, event=1, year=1)
+    ok_years = (lot["year"], str(lot["year"]))
+    eligibles, hors = {}, []
+    for d in db["pcorg"].find({"_id": {"$in": list(fiche_ids)}}, proj):
+        if d.get("event") == lot["event"] and d.get("year") in ok_years:
+            eligibles[d["_id"]] = d
+        else:
+            hors.append(d["_id"])
+    return eligibles, hors
+
+
 def _audio_sizes(lot):
     with zipfile.ZipFile(lot["zip_path"]) as z:
         sizes = {i.filename: i.file_size for i in z.infolist()}
@@ -268,8 +303,8 @@ def simulate(db, lot, audio_root):
             {"_id": {"$in": ids[i:i + 1000]}}, {"_id": 1}))
     valid, dropped = _valid_links(lot)
     fiche_ids = list(lot["liens"])
-    trouvees = {d["_id"] for d in db["pcorg"].find({"_id": {"$in": fiche_ids}}, {"_id": 1})}
-    introuvables = [f for f in fiche_ids if f not in trouvees]
+    trouvees, hors = _eligible_fiches(db, lot, fiche_ids)
+    introuvables = [f for f in fiche_ids if f not in trouvees and f not in set(hors)]
     a_ecrire = sum(len(v) for f, v in valid.items() if f in trouvees)
     sizes = _audio_sizes(lot)
     deja = sum(1 for rel, size in sizes.items() if _audio_present(audio_root, rel, size))
@@ -288,7 +323,8 @@ def simulate(db, lot, audio_root):
                      "cites_seulement": sum(1 for t in txs.values() if not t["rattache_fiche"]),
                      "nouveaux": sum(1 for i in ids if i not in connus)},
         "fiches": {"dans_lot": len(fiche_ids), "trouvees": len(trouvees),
-                   "introuvables": introuvables[:20], "nb_introuvables": len(introuvables)},
+                   "introuvables": introuvables[:20], "nb_introuvables": len(introuvables),
+                   "hors_epreuve": len(hors), "hors_epreuve_ids": hors[:20]},
         "liens": {"a_ecrire": a_ecrire, "ecartes": dropped},
         "audio": {"total": len(sizes), "nouveaux": len(sizes) - deja, "deja_presents": deja},
         "analyses": analyses, "expurge": dict(lot["expurge"]),
@@ -328,8 +364,7 @@ def _copy_audio(lot, audio_root):
 def _write_fiche_links(db, lot, valid, now):
     ecrites, non_ecrites = 0, []
     fiche_ids = list(valid)
-    docs = {d["_id"]: d for d in db["pcorg"].find(
-        {"_id": {"$in": fiche_ids}}, {"cockpit_rev": 1, "radio_links": 1})}
+    docs, _ = _eligible_fiches(db, lot, fiche_ids, {"cockpit_rev": 1, "radio_links": 1})
     for fiche_id in fiche_ids:
         doc = docs.get(fiche_id)
         if not doc:
@@ -417,4 +452,5 @@ def apply(db, lot, audio_root, by, now=None):
         "imported_at": now, "imported_by": by, "expire_at": lot["expire_at"]}, upsert=True)
     return {"audio_copies": audio_copies, "echanges_ecrits": len(txs),
             "fiches_ecrites": fiches_ecrites, "fiches_non_ecrites": fiches_non_ecrites,
-            "analyses_inserees": analyses_inserees, "echeance_rattrapee": rattrapee}
+            "analyses_inserees": analyses_inserees, "echeance_rattrapee": rattrapee,
+            "fiches_hors_epreuve": simulation["fiches"]["hors_epreuve"]}

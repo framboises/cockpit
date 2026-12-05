@@ -39,7 +39,7 @@ def make_lot(tmp_path, drop=None, manifest=None, corrupt=None, extra=None, tx=No
         "retex_radio.json": json.dumps({"section": "radio_et_communications"}).encode(),
     }
     man = {"type": "lot_radio", "version": 2, "epreuve": "24H CAMIONS", "annee": 2026,
-           "expire_le": "2029-09-27",
+           "expire_le": "2029-09-27", "periode": {"debut": "2026-09-26", "fin": "2026-09-27"},
            "fichiers": {k: _sha(v) for k, v in files.items()}}
     man.update(manifest or {})
     if corrupt:
@@ -157,3 +157,20 @@ def test_transmissions_too_big(tmp_path, monkeypatch):
     with pytest.raises(L.LotError) as e:
         L.open_lot(make_lot(tmp_path))
     assert e.value.code == "fichier_trop_gros"
+
+
+def test_expiry_beyond_policy_refused(tmp_path):
+    with pytest.raises(L.LotError) as e:
+        L.open_lot(make_lot(tmp_path, manifest={"expire_le": "2031-09-27"}))
+    assert e.value.code == "expiration_hors_politique"
+
+
+def test_periode_fin_required_from_v2(tmp_path):
+    with pytest.raises(L.LotError) as e:
+        L.open_lot(make_lot(tmp_path, manifest={"periode": {}}))
+    assert e.value.code == "manifeste_invalide"
+
+
+def test_v1_without_periode_skips_bound(tmp_path):
+    lot = L.open_lot(make_lot(tmp_path, manifest={"version": 1, "periode": None, "expire_le": "2031-09-27"}))
+    assert lot["version"] == 1
