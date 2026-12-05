@@ -337,7 +337,7 @@
     html += sg.length ? '<div class="rp-list">' + sg.map(function (s) {
       var extra = niveauBadge(s.niveau) + (s.lieu ? "<span>" + esc(s.lieu) + "</span>" : "");
       var cons = Array.isArray(s.consignes) && s.consignes.length
-        ? '<div class="rp-item-text rp-sub">Consignes : ' + esc(s.consignes.join(" ; ")) + "</div>" : "";
+        ? '<div class="rp-item-text rp-sub">' + PROP + 'Consignes : ' + esc(s.consignes.join(" ; ")) + "</div>" : "";
       return episodeItem({ canal: s.canal, debut: s.debut, resume: s.resume, tx_ids: s.tx_ids }, extra, cons);
     }).join("") + "</div>" : '<p class="rp-note">Aucun signal.</p>';
     el.innerHTML = html;
@@ -390,14 +390,14 @@
       var ec = p.ecarts;
       var body = "";
       if (Array.isArray(p.consignes_observees) && p.consignes_observees.length) {
-        body += "<h3>Consignes observées</h3><ul>" + p.consignes_observees.map(function (c) {
+        body += "<h3>Consignes observées " + PROP + "</h3><ul>" + p.consignes_observees.map(function (c) {
           return "<li>" + esc(c.consigne) + (isNum(c.occurrences) ? ' <span class="rp-sub">(' + esc(nb(c.occurrences)) + ")</span>" : "") + "</li>";
         }).join("") + "</ul>";
       }
       if (ec) {
         body += "<h3>Écarts au wiki " + statutBadge(ec.statut) + "</h3>";
-        body += '<div class="rp-sub">Appliquées (prévues au wiki)</div>' + propList(ec.appliquees);
-        body += '<div class="rp-sub">Absentes du wiki</div>' + propList(ec.absentes_du_wiki);
+        body += '<div class="rp-sub">' + PROP + 'Appliquées (prévues au wiki)</div>' + propList(ec.appliquees);
+        body += '<div class="rp-sub">' + PROP + 'Absentes du wiki</div>' + propList(ec.absentes_du_wiki);
         if (ec.proposition) body += propText(ec.proposition);
       } else {
         body += '<p class="rp-note">Écarts au wiki : indisponibles.</p>';
@@ -412,7 +412,7 @@
     if (hp) {
       html += "<h3>Hors procédure (" + esc(nb(hp.episodes)) + " épisodes)</h3>";
       var co = Array.isArray(hp.consignes_observees) ? hp.consignes_observees : [];
-      html += co.length ? "<ul class=\"rp-sub\">" + co.map(function (c) {
+      html += co.length ? '<div class="rp-sub">' + PROP + 'Consignes observées</div><ul class="rp-sub">' + co.map(function (c) {
         return "<li>" + esc(c.consigne) + (isNum(c.occurrences) ? " (" + esc(nb(c.occurrences)) + ")" : "") + "</li>";
       }).join("") + "</ul>" : '<p class="rp-note">Aucune consigne observée.</p>';
     }
@@ -588,11 +588,16 @@
     u.searchParams.set("event", event);
     u.searchParams.set("year", String(year));
     window.history.replaceState(null, "", u.pathname + u.search);
+    // Garde de course : seule la derniere edition demandee est rendue
+    var token = {};
+    state.loadToken = token;
     return getJSON("/api/radio/edition?event=" + encodeURIComponent(event) + "&year=" + encodeURIComponent(year)).then(function (data) {
+      if (state.loadToken !== token) return;
       state.data = data;
       setMsg("", "");
       renderAll();
     }).catch(function (err) {
+      if (state.loadToken !== token) return;
       state.data = null;
       setMsg("error", err.status === 404 ? "Aucun lot radio importé pour " + event + " " + year + "." : "Chargement impossible (" + err.message + ").");
       renderAll();
