@@ -245,6 +245,10 @@
             <span class="material-symbols-outlined">alt_route</span>
             <span class="label">Moteur d'itineraire</span>
         </a>{% endif %}
+        {% if _adm or (admin_page_allowed is defined and admin_page_allowed('radio_import')) %}<a href="/admin/radio" class="{{ nav_class('/admin/radio') }}" title="Import des lots radio : envoi, simulation, application" data-nav-item>
+            <span class="material-symbols-outlined">graphic_eq</span>
+            <span class="label">Import radio</span>
+        </a>{% endif %}
         {% if sidebar_routing_test and _adm %}<button type="button" class="nav-btn" id="routing-test-button" title="Test itineraire (bac a sable Valhalla)" data-nav-item>
             <span class="material-symbols-outlined">science</span>
             <span class="label">Test itineraire</span>

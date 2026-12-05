@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <script src="{{ url_for('static', filename='js/session_portail.js') }}"></script>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="csrf-token" content="{{ csrf_token() }}">
+  <title>Import radio -- COCKPIT</title>
+  <link rel="icon" type="image/x-icon" href="{{ url_for('static', filename='favicon.ico') }}">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700&display=swap">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200" />
+  <link rel="stylesheet" href="https://fonts.googleapis.com/icon?family=Material+Icons">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+  <style>
+    .rd-main { padding: 20px 24px; max-width: 1000px; }
+    .rd-card { background: #fff; border: 1px solid #e2e8f0; border-radius: 10px; padding: 16px 18px; margin-bottom: 16px; }
+    .rd-card h2 { font-size: 15px; margin: 0 0 10px; }
+    .rd-drop { border: 2px dashed #94a3b8; border-radius: 10px; padding: 24px; text-align: center; color: #475569; }
+    .rd-drop.is-over { border-color: #2563eb; background: #eff6ff; }
+    .rd-bar { height: 10px; background: #e2e8f0; border-radius: 5px; overflow: hidden; margin: 10px 0 4px; }
+    .rd-bar > i { display: block; height: 100%; width: 0; background: #2563eb; }
+    .rd-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    .rd-table th, .rd-table td { text-align: left; padding: 6px 8px; border-bottom: 1px solid #e2e8f0; }
+    .rd-alert { padding: 10px 12px; border-radius: 8px; margin-bottom: 12px; font-size: 13px; }
+    .rd-alert.is-error { background: #fef2f2; color: #991b1b; }
+    .rd-alert.is-warn { background: #fffbeb; color: #92400e; }
+    .rd-alert.is-ok { background: #f0fdf4; color: #166534; }
+    .rd-actions { display: flex; gap: 10px; margin-top: 12px; }
+    .rd-na { color: #92400e; font-style: italic; }
+  </style>
+</head>
+{#
+  Import des lots radio (/admin/radio, radio_admin.py) : envoi par morceaux de
+  8 Mo, simulation, application. Rendu : static/js/admin_radio.js.
+#}
+{% set _u = user or {} %}
+{% set user_roles = _u.get('roles') or [] %}
+{% set user_firstname = _u.get('firstname') or '' %}
+{% set user_lastname = _u.get('lastname') or '' %}
+{% set user_email = _u.get('email') or '' %}
+<body>
+<div class="app-layout">
+  {% set sidebar_active = '/admin/radio' %}
+  {% include '_sidebar.html' %}
+  <div class="app-main single-col-page">
+    <header class="app-header">
+      <button class="header-burger" id="header-burger-btn" type="button" aria-label="Menu">
+        <span class="material-symbols-outlined">menu</span>
+      </button>
+      <span class="material-symbols-outlined" style="font-size:22px;color:#2563eb;">graphic_eq</span>
+      <span class="header-event-name">Import radio</span>
+      <div class="header-spacer"></div>
+    </header>
+    <main class="rd-main">
+      {% if not audio_configure %}
+      <div class="rd-alert is-error">RADIO_AUDIO_ROOT n'est pas defini sur le serveur : la simulation reste possible, l'application est refusee.</div>
+      {% endif %}
+      <div class="rd-alert is-warn" id="rd-sans-echeance" hidden></div>
+
+      <section class="rd-card" id="rd-upload">
+        <h2>Deposer un lot radio (.zip)</h2>
+        <div class="rd-drop" id="rd-drop">
+          <p>Glisser le fichier ici ou</p>
+          <input type="file" id="rd-file" accept=".zip">
+        </div>
+        <div class="rd-bar" id="rd-barwrap" hidden><i id="rd-bar"></i></div>
+        <div id="rd-status" aria-live="polite"></div>
+      </section>
+
+      <section class="rd-card" id="rd-sim" hidden>
+        <h2>Simulation</h2>
+        <div id="rd-sim-body"></div>
+        <div class="rd-actions">
+          <button type="button" class="btn btn-primary" id="rd-apply">Appliquer</button>
+          <button type="button" class="btn btn-secondary" id="rd-abandon">Abandonner</button>
+        </div>
+      </section>
+
+      <section class="rd-card">
+        <h2>Lots importes</h2>
+        <table class="rd-table" id="rd-lots"></table>
+      </section>
+    </main>
+  </div>
+</div>
+<div id="toast-container"></div>
+<script src="{{ url_for('static', filename='js/toast.js') }}"></script>
+<script src="{{ url_for('static', filename='js/csrf_refresh.js') }}"></script>
+<script src="{{ url_for('static', filename='js/sidebar.js') }}"></script>
+<script src="{{ url_for('static', filename='js/admin_radio.js') }}"></script>
+</body>
+</html>

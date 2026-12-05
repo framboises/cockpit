@@ -53,6 +53,7 @@ from meteo import meteo_bp
 from pmv import pmv_bp
 from pcorg_assist import pcorg_assist_bp
 from pcorg_radio import pcorg_radio_bp
+from radio_admin import radio_admin_bp
 import dispatch_auto as DA
 import event_courant as EC
 from momentus_api import momentus_bp
@@ -726,6 +727,8 @@ ADMIN_PAGE_REGISTRY = [
      "paths": ["/admin/gravite-fiches", "/api/gravite-fiches"]},
     {"id": "patrouilles",    "label": "Patrouilles",     "icon": "route",
      "paths": ["/patrouilles", "/api/patrols"]},
+    {"id": "radio_import",   "label": "Import radio",    "icon": "graphic_eq",
+     "paths": ["/admin/radio", "/api/admin/radio"]},
 ]
 ALL_ADMIN_PAGE_IDS = [p["id"] for p in ADMIN_PAGE_REGISTRY]
 
@@ -2901,6 +2904,9 @@ app.register_blueprint(pcorg_assist_bp)
 # Echanges radio rattaches aux fiches (pcorg_radio.py) : lecture seule, routes
 # user, categories du groupe appliquees, audio sous RADIO_AUDIO_ROOT.
 app.register_blueprint(pcorg_radio_bp)
+# Import des lots radio (radio_admin.py) : page /admin/radio, admin, CSRF ACTIF
+# (morceaux binaires envoyes avec X-CSRFToken).
+app.register_blueprint(radio_admin_bp)
 # Dispatch des fiches vers les unites terrain (dispatch_auto.py) : proposition
 # automatique a l'unite la plus proche, file du service (/dispatch-service).
 # Routes user/admin, CSRF ACTIF sur les ecritures.
