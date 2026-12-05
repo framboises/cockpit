@@ -135,3 +135,5 @@ Blueprint `pcorg_assist_bp` (user, CSRF actif), consommé par `pcorg.js` (préfi
 - **Doublons** : sans LLM, fiches du même event/year ouvertes **depuis moins de 7 jours** ou créées depuis moins de 2 h ; TF-IDF + Jaccard, bonus zone et GPS ; la position seule ne suffit pas.
 - **Précédents** : bloc « Précédents » de la fiche, à la demande. Autres éditions (ou tous événements) ; pour une fiche SAISON, seules les fiches SAISON à ± 30 jours sont exclues (`scope_filter`), préfiltre Mongo `$text` puis classement Python ; top 5 avec clôture et chronologie. 15-200 ms sur 30 000 fiches. « Synthèse IA » : 3-5 puces fondées uniquement sur les précédents, cache 30 j (`pcorg_precedent_syntheses`).
 - ⚠️ **Index texte `pca_text`** créé à la volée sur `pcorg` si AUCUN index texte n'existe (une collection n'en porte qu'un). `PCA_CREATE_TEXT_INDEX=0` le désactive.
+
+> Import des lots, purge a echeance, page `/radio` et bloc RETEX : voir `docs/claude/radio.md` (l'import par dossier decrit ci-dessus est remplace par l'import de lot zip).

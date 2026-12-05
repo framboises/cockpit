@@ -82,3 +82,57 @@ passage), relancer la même commande : l'import est rejouable.
 Le code se retire par `git revert` (la section disparaît, les données restent inertes). Les données
 ne sont pas supprimées sans accord du responsable : `radio_transmissions` est une collection à part,
 `radio_links` un champ ignoré par la synchro Prysm et par le reste de Cockpit.
+
+## Mise a jour du 05/12/2026 : import par la page, page Radio, purge, RETEX
+
+Cette section remplace l'import par dossier (section 4) : les lots sont desormais des **zips** importes
+par la page `/admin/radio` (ou `scripts\import_radio_transmissions.py LOT.zip`). Detail :
+`docs/claude/radio.md`.
+
+### A. Pre-requis
+
+1. **MongoDB >= 5.0** : le journal des lots (`radio_lots.manifest`) contient des cles pointees
+   (`analyses.json`...). Verifier avec `db.version()` dans mongosh sur la base de production
+   AVANT le premier import. En dessous de 5.0, ne pas importer et prevenir le responsable.
+2. Sauvegarder la base `titan` (nouvelles collections `radio_analyses`, `radio_lots`, champs
+   `expire_at` sur `radio_transmissions`).
+
+### B. Code et configuration
+
+1. `git pull` sur `main`, redemarrer Cockpit. Aucune nouvelle dependance Python.
+2. `RADIO_AUDIO_ROOT=E:\TITAN\production\radio_audio` declaree comme les autres variables de Cockpit
+   (obligatoire pour l'import et la purge en ecriture).
+3. **`web.config` : limite IIS inchangee.** L'envoi se fait par morceaux de 8 Mio, aucune limite a relever.
+4. Dossier `uploads\radio_lots` : cree a la demande, doit rester inscriptible par le compte de Cockpit ;
+   les envois abandonnes sont balayes (2 h) et les zips assembles aussi (24 h).
+5. **Pages par groupe** : ajouter la page `radio` aux groupes qui doivent voir `/radio` (managers
+   concernes) ; la page admin `radio_import` est reservee aux administrateurs. Un manager d'un groupe
+   sans la page `radio` ne lit pas les echanges qui n'ont pas de fiche.
+
+### C. Import du lot
+
+1. Ouvrir `/admin/radio` (admin), deposer le zip du lot. Lire la simulation (rien n'est ecrit) :
+   fiches introuvables = 0, **MED SPEC verifie** coherent, audio nouveaux = attendus.
+2. **S'arreter** sur toute erreur de refus (`medspec_present`, `expiration_hors_politique`...) et
+   prevenir le responsable. Sinon **Appliquer**. Rejeu sans risque : rapport « 0 nouveaux ».
+3. Controle : `/radio` affiche l'epreuve ; une fiche liee affiche « Echanges radio (N) » ;
+   `db.radio_transmissions.countDocuments({canal: /MED/i})` rend 0 ;
+   `db.radio_transmissions.countDocuments({expire_at: null})` rend 0.
+
+### D. Tache planifiee de purge
+
+Creer la tache Windows **« Cockpit - Purge radio »**, quotidienne (ex. 03:30), compte de service de
+Cockpit, repertoire `E:\TITAN\production\cockpit` :
+
+```powershell
+E:\TITAN\production\titan_prod\Scripts\python.exe scripts\radio_purge.py --apply
+```
+
+`TITAN_ENV=prod` et `RADIO_AUDIO_ROOT` doivent etre dans l'environnement du compte de la tache (pas
+seulement celui du service Cockpit). Premier essai en simulation (sans `--apply`) : tous les comptes
+a 0 tant qu'aucune echeance n'est atteinte ; `sans_echeance` et `audio_invalides` doivent rester a 0.
+
+### Retour arriere
+
+Le code se retire par `git revert` ; les donnees restent inertes. La purge n'agit qu'a l'echeance
+(3 ans apres l'epreuve) : desactiver la tache planifiee suffit a la suspendre.

@@ -82,7 +82,7 @@ chiffres.
 - Les champs non texte (chiffres, heures, `canal`, `nature`, `lieux`, `tx_ids`) ne changent pas.
   `lieux` reste en clair (ce sont des lieux du site, pas des personnes).
 - Cockpit accepte les versions 1, 2 et 3. En version 1 ou 2, ou pour un fichier non marqué,
-  rien de radio ne part vers Claude ; l'affichage est inchangé.
+  aucun texte radio ne part vers Claude (seuls des chiffres agrégés) ; l'affichage est inchangé.
 
 ## Ce qui est décidé
 
@@ -216,7 +216,7 @@ local ». Les lignes qui citent `tx_ids` ouvrent leurs extraits (texte + lecteur
 - **Contrat v3** : écrit dans `TITAN/radio/CONTRAT_LOT.md` par ce chantier (le dépôt radio a
   demandé que toute évolution passe par le contrat avec prévenance), puis signalé à la session
   radio. Les tests utilisent un petit lot v3 fabriqué dans les tests ; l'essai réel se fait avec
-  le lot v2 (rien de radio vers Claude) puis avec le premier lot v3 du Mac.
+  le lot v2 (aucun texte radio vers Claude, seuls des chiffres agrégés) puis avec le premier lot v3 du Mac.
 
 ### Nettoyage préalable
 

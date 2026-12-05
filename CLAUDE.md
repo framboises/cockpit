@@ -167,6 +167,7 @@ Le detail de chaque domaine vit dans `docs/claude/`. **Lire le fichier concerne 
 - `docs/claude/presents.md` : Presents sur site (presents_etat.py) : remises a zero, pics, serie N-1
 - `docs/claude/montre.md` : Montre Garmin (cote serveur et pieges Connect IQ) : trafic_etat, meteo_etat, payload, guidage
 - `docs/claude/main-courante.md` : Main courante pcorg : pcorg_history, fusion SQL/Cockpit, droits, CSRF d'onglet ancien, aide a la saisie (pcorg_assist)
+- `docs/claude/radio.md` : Radio : import des lots du Mac (page `/admin/radio` par morceaux de 8 Mio, script), `expire_at` et purge quotidienne (`scripts/radio_purge.py`, tache Windows), droits (echange rattache vs sans fiche), page `/radio`, bloc RETEX (chiffres seuls vers Claude, textes expurges v3), pieges (MED SPEC, piste, indisponible != zero, MongoDB >= 5.0)
 - `docs/claude/field.md` : Tablettes Field : categories, dispatch automatique, idempotence, statuts hors ligne, SOS, application Android (`mobile/field-android/`, service de position natif, FCM). Controle de documents (bouton loupe, MRZ / permis / badges, relais signe vers le serveur de consultation) : `docs/controle-documents.md`
 - `docs/claude/alertes.md` : Centrale d'alerte : rendu pilote par la definition, display_mode, explication IA, saturation porte
 - `docs/claude/alfred.md` : Alfred (agent IA WhatsApp) : webhook WAHA, breaker, resumes Ollama ; chat Alfred des operateurs (widget, outils exposes a la VM, jeton de portee). Brief du wrapper VM : `docs/alfred-vm-brief.md`
