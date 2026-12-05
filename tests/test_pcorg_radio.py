@@ -77,7 +77,16 @@ def test_can_read_tx_unlinked_requires_manager(monkeypatch):
     monkeypatch.setattr(R, "_cat_allowed", lambda p, c: True)
     db = _FakeDb(linked=False)
     assert R.can_read_tx(db, {"roles": ["user"]}, "tx-aaaaaa") is False
+    monkeypatch.setattr(R, "_radio_page_allowed", lambda: True)
     assert R.can_read_tx(db, {"roles": ["user", "manager"]}, "tx-aaaaaa") is True
+    monkeypatch.setattr(R, "_radio_page_allowed", lambda: False)
+    assert R.can_read_tx(db, {"roles": ["user", "manager"]}, "tx-aaaaaa") is False
+
+
+def test_can_read_tx_linked_forbidden_refused_even_for_manager(monkeypatch):
+    monkeypatch.setattr(R, "_cat_allowed", lambda p, c: False)
+    monkeypatch.setattr(R, "_radio_page_allowed", lambda: True)
+    assert R.can_read_tx(_FakeDb(), {"roles": ["user", "manager"]}, "tx-aaaaaa") is False
 
 
 def test_can_read_tx_medspec_always_false(monkeypatch):

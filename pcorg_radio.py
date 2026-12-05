@@ -122,23 +122,31 @@ def _tx_view(tx, link):
     }
 
 
+def _radio_page_allowed():
+    try:
+        from app import _page_allowed_for_request
+        return bool(_page_allowed_for_request("radio"))
+    except Exception as e:  # pragma: no cover - dependance app
+        logger.warning("pcorg_radio : droit de page radio indisponible (%s)", e)
+        return False
+
+
 def can_read_tx(db, payload, tx_id, canal=None):
     """Vrai si l'utilisateur peut lire l'audio / le texte de l'echange.
 
-    Fiche liee lisible (categorie du groupe) OU role manager ; jamais pour un
-    canal MED SPEC. `canal` evite une relecture quand l'appelant l'a deja.
+    Jamais pour MED SPEC. Echange lie a une fiche : au moins une fiche liee
+    lisible (categorie du groupe), quel que soit le role. Echange sans fiche :
+    manager dont le groupe ouvre la page Radio.
     """
     if canal is None:
         tx = db["radio_transmissions"].find_one({"_id": tx_id}, {"canal": 1})
         canal = (tx or {}).get("canal")
     if channel_excluded(canal):
         return False
-    if "manager" in ((payload or {}).get("roles") or []):
-        return True
-    return any(
-        _cat_allowed(payload, f.get("category"))
-        for f in db["pcorg"].find({"radio_links.tx_id": tx_id}, {"category": 1}).limit(20)
-    )
+    fiches = list(db["pcorg"].find({"radio_links.tx_id": tx_id}, {"category": 1}).limit(20))
+    if fiches:
+        return any(_cat_allowed(payload, f.get("category")) for f in fiches)
+    return "manager" in ((payload or {}).get("roles") or []) and _radio_page_allowed()
 
 
 # ---------------------------------------------------------------------------

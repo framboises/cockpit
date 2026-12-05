@@ -7,6 +7,7 @@ from pymongo import MongoClient
 import radio_page as RP
 
 TEST_DB = "titan_test_radio"
+STATE = {"deny": False, "page": True}
 
 
 def test_edition_view_missing_file_is_null():
@@ -45,13 +46,18 @@ def web(tmp_path, monkeypatch):
         {"_id": "tx-flux1", "canal": "FLUX", "date": "2026-06-13", "heure": "10:00:00",
          "radio_id": "1", "duree": 3, "texte": "brut", "texte_corrige": "propre",
          "audio": "FLUX/a.mp3", "rattache_fiche": False},
+        {"_id": "tx-lnk01", "canal": "FLUX", "date": "2026-06-13", "heure": "10:02:00",
+         "audio": "FLUX/a.mp3", "rattache_fiche": True},
         {"_id": "tx-med01", "canal": "MED SPEC", "date": "2026-06-13", "heure": "10:01:00",
          "texte": "x", "audio": "FLUX/m.mp3"},
     ])
+    d.pcorg.insert_one({"_id": "fx", "category": "CAT.Lisible", "radio_links": [{"tx_id": "tx-lnk01"}]})
     monkeypatch.setenv("RADIO_AUDIO_ROOT", str(root))
     monkeypatch.setattr(RP, "_db", lambda: d)
     monkeypatch.setattr(PR, "_db", lambda: d)
-    monkeypatch.setattr(PR, "_cat_allowed", lambda p, c: False)
+    monkeypatch.setattr(PR, "_cat_allowed", lambda p, c: c == "CAT.Lisible" and not STATE["deny"])
+    monkeypatch.setattr(PR, "_radio_page_allowed", lambda: STATE["page"])
+    STATE.update(deny=False, page=True)
     monkeypatch.setattr(APP, "CODING", True)
     monkeypatch.setitem(APP.app.config, "WTF_CSRF_ENABLED", False)
     monkeypatch.setitem(APP.app.config, "TESTING", True)
@@ -88,3 +94,20 @@ def test_http_audio_unlinked(web):
     assert web.get(a + "?as=user").status_code == 404
     assert web.get(a + "?as=manager").status_code == 200
     assert web.get("/api/pcorg/radio/audio/tx-med01?as=manager").status_code == 404
+
+
+def test_http_linked_readable_served_to_user(web):
+    assert web.get("/api/pcorg/radio/audio/tx-lnk01?as=user").status_code == 200
+
+
+def test_http_linked_forbidden_refused_for_manager(web):
+    STATE["deny"] = True
+    assert web.get("/api/pcorg/radio/audio/tx-lnk01?as=manager").status_code == 404
+    ids = [x["id"] for x in web.get("/api/radio/echanges?ids=tx-flux1,tx-lnk01&as=manager").get_json()]
+    assert ids == ["tx-flux1"]
+
+
+def test_http_unlinked_refused_without_radio_page(web):
+    STATE["page"] = False
+    assert web.get("/api/pcorg/radio/audio/tx-flux1?as=manager").status_code == 404
+    assert web.get("/api/radio/echanges?ids=tx-flux1&as=manager").get_json() == []
