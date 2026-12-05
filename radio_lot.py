@@ -173,6 +173,11 @@ def open_lot(zip_path, now=None):
             raise LotError("fichier_non_liste", name)
 
         transmissions = _read_transmissions(z, event, year, audio)
+        # Une voix citee par aucun echange resterait orpheline sur le disque.
+        cites = {t["audio"] for t in transmissions.values()}
+        for rel in sorted(audio):
+            if rel not in cites:
+                raise LotError("audio_non_reference", audio[rel])
         liens = _read_liens(z, transmissions)
         analyses = {}
         for name in ANALYSIS_FILES:

@@ -86,6 +86,8 @@ def test_open_valid_v2_lot(tmp_path):
     ({"tx": [{"canal": "MED SPEC"}]}, "medspec_refuse"),
     ({"extra": {"audio/24H_CAMIONS/2026/MED_SPEC/rc26-aaaaaaaaaaaaaaaa.mp3": b"x"}}, "medspec_refuse"),
     ({"drop_audio": True}, "audio_manquant"),
+    ({"extra": {"audio/24H_CAMIONS/2026/SUD_EST/rc26-aaaaaaaaaaaaaaaa.mp3": b"x"}},
+     "audio_non_reference"),
     ({"tx": [{"event": "24H MOTOS"}]}, "epreuve_incoherente"),
     ({"manifest": {"expire_le": "2020-01-01"}}, "lot_expire"),
     ({"extra": {"audio/MED_SPEC/x.mp3": b"x"}}, "medspec_refuse"),
