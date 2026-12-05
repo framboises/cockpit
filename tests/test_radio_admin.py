@@ -261,3 +261,19 @@ def test_http_apply_sur_job_non_pret_409(web):
     tok, job = _send(c, b"pas un zip")
     assert _wait(c, job, ("erreur",))["statut"] == "erreur"
     assert c.post("%s/job/%s/apply" % (API, job)).status_code == 409
+
+
+def test_sweep_uploads_expire_d_abord_les_jobs_prets(tmp_path, monkeypatch):
+    monkeypatch.setattr(A, "UPLOAD_DIR", str(tmp_path))
+    d = tmp_path / ("p" * 22)
+    d.mkdir()
+    old = time.time() - 25 * 3600
+    os.utime(str(d), (old, old))
+    with A._JOBS_LOCK:
+        A._JOBS["jobpret" * 3] = {"created": old, "statut": "pret", "dir": str(d), "lot": {}}
+    try:
+        A._sweep_uploads()
+        assert "jobpret" * 3 not in A._JOBS
+        assert not d.exists()
+    finally:
+        A._JOBS.pop("jobpret" * 3, None)

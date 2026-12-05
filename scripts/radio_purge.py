@@ -5,7 +5,10 @@ radio_purge.py - Purge a echeance des donnees radio de Cockpit.
 Supprime ce dont `expire_at` est atteint : fichiers audio, echanges
 (radio_transmissions), liens radio des fiches, analyses (radio_analyses),
 journal des lots (radio_lots), et marque purgee la section radio des RETEX
-de l'epreuve.
+de l'epreuve. Balaye aussi les voix orphelines (citees par aucun echange,
+plus de 24 h) sous RADIO_AUDIO_ROOT et les envois de plus de 24 h sous
+uploads/radio_lots. Une voix verrouillee garde son echange (repris au
+prochain passage).
 
 Usage :
     python scripts/radio_purge.py                  # simulation (rien n'est supprime)
@@ -20,12 +23,14 @@ import json
 import logging
 import os
 import sys
+import time
 from datetime import datetime, timezone
 
 from pymongo import MongoClient
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 import pcorg_radio  # noqa: E402
+import radio_admin  # noqa: E402
 import radio_retex  # noqa: E402
 
 log = logging.getLogger("radio_purge")
@@ -33,19 +38,58 @@ log = logging.getLogger("radio_purge")
 _ENV = os.getenv("TITAN_ENV", "dev").strip().lower()
 DEFAULT_DB = "titan" if _ENV in {"prod", "production"} else "titan_dev"
 BATCH = 1000
+ORPHAN_MIN_AGE_S = 24 * 3600
 
 
 def _delete_audio(audio_root, rel, apply):
-    """True si un fichier existait (et a ete supprime en mode apply)."""
+    """"supprime" (ou a supprimer en simulation), "absent" ou "verrouille"."""
     path = pcorg_radio.safe_audio_path(audio_root, rel)
     if not path or not os.path.isfile(path):
-        return False
+        return "absent"
     if apply:
         try:
             os.remove(path)
         except FileNotFoundError:
-            return False
-    return True
+            return "absent"
+        except OSError as exc:
+            # fichier verrouille (lecteur ouvert, antivirus...) : l'echange est garde,
+            # repris au prochain passage
+            log.warning("audio verrouille, echange conserve : %s (%s)", rel, exc)
+            return "verrouille"
+    return "supprime"
+
+
+def _purge_orphans(db, audio_root, now_ts, apply):
+    """Fichiers audio sous la racine cites par aucun echange, plus vieux que 24 h.
+
+    L'age protege un import en cours (fichiers copies avant l'ecriture des
+    echanges). Liens symboliques ignores, jamais hors de la racine."""
+    if not audio_root or not os.path.isdir(audio_root):
+        return 0
+    cites = set()
+    for tx in db["radio_transmissions"].find({"audio": {"$type": "string"}}, {"audio": 1}):
+        cites.add(tx["audio"].replace("\\", "/"))
+    n = 0
+    for dirpath, dirnames, filenames in os.walk(audio_root, followlinks=False):
+        for name in filenames:
+            if os.path.splitext(name)[1].lower() not in pcorg_radio.AUDIO_MIMETYPES:
+                continue
+            path = os.path.join(dirpath, name)
+            rel = os.path.relpath(path, audio_root).replace(os.sep, "/")
+            if rel in cites or os.path.islink(path):
+                continue
+            if not os.path.realpath(path).startswith(audio_root + os.sep):
+                continue
+            try:
+                if now_ts - os.lstat(path).st_mtime <= ORPHAN_MIN_AGE_S:
+                    continue
+                if apply:
+                    os.remove(path)
+            except OSError as exc:
+                log.warning("audio orphelin non supprime : %s (%s)", rel, exc)
+                continue
+            n += 1
+    return n
 
 
 def purge(db, audio_root, now, apply):
@@ -59,7 +103,7 @@ def purge(db, audio_root, now, apply):
 
     due = {"expire_at": {"$lte": now}}
     tx_col = db["radio_transmissions"]
-    echanges = audio = invalides = 0
+    echanges = audio = invalides = verrouilles = 0
     fiches = set()
     ids = []
 
@@ -82,8 +126,12 @@ def purge(db, audio_root, now, apply):
             invalides += 1
             log.warning("audio invalide, echange conserve : %s (%r)", tx["_id"], rel)
             continue
+        etat = _delete_audio(audio_root, rel, apply) if rel else "absent"
+        if etat == "verrouille":
+            verrouilles += 1
+            continue
         echanges += 1
-        if rel and _delete_audio(audio_root, rel, apply):
+        if etat == "supprime":
             audio += 1
         ids.append(tx["_id"])
         if len(ids) >= BATCH:
@@ -109,9 +157,19 @@ def purge(db, audio_root, now, apply):
         for event, year in epreuves:
             retex += db["edition_retex"].count_documents(radio_retex.retex_a_purger(event, year))
 
+    # Apres les echanges : en ecriture, les voix des echanges purges sont deja
+    # supprimees ; en simulation, encore citees (comptees dans audio_supprimes).
+    orphelins = _purge_orphans(db, audio_root, time.time(), apply)  # age reel des fichiers
+    # Zips deposes jamais balayes (page jamais rouverte) : processus separe du
+    # serveur, aucun job vivant connu, donc tout ce qui a plus de 24 h.
+    envois = radio_admin.sweep(radio_admin.UPLOAD_DIR, max_age_s=radio_admin.JOB_TTL_S,
+                               unfinished_age_s=radio_admin.JOB_TTL_S, dry_run=not apply)
+
     report = {"echanges": echanges, "audio_supprimes": audio, "fiches_nettoyees": len(fiches),
               "analyses": analyses, "lots": len(lots_docs), "retex": retex,
-              "sans_echeance": sans_echeance, "audio_invalides": invalides}
+              "sans_echeance": sans_echeance, "audio_invalides": invalides,
+              "audio_verrouilles": verrouilles, "audio_orphelins": orphelins,
+              "envois_balayes": envois}
     log.info("purge radio (%s) : %s", "ecriture" if apply else "simulation", json.dumps(report))
     return report
 

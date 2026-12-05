@@ -103,12 +103,13 @@ def _is_unfinished(p):
         return False
 
 
-def sweep(dir, max_age_s=86400, now=None, live_dirs=(), unfinished_age_s=UNFINISHED_MAX_AGE_S):
+def sweep(dir, max_age_s=86400, now=None, live_dirs=(), unfinished_age_s=UNFINISHED_MAX_AGE_S,
+          dry_run=False):
     """Supprime les entrees de `dir` trop vieilles. Retourne le nombre.
 
     Une session d'envoi non terminee expire apres `unfinished_age_s` (2 h), les
     autres entrees apres `max_age_s` (24 h). Jamais le dossier d'un job vivant
-    (`live_dirs`)."""
+    (`live_dirs`). `dry_run` : compte sans supprimer."""
     now = time.time() if now is None else now
     n = 0
     if not os.path.isdir(dir):
@@ -121,6 +122,9 @@ def sweep(dir, max_age_s=86400, now=None, live_dirs=(), unfinished_age_s=UNFINIS
         try:
             limite = unfinished_age_s if os.path.isdir(p) and _is_unfinished(p) else max_age_s
             if now - os.path.getmtime(p) > limite:
+                if dry_run:
+                    n += 1
+                    continue
                 if os.path.isdir(p) and not os.path.islink(p):
                     shutil.rmtree(p, ignore_errors=True)
                 else:
@@ -162,6 +166,7 @@ def _live_dirs():
 
 
 def _sweep_uploads():
+    _purge_jobs()  # jobs "pret" de plus de 24 h expires : leur dossier part avec eux
     sweep(UPLOAD_DIR, live_dirs=_live_dirs())
 
 
