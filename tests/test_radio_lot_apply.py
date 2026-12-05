@@ -140,3 +140,40 @@ def test_simulate_missing_fiche(db, tmp_path, audio_root):
     sim = L.simulate(db, lot, audio_root)
     assert sim["fiches"]["introuvables"] == ["zz"] and sim["fiches"]["nb_introuvables"] == 1
     assert sim["liens"]["a_ecrire"] == 1
+
+
+def _lot_with_links(tmp_path, links):
+    lot = L.open_lot(make_lot(tmp_path))
+    lot["liens"]["f1"] = links
+    return lot
+
+
+def test_auto_links_sorted_by_signed_ecart(db, tmp_path, audio_root):
+    lot = _lot_with_links(tmp_path, [
+        {"tx_id": TX2, "score": 1.0, "ecart_min": 5.0},
+        {"tx_id": TX1, "score": 1.0, "ecart_min": -3.0},
+        {"tx_id": TX1.replace("0123", "0124"), "score": 1.0, "ecart_min": None}])
+    lot["transmissions"][TX1.replace("0123", "0124")] = dict(lot["transmissions"][TX1])
+    L.apply(db, lot, audio_root, by="a")
+    got = [l["tx_id"] for l in db.pcorg.find_one({"_id": "f1"})["radio_links"]]
+    assert got == [TX1, TX2, TX1.replace("0123", "0124")]
+
+
+def test_fiche_with_only_orphan_links_loses_old_auto(db, tmp_path, audio_root):
+    db.pcorg.update_one({"_id": "f1"}, {"$set": {"radio_links": [
+        {"tx_id": "rc26-aaaaaaaaaaaaaaaa", "source": "auto"},
+        {"tx_id": "rc26-bbbbbbbbbbbbbbbb", "source": "manuel"}]}})
+    lot = _lot_with_links(tmp_path, [{"tx_id": "rc26-0000000000000000", "score": 1.0, "ecart_min": 0.0}])
+    rep = L.apply(db, lot, audio_root, by="a")
+    assert rep["fiches_ecrites"] == 1
+    links = db.pcorg.find_one({"_id": "f1"})["radio_links"]
+    assert [l["tx_id"] for l in links] == ["rc26-bbbbbbbbbbbbbbbb"]
+
+
+def test_manual_link_wins_over_auto_same_tx(db, tmp_path, audio_root):
+    db.pcorg.update_one({"_id": "f1"}, {"$set": {"radio_links": [{"tx_id": TX1, "source": "manuel"}]}})
+    lot = _lot_with_links(tmp_path, [{"tx_id": TX1, "score": 1.0, "ecart_min": 0.0},
+                                     {"tx_id": TX2, "score": 1.0, "ecart_min": 1.0}])
+    L.apply(db, lot, audio_root, by="a")
+    links = db.pcorg.find_one({"_id": "f1"})["radio_links"]
+    assert [(l["tx_id"], l["source"]) for l in links] == [(TX1, "manuel"), (TX2, "auto")]

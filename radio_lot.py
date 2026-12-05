@@ -327,18 +327,24 @@ def _copy_audio(lot, audio_root):
 
 def _write_fiche_links(db, lot, valid, now):
     ecrites, non_ecrites = 0, []
-    fiche_ids = [f for f, v in valid.items() if v]
+    fiche_ids = list(valid)
     docs = {d["_id"]: d for d in db["pcorg"].find(
         {"_id": {"$in": fiche_ids}}, {"cockpit_rev": 1, "radio_links": 1})}
     for fiche_id in fiche_ids:
         doc = docs.get(fiche_id)
         if not doc:
             continue
-        autos = sorted(
-            ({"tx_id": l["tx_id"], "score": l.get("score"), "ecart_min": l.get("ecart_min"),
-              "source": "auto"} for l in valid[fiche_id]),
-            key=lambda l: abs(l["ecart_min"]) if isinstance(l["ecart_min"], (int, float)) else float("inf"))
         autres = [l for l in (doc.get("radio_links") or []) if l.get("source") != "auto"]
+        manuels = {l.get("tx_id") for l in autres}
+        autos, vus = [], set()
+        for l in valid[fiche_id]:
+            if l["tx_id"] in manuels or l["tx_id"] in vus:
+                continue
+            vus.add(l["tx_id"])
+            autos.append({"tx_id": l["tx_id"], "score": l.get("score"),
+                          "ecart_min": l.get("ecart_min"), "source": "auto"})
+        autos.sort(key=lambda l: (not isinstance(l["ecart_min"], (int, float)),
+                                  l["ecart_min"] if isinstance(l["ecart_min"], (int, float)) else 0))
         new = (autres + autos)[:pcorg_radio.MAX_LINKS]
         if new == (doc.get("radio_links") or []):
             continue
