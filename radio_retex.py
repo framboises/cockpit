@@ -1,6 +1,7 @@
 """Section radio du RETEX de fin d'edition : purge, bloc `radio` envoye a Claude, filtre."""
 
 import re
+import unicodedata
 from collections import Counter
 
 # Meme liste que radio_lot.ANALYSIS_FILES (verifie par les tests), recopiee pour ne pas
@@ -80,10 +81,18 @@ _HEURE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}(?:[ T]\d{2}:\d{2}(?::\d{2})?)?$")
 
 
 def scrub(text):
-    """Masque telephones, e-mails, plaques et suites de 5 chiffres ou plus."""
+    """Masque telephones, e-mails, plaques et suites de 5 chiffres ou plus.
+
+    Les noms sont masques en amont par le Mac (champs *_expurge) : scrub ne
+    produit jamais [nom]."""
     if text is None:
         return ""
-    s = _BLANC_RE.sub(" ", str(text))
+    # NFKC (chiffres pleine chasse, espaces de compatibilite) puis retrait des
+    # caracteres invisibles (categorie Cf : U+200B, U+00AD, U+FEFF...) qui
+    # couperaient un numero, AVANT les blancs et les masques.
+    s = unicodedata.normalize("NFKC", str(text))
+    s = "".join(c for c in s if unicodedata.category(c) != "Cf")
+    s = _BLANC_RE.sub(" ", s)
     s = _EMAIL_RE.sub("[email]", s)
     s = _TEL_RE.sub("[tel]", s)
     for rx in _PLAQUE_RES:

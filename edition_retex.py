@@ -1193,17 +1193,30 @@ def _radio_html(doc):
         return (head + "<p class=\"muted\">Donnees radio purgees le "
                 + _e(_date_paris(rb.get("purge_le"))) + ".</p>")
     if isinstance(sec, dict):
+        # Champs du Mac : chaine, ou liste de chaines (une ligne chacune) ; tout
+        # autre type est ignore (jamais leve, jamais affiche brut).
+        def _lignes(v):
+            return [x.replace("\n", " ") for x in v if isinstance(x, str) and x.strip()]
+
+        def _texte(v):
+            if isinstance(v, str):
+                return _md(v)
+            if isinstance(v, list):
+                return _md("\n".join(_lignes(v)))
+            return _md(None)
+
         def _liste(v):
             if isinstance(v, list):
-                return _md("\n".join("- " + str(x).replace("\n", " ") for x in v if x))
-            return _md(v)
+                return _md("\n".join("- " + x for x in _lignes(v)))
+            return _texte(v)
         out = [head, "<p class=\"meta\">Proposition redigee par le modele local, a relire ("
-               + _e(sec.get("redige_par") or "modele local") + ").</p>"]
-        for key, label, fmt in (("synthese", "Synthese", _md),
+               + _e(sec.get("redige_par") if isinstance(sec.get("redige_par"), str)
+                    and sec.get("redige_par") else "modele local") + ").</p>"]
+        for key, label, fmt in (("synthese", "Synthese", _texte),
                                 ("points_forts", "Points forts", _liste),
                                 ("points_amelioration", "Points d'amelioration", _liste),
                                 ("recommandations", "Recommandations", _liste),
-                                ("secours", "Secours", _md)):
+                                ("secours", "Secours", _texte)):
             out.append("<h3>" + _e(label) + "</h3>" + fmt(sec.get(key)))
         return "".join(out)
     if rb.get("statut") == "ok":

@@ -296,3 +296,25 @@ def test_scrub_phone_unicode_spaces(sep):
 def test_scrub_unicode_spaces_keeps_other_masks_and_newlines():
     s = R.scrub("mail\u00a0jean.dupont@aco.fr\nplaque\u202fAB-123-CD\tradio\u200924058")
     assert s == "mail [email]\nplaque [plaque] radio [num]"
+
+
+@pytest.mark.parametrize("inv", ["​", "­", "﻿", "⁠", "‍"])
+def test_scrub_phone_with_invisible_characters(inv):
+    raw = inv.join(["06", "12", "34", "56", "78"])
+    assert R.scrub("tel " + raw + " fin") == "tel [tel] fin"
+    assert R.scrub("radio 2" + inv + "4058") == "radio [num]"
+
+
+def test_scrub_nfkc_fullwidth_digits():
+    assert R.scrub("tel ０６ 12 34 56 78") == "tel [tel] fin"[:-4]
+
+
+def test_render_radio_section_tolerates_non_string_fields():
+    sec = {"synthese": ["ligne un", "ligne deux"], "points_forts": {"a": 1},
+           "points_amelioration": 42, "recommandations": ["r1", {"x": 1}, "r2"],
+           "secours": {"y": 2}, "redige_par": "alfred"}
+    out = er.render_html(_doc({"statut": "ok", "data": {}}, sec))
+    assert "ligne un" in out and "ligne deux" in out
+    assert "r1" in out and "r2" in out
+    assert "{" not in out.split("Radio et communications", 1)[1].split("Annexes", 1)[0]
+    assert "42" not in out.split("Radio et communications", 1)[1].split("Annexes", 1)[0]
