@@ -1,3 +1,122 @@
-<!doctype html>
-<html lang="fr"><head><meta charset="utf-8"><title>Radio</title></head>
-<body><h1>Radio</h1><p>Page en construction.</p></body></html>
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <script src="{{ url_for('static', filename='js/session_portail.js') }}"></script>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="csrf-token" content="{{ csrf_token() }}">
+  <title>Radio -- COCKPIT</title>
+  <link rel="icon" type="image/x-icon" href="{{ url_for('static', filename='favicon.ico') }}">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700&display=swap">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200" />
+  <link rel="stylesheet" href="https://fonts.googleapis.com/icon?family=Material+Icons">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/radio.css') }}">
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+</head>
+{#
+  Page Radio par epreuve (/radio, radio_page.py), reservee aux managers.
+  Lecture seule des analyses du lot radio importe (/admin/radio) : bandeau,
+  frise, charge par canal, sans fiche, saturations, delais, procedures, temps
+  forts, secours (chiffres MED SPEC seuls). Fichier absent = indisponible.
+  Rendu : static/js/radio.js.
+#}
+{% set _u = user or {} %}
+{% set user_roles = _u.get('roles') or [] %}
+{% set user_firstname = _u.get('firstname') or '' %}
+{% set user_lastname = _u.get('lastname') or '' %}
+{% set user_email = _u.get('email') or '' %}
+<body>
+<div class="app-layout">
+  {% set sidebar_active = '/radio' %}
+  {% include '_sidebar.html' %}
+  <div class="app-main single-col-page">
+    <header class="app-header">
+      <button class="header-burger" id="header-burger-btn" type="button" aria-label="Menu">
+        <span class="material-symbols-outlined">menu</span>
+      </button>
+      <span class="material-symbols-outlined" style="font-size:22px;color:#2563eb;">graphic_eq</span>
+      <span class="header-event-name">Radio</span>
+      <div class="header-spacer"></div>
+      <label class="rp-select-wrap">
+        <span>Épreuve</span>
+        <select id="rp-edition" aria-label="Épreuve"></select>
+      </label>
+    </header>
+    <main class="rp-main" id="rp-main">
+      <div id="rp-msg" aria-live="polite"></div>
+
+      <section class="rp-kpis" id="rp-kpis"></section>
+
+      <section class="rp-card">
+        <div class="rp-card-head">
+          <h2>Frise de l'épreuve</h2>
+          <span class="rp-sub" id="rp-frise-sub"></span>
+        </div>
+        <div id="rp-frise-body">
+          <div class="rp-chart-box"><canvas id="rp-frise"></canvas></div>
+        </div>
+      </section>
+
+      <section class="rp-card">
+        <div class="rp-card-head">
+          <h2>Charge par canal</h2>
+          <span class="rp-sub" id="rp-charge-sub"></span>
+        </div>
+        <div id="rp-charge"></div>
+      </section>
+
+      <section class="rp-card">
+        <nav class="rp-tabs" role="tablist" id="rp-tabs">
+          <button type="button" role="tab" class="rp-tab is-active" data-tab="sansfiche">Sans fiche</button>
+          <button type="button" role="tab" class="rp-tab" data-tab="saturations">Saturations</button>
+          <button type="button" role="tab" class="rp-tab" data-tab="delais">Délais</button>
+          <button type="button" role="tab" class="rp-tab" data-tab="procedures">Procédures</button>
+          <button type="button" role="tab" class="rp-tab" data-tab="tempsforts">Temps forts</button>
+        </nav>
+        <div class="rp-tabpane" data-pane="sansfiche" id="rp-sansfiche"></div>
+        <div class="rp-tabpane" data-pane="saturations" id="rp-saturations" hidden></div>
+        <div class="rp-tabpane" data-pane="delais" id="rp-delais" hidden></div>
+        <div class="rp-tabpane" data-pane="procedures" id="rp-procedures" hidden></div>
+        <div class="rp-tabpane" data-pane="tempsforts" id="rp-tempsforts" hidden></div>
+      </section>
+
+      <div class="rp-grid2">
+        <section class="rp-card">
+          <div class="rp-card-head">
+            <h2>Secours</h2>
+            <span id="rp-secours-badge"></span>
+          </div>
+          <div id="rp-secours"></div>
+        </section>
+        <section class="rp-card">
+          <div class="rp-card-head">
+            <h2>RETEX radio</h2>
+          </div>
+          <div id="rp-retex"></div>
+        </section>
+      </div>
+    </main>
+  </div>
+</div>
+
+<aside class="rp-drawer" id="rp-drawer" hidden aria-label="Extraits radio">
+  <div class="rp-drawer-head">
+    <div>
+      <h3 id="rp-drawer-title">Extraits</h3>
+      <div class="rp-sub" id="rp-drawer-sub"></div>
+    </div>
+    <button type="button" class="rp-drawer-close" id="rp-drawer-close" aria-label="Fermer">
+      <span class="material-symbols-outlined">close</span>
+    </button>
+  </div>
+  <div class="rp-drawer-body" id="rp-drawer-body"></div>
+</aside>
+
+<div id="toast-container"></div>
+<script src="{{ url_for('static', filename='js/toast.js') }}"></script>
+<script src="{{ url_for('static', filename='js/csrf_refresh.js') }}"></script>
+<script src="{{ url_for('static', filename='js/sidebar.js') }}"></script>
+<script src="{{ url_for('static', filename='js/radio.js') }}"></script>
+</body>
+</html>
