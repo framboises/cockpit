@@ -52,6 +52,7 @@ from detection import detection_bp
 from meteo import meteo_bp
 from pmv import pmv_bp
 from pcorg_assist import pcorg_assist_bp
+from pcorg_radio import pcorg_radio_bp
 import dispatch_auto as DA
 import event_courant as EC
 from momentus_api import momentus_bp
@@ -2897,6 +2898,9 @@ app.register_blueprint(pmv_bp)
 # Aide a la saisie des fiches et precedents (pcorg_assist.py). Routes user,
 # CSRF ACTIF sur les POST (pcorg.js envoie X-CSRFToken via apiCall).
 app.register_blueprint(pcorg_assist_bp)
+# Echanges radio rattaches aux fiches (pcorg_radio.py) : lecture seule, routes
+# user, categories du groupe appliquees, audio sous RADIO_AUDIO_ROOT.
+app.register_blueprint(pcorg_radio_bp)
 # Dispatch des fiches vers les unites terrain (dispatch_auto.py) : proposition
 # automatique a l'unite la plus proche, file du service (/dispatch-service).
 # Routes user/admin, CSRF ACTIF sur les ecritures.
@@ -7083,6 +7087,8 @@ def pcorg_detail(doc_id):
                          for k, v in (doc.get("intervention") or {}).items()},
         "integrations": _pcorg_integrations_view(doc) if doc.get("integrations") else None,
         "declaration_ref": doc.get("declaration_ref"),
+        # Echanges radio rattaches (pcorg_radio.py) : le detail est lu a la demande
+        "radio_count": len(doc.get("radio_links") or []),
     })
 
 

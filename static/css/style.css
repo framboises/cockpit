@@ -16481,6 +16481,21 @@ th span { font-size: 0.88rem; font-weight: 700; }
 .pcorg-row-integ { font-size: 15px !important; color: #6366f1; }
 .pcorg-row-integ.is-attention { color: #ea580c; }
 
+/* Echanges radio rattaches a une fiche (pcorg_radio.py) */
+.pcorg-radio-note { color: var(--muted); font-size: .78rem; margin: 2px 0 8px; }
+.pcorg-radio-load { display: inline-flex; align-items: center; gap: 6px; }
+.pcorg-radio-list { display: flex; flex-direction: column; gap: 8px; margin-top: 6px; }
+.pcorg-radio-row {
+  padding: 8px 12px; border-radius: 10px; background: #f6f8fb; border: 1px solid #dde4ee; font-size: .86rem;
+}
+.pcorg-radio-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; font-size: .78rem; color: var(--muted); }
+.pcorg-radio-time { font-variant-numeric: tabular-nums; font-weight: 700; color: var(--text); }
+.pcorg-radio-canal { padding: 0 7px; border-radius: 999px; background: rgba(15, 23, 42, .07); font-weight: 600; }
+.pcorg-radio-who.is-pc { color: #4338ca; font-weight: 600; }
+.pcorg-radio-gap { margin-left: auto; }
+.pcorg-radio-txt { margin: 4px 0 6px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.pcorg-radio-audio { width: 100%; height: 32px; }
+
 /* Alfred en personnage hors du widget de chat (images static/img/alfred) :
    visage rond tire d'un buste, et pose en pied posee a cote d'un texte. */
 .alfred-face {

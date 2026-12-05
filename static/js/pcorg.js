@@ -1670,6 +1670,82 @@
     return m < 60 ? m + " min" : Math.floor(m / 60) + " h " + _pad2(m % 60);
   }
 
+  // Echanges radio rattaches a la fiche (pcorg_radio.py, import
+  // scripts/import_radio_transmissions.py). Rattachement automatique par
+  // horaire et mots communs : liste chargee au clic, audio lu par le
+  // navigateur (preload none : rien n'est telecharge avant lecture).
+  function buildRadioBlock(d) {
+    var n = d.radio_count || 0;
+    if (!n) return null;
+    var wrap = mkEl("div", "pcorg-radio");
+    var sec = mkEl("div", "pcorg-fiche-section");
+    sec.textContent = "Echanges radio (" + n + ")";
+    wrap.appendChild(sec);
+    var note = mkEl("div", "pcorg-radio-note");
+    note.textContent = "Rattaches automatiquement (heure et mots communs) : a verifier a l'ecoute.";
+    wrap.appendChild(note);
+    var btn = mkEl("button", "btn btn-secondary pcorg-radio-load");
+    btn.type = "button";
+    btn.appendChild(matIcon("graphic_eq"));
+    btn.appendChild(document.createTextNode(" Afficher les echanges"));
+    wrap.appendChild(btn);
+    var list = mkEl("div", "pcorg-radio-list");
+    wrap.appendChild(list);
+    btn.addEventListener("click", function () {
+      btn.disabled = true;
+      apiCall("GET", "/api/pcorg/radio/" + encodeURIComponent(d.id)).then(function (res) {
+        if (!res || !res.ok) {
+          btn.disabled = false;
+          list.textContent = (res && res.error) || "Echanges indisponibles";
+          return;
+        }
+        btn.remove();
+        list.textContent = "";
+        if (!res.items.length) { list.textContent = "Aucun echange disponible."; return; }
+        res.items.forEach(function (tx) { list.appendChild(buildRadioRow(tx)); });
+      });
+    });
+    return wrap;
+  }
+
+  function buildRadioRow(tx) {
+    var row = mkEl("div", "pcorg-radio-row");
+    var head = mkEl("div", "pcorg-radio-head");
+    var time = mkEl("span", "pcorg-radio-time");
+    time.textContent = (tx.heure || "").slice(0, 8);
+    head.appendChild(time);
+    var canal = mkEl("span", "pcorg-radio-canal");
+    canal.textContent = tx.canal;
+    head.appendChild(canal);
+    var who = mkEl("span", "pcorg-radio-who" + (tx.intercom ? " is-pc" : ""));
+    who.textContent = tx.intercom ? "PC Org (intercom)" : "Radio " + tx.radio_id;
+    head.appendChild(who);
+    if (tx.ecart_min != null) {
+      var gap = mkEl("span", "pcorg-radio-gap");
+      var m = Math.round(Math.abs(tx.ecart_min));
+      gap.textContent = m === 0 ? "a l'heure de la fiche" : (tx.ecart_min < 0 ? m + " min avant la fiche" : m + " min apres");
+      head.appendChild(gap);
+    }
+    row.appendChild(head);
+    var txt = mkEl("div", "pcorg-radio-txt");
+    txt.textContent = tx.texte || "(transcription vide)";
+    row.appendChild(txt);
+    if (tx.audio) {
+      var audio = document.createElement("audio");
+      audio.controls = true;
+      audio.preload = "none";
+      audio.src = "/api/pcorg/radio/audio/" + encodeURIComponent(tx.id);
+      audio.className = "pcorg-radio-audio";
+      // Une seule lecture a la fois dans la fiche
+      audio.addEventListener("play", function () {
+        var others = row.parentNode ? row.parentNode.querySelectorAll("audio") : [];
+        Array.prototype.forEach.call(others, function (a) { if (a !== audio) a.pause(); });
+      });
+      row.appendChild(audio);
+    }
+    return row;
+  }
+
   // Tickets lies dans des applications externes (integrations.py, ex. Friday
   // du service informatique) : reference, statut, agent. Ticket resolu =
   // "a cloturer" : jamais de cloture automatique, l'operateur clot lui-meme.
@@ -2009,6 +2085,10 @@
       body.appendChild(chronoSec);
       body.appendChild(renderChronology(history, st.color, { compact: false, refTs: d.ts }));
     }
+
+    // Echanges radio rattaches (pcorg_radio.py), charges a la demande
+    var radioBlock = buildRadioBlock(d);
+    if (radioBlock) body.appendChild(radioBlock);
 
     // Add comment form (only if not closed)
     if (!isClosed && d.status_code !== 10) {

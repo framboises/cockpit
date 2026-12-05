@@ -99,6 +99,7 @@ Pas de tests automatisés ni de linter configurés.
 | `ALFRED_HEALTH_URL` | Sonde de santé du wrapper | dérivée d'`ALFRED_ASK_URL` (`/alfred/health`) |
 | `BALISES_INGEST_SECRET` | Secret HMAC partagé avec le récepteur Teltonika (`/api/balises/ingest`, `/api/balises/whitelist`), 32 caractères min. Aussi dans l'environnement du service `BalisesRecepteur` | — (ingestion refusée, 503) |
 | `BALISES_INGEST_ALLOWED_IPS` | IP sources admises sur l'ingestion des balises | `127.0.0.1,::1` |
+| `RADIO_AUDIO_ROOT` | Dossier des fichiers audio des echanges radio rattaches aux fiches (`pcorg_radio.py`, doc `docs/claude/main-courante.md`), hors depot, ex. `E:\TITAN\production\radio_audio` | — (liste des echanges visible, audio en 503 `audio_non_configure`) |
 | `FLESPI_TOKEN` | Jeton flespi de la relève transitoire (`flespi_poller.py`), environnement du compte de la tâche | — (relève flespi en erreur) |
 
 ## Architecture
