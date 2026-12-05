@@ -271,3 +271,16 @@ def test_timestamps_must_look_like_timestamps():
 def test_analysis_files_list_matches_radio_lot():
     import radio_lot
     assert tuple(R.ANALYSIS_FILES) == tuple(radio_lot.ANALYSIS_FILES)
+
+
+@pytest.mark.parametrize("raw", ["0612 345 678", "06 123 456 78", "06.12.34.56.78",
+                                 "+33 6 12 34 56 78", "+336 12345678", "0033 6 12 34 56 78",
+                                 "06-12-34-56-78", "0612345678", "+33 (0)6 12 34 56 78"])
+def test_scrub_phone_groupings(raw):
+    assert R.scrub("tel %s fin" % raw) == "tel [tel] fin"
+
+
+@pytest.mark.parametrize("raw", ["a 14:30", "le 2026-09-26 07:31", "2026-09-26 07:31:02",
+                                 "porte 3", "P11 a 07 h 30"])
+def test_scrub_keeps_times_and_dates(raw):
+    assert R.scrub(raw) == raw
