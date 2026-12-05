@@ -185,3 +185,79 @@ def test_http_mauvais_sha_refuse(web):
     job = c.post("%s/upload/%s/finish" % (API, tok)).get_json()["job"]
     j = _wait(c, job, ("erreur",))
     assert j["erreur"]["code"] == "empreinte_envoi"
+
+
+def _start(c, taille=100):
+    return c.post(API + "/upload/start", json={"taille": taille, "nom": "a.zip"})
+
+
+def test_http_double_finish_409_et_job_pret(web):
+    c, tmp, d = web
+    data = open(make_lot(tmp), "rb").read()
+    r = c.post(API + "/upload/start", json={"taille": len(data), "nom": "lot.zip"})
+    tok = r.get_json()["token"]
+    assert c.post("%s/upload/%s/chunk?index=0" % (API, tok), data=data).status_code == 200
+    job = c.post("%s/upload/%s/finish" % (API, tok)).get_json()["job"]
+    assert c.post("%s/upload/%s/finish" % (API, tok)).status_code == 409
+    assert c.post("%s/upload/%s/chunk?index=0" % (API, tok), data=data).status_code == 409
+    assert _wait(c, job, ("pret", "erreur"))["statut"] == "pret"
+
+
+def test_http_quatrieme_envoi_429(web):
+    c = web[0]
+    for _ in range(3):
+        assert _start(c).status_code == 200
+    assert _start(c).status_code == 429
+
+
+def test_sweep_session_non_terminee_2h(tmp_path):
+    now = time.time()
+    for name, fin in (("brouillon", False), ("termine", True)):
+        d = tmp_path / name
+        d.mkdir()
+        (d / "meta.json").write_text('{"finished": %s}' % ("true" if fin else "false"))
+        os.utime(str(d), (now - 3 * 3600, now - 3 * 3600))
+    assert A.sweep(str(tmp_path), now=now) == 1
+    assert not (tmp_path / "brouillon").exists() and (tmp_path / "termine").exists()
+
+
+def test_sweep_jamais_le_dossier_d_un_job_vivant(tmp_path):
+    now = time.time()
+    d = tmp_path / "vivant"
+    d.mkdir()
+    os.utime(str(d), (now - 48 * 3600, now - 48 * 3600))
+    assert A.sweep(str(tmp_path), now=now, live_dirs=[str(d)]) == 0
+    assert d.exists()
+
+
+def test_http_lots_et_page_balayent(web):
+    c, tmp, d = web
+    os.makedirs(A.UPLOAD_DIR)
+    vieux = os.path.join(A.UPLOAD_DIR, "x" * 22)
+    os.makedirs(vieux)
+    old = time.time() - 48 * 3600
+    os.utime(vieux, (old, old))
+    c.get(API + "/lots")
+    assert not os.path.exists(vieux)
+    os.makedirs(vieux)
+    os.utime(vieux, (old, old))
+    c.get("/admin/radio")
+    assert not os.path.exists(vieux)
+
+
+def test_http_trois_jobs_vivants_429_au_finish(web):
+    c, tmp, d = web
+    data = open(make_lot(tmp), "rb").read()
+    for _ in range(3):
+        _, job = _send(c, data)
+        assert _wait(c, job, ("pret", "erreur"))["statut"] == "pret"
+    tok = c.post(API + "/upload/start", json={"taille": len(data), "nom": "lot.zip"}).get_json()["token"]
+    c.post("%s/upload/%s/chunk?index=0" % (API, tok), data=data)
+    assert c.post("%s/upload/%s/finish" % (API, tok)).status_code == 429
+
+
+def test_http_apply_sur_job_non_pret_409(web):
+    c, tmp, d = web
+    tok, job = _send(c, b"pas un zip")
+    assert _wait(c, job, ("erreur",))["statut"] == "erreur"
+    assert c.post("%s/job/%s/apply" % (API, job)).status_code == 409

@@ -107,7 +107,7 @@ def test_orphan_links_dropped(db, tmp_path, audio_root):
     lot = L.open_lot(make_lot(tmp_path))
     lot["liens"]["f1"].append({"tx_id": "rc26-0000000000000000", "score": 1.0, "ecart_min": 0.0})
     sim = L.simulate(db, lot, audio_root)
-    assert sim["liens"] == {"a_ecrire": 1, "ecartes": 1}
+    assert sim["liens"] == {"a_ecrire": 1, "ecartes": 1, "auto_retires": 0}
     L.apply(db, lot, audio_root, by="a")
     assert [l["tx_id"] for l in db.pcorg.find_one({"_id": "f1"})["radio_links"]] == [TX1]
 
@@ -118,7 +118,7 @@ def test_simulate_counts_without_writing(db, lot, audio_root):
     assert sim["analyses"]["analyses.json"] == "presente"
     assert sim["echanges"] == {"total": 2, "rattaches": 1, "cites_seulement": 1, "nouveaux": 2}
     assert sim["audio"] == {"total": 2, "nouveaux": 2, "deja_presents": 0}
-    assert sim["liens"] == {"a_ecrire": 1, "ecartes": 0}
+    assert sim["liens"] == {"a_ecrire": 1, "ecartes": 0, "auto_retires": 0}
     assert sim["fiches"]["nb_introuvables"] == 0 and sim["medspec_verifiee"] is None
     assert db.radio_transmissions.count_documents({}) == 0
     assert db.radio_lots.count_documents({}) == 0
@@ -191,3 +191,25 @@ def test_other_event_fiche_never_written(db, lot, audio_root):
     rep = L.apply(db, lot, audio_root, by="a")
     assert rep["fiches_hors_epreuve"] == 1 and rep["fiches_ecrites"] == 2
     assert "radio_links" not in db.pcorg.find_one({"_id": "f2"})
+
+
+def test_simulate_shows_removed_auto_links(db, lot, audio_root):
+    db.pcorg.update_one({"_id": "f1"}, {"$set": {"radio_links": [
+        {"tx_id": "rc26-old0000000000000", "source": "auto"},
+        {"tx_id": TX1, "source": "auto"},
+        {"tx_id": "rc26-man0000000000000", "source": "manuel"}]}})
+    sim = L.simulate(db, lot, audio_root)
+    assert sim["liens"]["auto_retires"] == 1 and sim["fiches"]["videes"] == 0
+
+
+def test_simulate_shows_emptied_fiches(db, lot, audio_root):
+    db.pcorg.update_one({"_id": "f1"}, {"$set": {"radio_links": [
+        {"tx_id": "rc26-old0000000000000", "source": "auto"}]}})
+    lot["liens"]["f1"] = []
+    sim = L.simulate(db, lot, audio_root)
+    assert sim["liens"]["auto_retires"] == 1 and sim["fiches"]["videes"] == 1
+
+
+def test_simulate_without_existing_auto_links_destroys_nothing(db, lot, audio_root):
+    sim = L.simulate(db, lot, audio_root)
+    assert sim["liens"]["auto_retires"] == 0 and sim["fiches"]["videes"] == 0

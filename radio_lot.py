@@ -50,13 +50,14 @@ def expire_at_from(expire_le):
     return local.astimezone(timezone.utc)
 
 
-def _expiry_bound(periode, version):
+def _expiry_bound(periode, version, annee):
     """Limite de politique : fin de periode + 3 ans + 7 jours, fin de journee Paris (UTC aware).
 
-    None si le lot v1 n'a pas de periode ; refus si periode.fin manque en v2/v3."""
+    Jamais None : un lot v1 sans periode est borne au 31 decembre de `annee` + 3 ans + 7 jours ;
+    refus si periode.fin manque en v2/v3."""
     fin = periode.get("fin") if isinstance(periode, dict) else None
     if fin is None and version == 1 and not periode:
-        return None
+        fin = "%04d-12-31" % annee
     try:
         jour = datetime.strptime(str(fin), "%Y-%m-%d").date()
     except ValueError:
@@ -138,8 +139,8 @@ def open_lot(zip_path, now=None):
         expire_at = expire_at_from(manifest.get("expire_le"))
         if expire_at <= now:
             raise LotError("lot_expire", "expire_le %s" % manifest.get("expire_le"))
-        bound = _expiry_bound(manifest.get("periode"), version)
-        if bound is not None and expire_at > bound:
+        bound = _expiry_bound(manifest.get("periode"), version, year)
+        if expire_at > bound:
             raise LotError("expiration_hors_politique",
                            "expire_le %s au-dela de periode.fin + 3 ans + 7 jours" % manifest.get("expire_le"))
 
@@ -293,6 +294,28 @@ def _audio_present(audio_root, rel, size):
     return bool(path and os.path.isfile(path) and os.path.getsize(path) == size)
 
 
+def _auto_destroyed(db, lot, valid, trouvees):
+    """(liens auto existants retires, fiches dont les liens auto deviennent vides).
+
+    Meme calcul des liens auto que `_write_fiche_links` : ceux des fiches
+    eligibles sont remplaces par ceux du lot."""
+    if not trouvees:
+        return 0, 0
+    docs, _ = _eligible_fiches(db, lot, list(trouvees), {"radio_links": 1})
+    retires, videes = 0, 0
+    for fiche_id, doc in docs.items():
+        links = doc.get("radio_links") or []
+        anciens = {l.get("tx_id") for l in links if l.get("source") == "auto"}
+        if not anciens:
+            continue
+        manuels = {l.get("tx_id") for l in links if l.get("source") != "auto"}
+        nouveaux = {l["tx_id"] for l in valid.get(fiche_id, []) if l["tx_id"] not in manuels}
+        retires += len(anciens - nouveaux)
+        if not nouveaux:
+            videes += 1
+    return retires, videes
+
+
 def simulate(db, lot, audio_root):
     """Compte ce que `apply` ecrirait, sans rien ecrire."""
     txs = lot["transmissions"]
@@ -306,6 +329,7 @@ def simulate(db, lot, audio_root):
     trouvees, hors = _eligible_fiches(db, lot, fiche_ids)
     introuvables = [f for f in fiche_ids if f not in trouvees and f not in set(hors)]
     a_ecrire = sum(len(v) for f, v in valid.items() if f in trouvees)
+    auto_retires, videes = _auto_destroyed(db, lot, valid, trouvees)
     sizes = _audio_sizes(lot)
     deja = sum(1 for rel, size in sizes.items() if _audio_present(audio_root, rel, size))
     analyses = {name: ("presente" if name in lot["analyses"] else "indisponible")
@@ -322,10 +346,10 @@ def simulate(db, lot, audio_root):
                      "rattaches": sum(1 for t in txs.values() if t["rattache_fiche"]),
                      "cites_seulement": sum(1 for t in txs.values() if not t["rattache_fiche"]),
                      "nouveaux": sum(1 for i in ids if i not in connus)},
-        "fiches": {"dans_lot": len(fiche_ids), "trouvees": len(trouvees),
+        "fiches": {"dans_lot": len(fiche_ids), "trouvees": len(trouvees), "videes": videes,
                    "introuvables": introuvables[:20], "nb_introuvables": len(introuvables),
                    "hors_epreuve": len(hors), "hors_epreuve_ids": hors[:20]},
-        "liens": {"a_ecrire": a_ecrire, "ecartes": dropped},
+        "liens": {"a_ecrire": a_ecrire, "ecartes": dropped, "auto_retires": auto_retires},
         "audio": {"total": len(sizes), "nouveaux": len(sizes) - deja, "deja_presents": deja},
         "analyses": analyses, "expurge": dict(lot["expurge"]),
         "medspec_verifiee": verifiee,

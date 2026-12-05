@@ -38,6 +38,9 @@ CHUNK_BYTES = 8 * 1024 * 1024
 MAX_TAILLE = 4 * 1024 * 1024 * 1024
 MAX_JOBS_VIVANTS = 3
 JOB_TTL_S = 24 * 3600
+UNFINISHED_MAX_AGE_S = 2 * 3600
+MAX_UPLOADS_EN_COURS = 3
+CHUNK_IO = 1024 * 1024
 UPLOAD_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "uploads", "radio_lots")
 TOKEN_RE = re.compile(r"^[A-Za-z0-9_-]{16,40}$")
 JOB_RE = TOKEN_RE
@@ -91,16 +94,33 @@ def assemble(token_dir, expected_sha, nb_chunks):
     return out
 
 
-def sweep(dir, max_age_s=86400, now=None):
-    """Supprime les entrees de `dir` plus vieilles que `max_age_s`. Retourne le nombre."""
+def _is_unfinished(p):
+    """Session d'envoi dont meta.json existe et n'est pas marque termine."""
+    try:
+        with open(os.path.join(p, "meta.json")) as f:
+            return not json.load(f).get("finished")
+    except (OSError, ValueError):
+        return False
+
+
+def sweep(dir, max_age_s=86400, now=None, live_dirs=(), unfinished_age_s=UNFINISHED_MAX_AGE_S):
+    """Supprime les entrees de `dir` trop vieilles. Retourne le nombre.
+
+    Une session d'envoi non terminee expire apres `unfinished_age_s` (2 h), les
+    autres entrees apres `max_age_s` (24 h). Jamais le dossier d'un job vivant
+    (`live_dirs`)."""
     now = time.time() if now is None else now
     n = 0
     if not os.path.isdir(dir):
         return 0
+    live = {os.path.realpath(d) for d in live_dirs if d}
     for name in os.listdir(dir):
         p = os.path.join(dir, name)
+        if os.path.realpath(p) in live:
+            continue
         try:
-            if now - os.path.getmtime(p) > max_age_s:
+            limite = unfinished_age_s if os.path.isdir(p) and _is_unfinished(p) else max_age_s
+            if now - os.path.getmtime(p) > limite:
                 if os.path.isdir(p) and not os.path.islink(p):
                     shutil.rmtree(p, ignore_errors=True)
                 else:
@@ -134,6 +154,22 @@ def _purge_jobs():
         for jid in [j for j, v in _JOBS.items() if now - v["created"] > JOB_TTL_S
                     and v["statut"] != "en_cours"]:
             _cleanup(_JOBS.pop(jid))
+
+
+def _live_dirs():
+    with _JOBS_LOCK:
+        return [v["dir"] for v in _JOBS.values() if v.get("dir") and v["statut"] in ("en_cours", "pret")]
+
+
+def _sweep_uploads():
+    sweep(UPLOAD_DIR, live_dirs=_live_dirs())
+
+
+def _nb_uploads_en_cours():
+    if not os.path.isdir(UPLOAD_DIR):
+        return 0
+    return sum(1 for n in os.listdir(UPLOAD_DIR)
+               if _is_unfinished(os.path.join(UPLOAD_DIR, n)))
 
 
 def _cleanup(job):
@@ -193,6 +229,7 @@ def _run_apply(jid, by):
 @radio_admin_bp.route("/admin/radio")
 @_role_required("admin")
 def radio_page():
+    _sweep_uploads()
     u = getattr(request, "user_payload", None) or {}
     return render_template("admin_radio.html", user=u,
                            audio_configure=bool(pcorg_radio.audio_root()))
@@ -212,12 +249,16 @@ def upload_start():
     if sha and not re.fullmatch(r"[0-9a-f]{64}", sha):
         return jsonify({"error": "sha256_invalide"}), 400
     os.makedirs(UPLOAD_DIR, exist_ok=True)
-    sweep(UPLOAD_DIR)
-    token = secrets.token_urlsafe(16)
-    d = os.path.join(UPLOAD_DIR, token)
-    os.makedirs(d)
-    with open(os.path.join(d, "meta.json"), "w") as f:
-        json.dump({"taille": taille, "sha256": sha, "nom": nom}, f)
+    _sweep_uploads()
+    with _JOBS_LOCK:
+        if _nb_uploads_en_cours() >= MAX_UPLOADS_EN_COURS:
+            return jsonify({"error": "trop_d_envois",
+                            "detail": "3 envois deja en cours, terminez-les ou attendez 2 h"}), 429
+        token = secrets.token_urlsafe(16)
+        d = os.path.join(UPLOAD_DIR, token)
+        os.makedirs(d)
+        with open(os.path.join(d, "meta.json"), "w") as f:
+            json.dump({"taille": taille, "sha256": sha, "nom": nom, "finished": False}, f)
     return jsonify({"token": token, "nb_chunks": nb_chunks_for(taille), "chunk": CHUNK_BYTES})
 
 
@@ -244,15 +285,34 @@ def upload_chunk(token):
         return jsonify({"error": "index_invalide"}), 400
     if not 0 <= index < nb_chunks_for(meta["taille"]):
         return jsonify({"error": "index_invalide"}), 400
-    if request.content_length is not None and request.content_length > CHUNK_BYTES:
-        return jsonify({"error": "morceau_trop_gros"}), 413
-    body = request.get_data(cache=False)
-    if len(body) > CHUNK_BYTES:
+    if meta.get("finished"):
+        return jsonify({"error": "envoi_termine"}), 409
+    if request.content_length is None:
+        return jsonify({"error": "longueur_requise"}), 411
+    if request.content_length > CHUNK_BYTES:
         return jsonify({"error": "morceau_trop_gros"}), 413
     tmp = os.path.join(d, "%05d.tmp" % index)
-    with open(tmp, "wb") as f:
-        f.write(body)
-    os.replace(tmp, os.path.join(d, "%05d.part" % index))
+    total = 0
+    try:
+        with open(tmp, "wb") as f:
+            while True:
+                buf = request.stream.read(CHUNK_IO)
+                if not buf:
+                    break
+                total += len(buf)
+                if total > CHUNK_BYTES:
+                    raise OverflowError
+                f.write(buf)
+    except OverflowError:
+        os.remove(tmp)
+        return jsonify({"error": "morceau_trop_gros"}), 413
+    with _JOBS_LOCK:
+        d2, meta2 = _token_dir(token)
+        if not d2 or meta2.get("finished"):
+            if os.path.exists(tmp):
+                os.remove(tmp)
+            return jsonify({"error": "envoi_termine"}), 409
+        os.replace(tmp, os.path.join(d, "%05d.part" % index))
     recus = sum(1 for n in os.listdir(d) if n.endswith(".part"))
     return jsonify({"recus": recus})
 
@@ -263,6 +323,9 @@ def upload_finish(token):
     d, meta = _token_dir(token)
     if not d:
         return jsonify({"error": "envoi_inconnu"}), 404
+    if meta.get("finished"):
+        return jsonify({"error": "envoi_termine",
+                        "detail": "cet envoi est deja termine"}), 409
     nb = nb_chunks_for(meta["taille"])
     manquants = [i for i in range(nb) if not os.path.isfile(os.path.join(d, "%05d.part" % i))]
     if manquants:
@@ -274,6 +337,12 @@ def upload_finish(token):
         if vivants >= MAX_JOBS_VIVANTS:
             return jsonify({"error": "trop_de_jobs",
                             "detail": "3 lots deja en cours ou en attente, appliquez ou abandonnez-en un"}), 429
+        d3, meta3 = _token_dir(token)
+        if not d3 or meta3.get("finished"):
+            return jsonify({"error": "envoi_termine"}), 409
+        meta3["finished"] = True
+        with open(os.path.join(d3, "meta.json"), "w") as f:
+            json.dump(meta3, f)
         jid = secrets.token_urlsafe(16)
         _JOBS[jid] = {"statut": "en_cours", "created": time.time(), "dir": d,
                       "sha256": meta["sha256"], "nb_chunks": nb, "lot": None}
@@ -335,6 +404,7 @@ def job_abandon(job):
 @radio_admin_bp.route("/api/admin/radio/lots", methods=["GET"])
 @_role_required("admin")
 def lots_list():
+    _sweep_uploads()
     db = _db()
     lots = []
     for d in db["radio_lots"].find({}).sort("imported_at", -1).limit(100):

@@ -114,6 +114,12 @@
     h += row("Fiches", esc(f.dans_lot) + " dans le lot, " + esc(f.trouvees) + " trouvees, " +
       esc(f.nb_introuvables) + " introuvables, " + esc(f.hors_epreuve) + " hors epreuve");
     h += row("Liens a ecrire", esc(l.a_ecrire) + " (" + esc(l.ecartes) + " ecartes)");
+    function warn(n, txt) {
+      return n > 0 ? '<span class="rd-alert is-warn" style="display:inline-block;margin:0;padding:2px 8px"><strong>' +
+        esc(n) + "</strong> " + txt + "</span>" : esc(n == null ? "indisponible" : n);
+    }
+    h += row("Liens automatiques retires", warn(l.auto_retires, "liens automatiques existants seront remplaces"));
+    h += row("Fiches videes de leurs liens auto", warn(f.videes, "fiches n'auront plus aucun lien automatique"));
     h += row("Audio", esc(a.total) + " fichiers, " + esc(a.nouveaux) + " nouveaux, " + esc(a.deja_presents) + " deja presents");
     var an = s.analyses || {}, ex = s.expurge || {};
     Object.keys(an).forEach(function (n) {

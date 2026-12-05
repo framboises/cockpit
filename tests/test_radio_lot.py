@@ -172,5 +172,12 @@ def test_periode_fin_required_from_v2(tmp_path):
 
 
 def test_v1_without_periode_skips_bound(tmp_path):
-    lot = L.open_lot(make_lot(tmp_path, manifest={"version": 1, "periode": None, "expire_le": "2031-09-27"}))
+    lot = L.open_lot(make_lot(tmp_path, manifest={"version": 1, "periode": None, "expire_le": "2029-12-31"}))
     assert lot["version"] == 1
+
+
+def test_v1_without_periode_still_bounded(tmp_path):
+    with pytest.raises(L.LotError) as e:
+        L.open_lot(make_lot(tmp_path, manifest={"version": 1, "periode": None,
+                                                "expire_le": "2035-01-01"}))
+    assert e.value.code == "expiration_hors_politique"
