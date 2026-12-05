@@ -22,7 +22,7 @@
   function call(method, path, body, raw) {
     var headers = { "Accept": "application/json" };
     if (method !== "GET") headers["X-CSRFToken"] = csrf();
-    if (body !== undefined && !raw) headers["Content-Type"] = "application/json";
+    if (body !== undefined) headers["Content-Type"] = raw ? "application/octet-stream" : "application/json";
     return fetch(API + path, {
       method: method, credentials: "same-origin", headers: headers,
       body: body === undefined ? undefined : (raw ? body : JSON.stringify(body)),
@@ -139,13 +139,15 @@
 
   function loadLots() {
     call("GET", "/lots").then(function (r) {
-      var t = '<tr><th>Epreuve</th><th>Version</th><th>Echanges</th><th>Importe le</th><th>Par</th></tr>';
+      var t = '<tr><th>Epreuve</th><th>Version</th><th>Echanges</th><th>Importe le</th><th>Par</th>' +
+        "<th>Echeance (purge)</th></tr>";
       (r.lots || []).forEach(function (d) {
         t += "<tr><td>" + esc(d.event) + " " + esc(d.year) + "</td><td>" + esc(d.version) + "</td><td>" +
           esc(d.echanges == null ? "indisponible" : d.echanges) + "</td><td>" + esc(d.imported_at) +
-          "</td><td>" + esc(d.imported_by) + "</td></tr>";
+          "</td><td>" + esc(d.imported_by) + "</td><td>" +
+          esc(d.expire_at == null ? "indisponible" : d.expire_at) + "</td></tr>";
       });
-      if (!(r.lots || []).length) t += '<tr><td colspan="5">Aucun lot importe.</td></tr>';
+      if (!(r.lots || []).length) t += '<tr><td colspan="6">Aucun lot importe.</td></tr>';
       $("rd-lots").innerHTML = t;
       var w = $("rd-sans-echeance");
       if (r.sans_echeance) {

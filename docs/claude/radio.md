@@ -33,10 +33,10 @@ Minuit Paris du lendemain de `expire_le` du manifeste, en UTC aware (`"2029-09-2
 
 ### Page `/admin/radio` (admin, page admin `radio_import`)
 
-1. **Envoi par morceaux de 8 Mio** (`/api/admin/radio/upload/start`, `.../<token>/chunk?index=N`, `.../<token>/finish`) : la limite IIS du `web.config` n'a pas a etre relevee. Le serveur refuse un morceau sans `Content-Length`, copie le flux par blocs de 1 Mo avec un budget de 8 Mo, verifie le sha256 d'ensemble a l'assemblage. `finish` est idempotent (rejouable apres une coupure). Zip assemble sous `uploads/radio_lots/<token>/lot.zip` (gitignore).
+1. **Envoi par morceaux de 8 Mio** (`/api/admin/radio/upload/start`, `.../<token>/chunk?index=N`, `.../<token>/finish`) : la limite IIS du `web.config` n'a pas a etre relevee. Morceaux envoyes en `application/octet-stream`. Le serveur refuse un morceau sans `Content-Length`, copie le flux par blocs de 1 Mo avec un budget de 8 Mo, verifie le sha256 d'ensemble a l'assemblage. `finish` est idempotent (rejouable apres une coupure). Zip assemble sous `uploads/radio_lots/<token>/lot.zip` (gitignore).
 2. **Job de fond** (`/api/admin/radio/job/<job>`) : `open_lot` puis `simulate`, resultat consultable par interrogation. Rien n'est ecrit.
 3. **Appliquer** (`.../apply`) lance `apply` en fond ; **Abandonner** (`.../abandon`) supprime le zip. Le zip est aussi supprime apres application.
-4. **Limites** : 3 sessions d'envoi en cours au plus (429 `trop_d_envois`), 3 jobs vivants au plus ; une session non terminee est balayee apres **2 h**, un zip assemble apres **24 h** (`sweep`, appele a l'envoi, a `/lots` et au chargement de la page ; ne touche jamais un job vivant). Garantie : les voix ne restent pas indefiniment sur le serveur par un envoi abandonne.
+4. **Limites** : 3 sessions d'envoi en cours au plus (429 `trop_d_envois`), 3 jobs vivants au plus ; une session non terminee est balayee apres **2 h**, un zip assemble apres **24 h** (`_sweep_uploads`, appele a l'envoi, a `/lots` et au chargement de la page : expire d'abord les jobs `pret` de plus de 24 h (`_purge_jobs`, dossier supprime), puis `sweep`, qui ne touche jamais un job vivant). Si la page n'est jamais rouverte, la purge quotidienne (`scripts/radio_purge.py --apply`) balaye aussi `uploads/radio_lots` : tout dossier de plus de 24 h (`envois_balayes`). Garantie : les voix ne restent pas plus de 24 h environ sur le serveur par un envoi abandonne.
 
 La simulation affiche : epreuve, version, periode, echeance, echanges (rattaches, cites seulement, nouveaux), fiches (dans le lot, trouvees, introuvables, hors epreuve), liens a ecrire / ecartes, **liens automatiques retires** (`liens.auto_retires`) et fiches videes (`fiches.videes`), audio (nouveaux / deja presents), analyses presentes, fichiers expurges, MED SPEC verifie, echanges sans echeance en base.
 
@@ -55,17 +55,20 @@ Options `--db`, `--mongo`, `--audio-root`, `--by`. Code de sortie 2 si le lot es
 - **Fiches limitees a l'epreuve du lot** (`event` identique, `year` en int ou str) : une fiche d'une autre epreuve est comptee `hors_epreuve`, jamais ecrite.
 - Ecriture des fiches : garde `cockpit_rev`, `$inc bounce_rev` ; une fiche modifiee pendant le passage est listee dans `fiches_non_ecrites` (relancer).
 - Idempotent : echanges en upsert, audio copie seulement s'il manque (taille comparee), analyses non reinserees si deja presentes. Un rejeu rend `audio_copies: 0`, `analyses_inserees: 0`.
-- Refus du lot (`LotError`) : zip dangereux (chemins absolus, `..`), taille decompressee > 2 Go, fichier d'analyse > 15 Mo, version hors 1/2/3, **tout canal MED SPEC** (echange, audio, ou chemin d'audio), expiration hors politique.
+- Refus du lot (`LotError`) : zip dangereux (chemins absolus, `..`), taille decompressee > 2 Go, fichier d'analyse > 15 Mo, version hors 1/2/3, **tout canal MED SPEC** (echange, audio, ou chemin d'audio), expiration hors politique, echange sans son audio (`audio_manquant`), **membre `audio/` cite par aucun echange** (`audio_non_reference` : il resterait orphelin sur le disque).
 
 ## Purge (`scripts/radio_purge.py`)
 
 Supprime ce dont `expire_at <= maintenant` : fichiers audio, echanges, liens `radio_links` des fiches (`$pull`, `$inc bounce_rev`), `radio_analyses`, `radio_lots`, et marque **purgee** la section radio des RETEX de l'epreuve (`dataset.blocs.radio = {statut: "purge", purge_le}`, `section_radio = None`).
 
 - **Ordre** : echanges par lots de 1000 ; **RETEX avant les lots** (si la purge des RETEX echoue, le lot reste et le passage suivant reprend) ; un RETEX deja purge est ignore.
-- Simulation par defaut, rapport : `echanges, audio_supprimes, fiches_nettoyees, analyses, lots, retex, sans_echeance, audio_invalides`.
+- Simulation par defaut (compte sans rien supprimer), rapport : `echanges, audio_supprimes, fiches_nettoyees, analyses, lots, retex, sans_echeance, audio_invalides, audio_verrouilles, audio_orphelins, envois_balayes`.
+- **`audio_verrouilles`** : suppression de l'audio refusee par le systeme (`OSError` hors fichier absent : fichier ouvert, antivirus...) ; l'echange et ses liens sont gardes, journal en avertissement, le passage continue et le suivant reprend.
+- **`audio_orphelins`** : fichiers audio (extensions de `pcorg_radio.AUDIO_MIMETYPES`) sous `RADIO_AUDIO_ROOT` cites par aucun echange (`radio_transmissions.audio`) et dont le mtime a plus de **24 h** (protege un import en cours, qui copie les voix avant d'ecrire les echanges). Liens symboliques ignores, jamais hors de la racine (realpath). Supprimes en `--apply`, comptes en simulation.
+- **`envois_balayes`** : dossiers de `uploads/radio_lots` de plus de 24 h (processus separe du serveur : aucun job vivant connu, envois non termines compris).
 - `--apply` sans `RADIO_AUDIO_ROOT` : refus (code 2), les voix resteraient sur le disque.
 - **`audio_invalides`** : echange dont le chemin d'audio est refuse par `safe_audio_path` ; il est conserve (avec ses liens) et signale a chaque passage. **`sans_echeance`** : echanges sans `expire_at`, jamais purges, a traiter (rejouer le lot de l'epreuve le rattrape).
-- Tache planifiee Windows quotidienne **« Cockpit - Purge radio »** : `python scripts\radio_purge.py --apply` depuis `E:\TITAN\production\cockpit` (interpreteur du venv de production), avec `TITAN_ENV=prod` et `RADIO_AUDIO_ROOT` dans l'environnement du compte de la tache. Surveiller la sortie : `sans_echeance` et `audio_invalides` doivent rester a 0.
+- Tache planifiee Windows quotidienne **« Cockpit - Purge radio »** : `python scripts\radio_purge.py --apply` depuis `E:\TITAN\production\cockpit` (interpreteur du venv de production), avec `TITAN_ENV=prod` et `RADIO_AUDIO_ROOT` dans l'environnement du compte de la tache. Surveiller la sortie : `sans_echeance`, `audio_invalides` et `audio_verrouilles` doivent rester a 0.
 
 ## Droits
 
@@ -90,7 +93,9 @@ Choix de l'epreuve, bandeau du lot (comptages, import, echeance), onglets Sans f
 
 Le bloc `radio` du RETEX est calcule par epreuve (pas en SAISON). Il rassemble des chiffres et, pour un lot v3, des textes expurges.
 
-**Ce qui part vers Claude** (liste blanche, champ par champ) : chiffres agreges, libelles de site (canaux, lieux, natures, procedures du wiki), et les seuls champs `X_expurge` des fichiers marques `manifest.expurge[fichier] == true`, passes par `scrub()` (e-mails, telephones quel que soit le groupement des chiffres, plaques, longs numeros, noms deja masques `[nom]`, `[tel]`...).
+**Ce qui part vers Claude** (liste blanche, champ par champ) : chiffres agreges, libelles de site (canaux, lieux, natures, procedures du wiki), et les seuls champs `X_expurge` des fichiers marques `manifest.expurge[fichier] == true`, passes par `scrub()`.
+
+**`scrub()`** masque les e-mails (`[email]`), les telephones quel que soit le groupement des chiffres (`[tel]`), les plaques (`[plaque]`) et les suites de 5 chiffres ou plus (`[num]`). Les **noms** sont masques **en amont par le Mac** (champs `X_expurge`) : Cockpit ne produit jamais `[nom]`. Avant les masques, le texte est normalise : **NFKC** (chiffres pleine chasse, espaces de compatibilite), **retrait des caracteres invisibles** de categorie Unicode `Cf` (U+200B..U+200D, U+2060, U+00AD, U+FEFF...) qui couperaient un numero, puis **tout blanc Unicode** (insecable, fine, tabulation...) ramene a une espace, sauts de ligne conserves.
 
 - **Jamais** `texte` / `texte_corrige`, jamais un champ non expurge, **jamais de repli sur `X` quand `X_expurge` manque** (le champ n'est pas envoye).
 - **Lot v1 / v2 ou fichier non marque** : `textes` vide, **aucun texte radio ne part vers Claude (seuls des chiffres agrégés)**.

@@ -44,7 +44,11 @@ Déclarer `RADIO_AUDIO_ROOT=E:\TITAN\production\radio_audio` là où sont décla
 variables de Cockpit (même emplacement que `JWT_SECRET`). Sans elle, la liste des échanges
 s'affiche mais l'audio répond 503 `audio_non_configure`.
 
-## 4. Import des données
+## 4. Import des données (OBSOLETE)
+
+> **OBSOLETE** : l'import par dossier et l'option `--check-audio` ont ete supprimes. Importer le
+> zip du lot par la page `/admin/radio` (section C de la mise a jour du 05/12/2026 ci-dessous) ou
+> par `scripts/import_radio_transmissions.py LOT.zip [--apply]`. Section gardee pour l'historique.
 
 Copier les fichiers `transmissions.jsonl` et `liens.json` du lot dans un dossier de travail
 (ex. `E:\TITAN\imports\radio_24hcamions_2026\`), puis depuis `E:\TITAN\production\cockpit` :
@@ -113,7 +117,7 @@ par la page `/admin/radio` (ou `scripts\import_radio_transmissions.py LOT.zip`).
 
 1. Ouvrir `/admin/radio` (admin), deposer le zip du lot. Lire la simulation (rien n'est ecrit) :
    fiches introuvables = 0, **MED SPEC verifie** coherent, audio nouveaux = attendus.
-2. **S'arreter** sur toute erreur de refus (`medspec_present`, `expiration_hors_politique`...) et
+2. **S'arreter** sur toute erreur de refus (`medspec_refuse`, `audio_non_reference`, `expiration_hors_politique`...) et
    prevenir le responsable. Sinon **Appliquer**. Rejeu sans risque : rapport « 0 nouveaux ».
 3. Controle : `/radio` affiche l'epreuve ; une fiche liee affiche « Echanges radio (N) » ;
    `db.radio_transmissions.countDocuments({canal: /MED/i})` rend 0 ;
@@ -130,7 +134,8 @@ E:\TITAN\production\titan_prod\Scripts\python.exe scripts\radio_purge.py --apply
 
 `TITAN_ENV=prod` et `RADIO_AUDIO_ROOT` doivent etre dans l'environnement du compte de la tache (pas
 seulement celui du service Cockpit). Premier essai en simulation (sans `--apply`) : tous les comptes
-a 0 tant qu'aucune echeance n'est atteinte ; `sans_echeance` et `audio_invalides` doivent rester a 0.
+a 0 tant qu'aucune echeance n'est atteinte, `audio_orphelins` et `envois_balayes` compris ;
+`sans_echeance`, `audio_invalides` et `audio_verrouilles` doivent rester a 0.
 
 ### Retour arriere
 
