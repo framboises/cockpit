@@ -51,3 +51,137 @@ def test_sweep_removes_older_than_24h(tmp_path):
     os.utime(str(new), (now - 3600, now - 3600))
     assert A.sweep(str(tmp_path), now=now) == 1
     assert not old.exists() and new.exists()
+
+
+# ---------------------------------------------------------------------------
+# Routes HTTP (vraie application, CODING : ?as=user simule un non-admin)
+
+import hashlib as _hl
+import time as _t
+
+from pymongo import MongoClient
+from test_radio_lot import make_lot
+
+TEST_DB = "titan_test_radio"
+API = "/api/admin/radio"
+
+
+@pytest.fixture
+def web(tmp_path, monkeypatch):
+    import app as APP
+    client = MongoClient("mongodb://localhost:27017/", serverSelectionTimeoutMS=1000)
+    try:
+        client.admin.command("ping")
+    except Exception:
+        pytest.skip("MongoDB local injoignable")
+    client.drop_database(TEST_DB)
+    d = client[TEST_DB]
+    d.pcorg.insert_one({"_id": "f1", "category": "PCO.Securite", "cockpit_rev": 3,
+                        "event": "24H CAMIONS", "year": 2026})
+    root = tmp_path / "audio_root"
+    root.mkdir()
+    monkeypatch.setenv("RADIO_AUDIO_ROOT", str(root))
+    monkeypatch.setattr(A, "_db", lambda: d)
+    monkeypatch.setattr(A, "UPLOAD_DIR", str(tmp_path / "uploads"))
+    monkeypatch.setattr(A, "_JOBS", {})
+    monkeypatch.setattr(APP, "CODING", True)
+    monkeypatch.setitem(APP.app.config, "WTF_CSRF_ENABLED", False)
+    monkeypatch.setitem(APP.app.config, "TESTING", True)
+    yield APP.app.test_client(), tmp_path, d
+    client.drop_database(TEST_DB)
+    client.close()
+
+
+def _wait(c, job, want):
+    for _ in range(100):
+        j = c.get("%s/job/%s" % (API, job)).get_json()
+        if j["statut"] in want:
+            return j
+        _t.sleep(0.1)
+    raise AssertionError(j)
+
+
+def _send(c, data, sha=True):
+    r = c.post(API + "/upload/start", json={
+        "taille": len(data), "sha256": _hl.sha256(data).hexdigest() if sha else "", "nom": "lot.zip"})
+    assert r.status_code == 200, r.data
+    tok = r.get_json()["token"]
+    r = c.post("%s/upload/%s/chunk?index=0" % (API, tok), data=data)
+    assert r.get_json() == {"recus": 1}
+    r = c.post("%s/upload/%s/finish" % (API, tok))
+    assert r.status_code == 200
+    return tok, r.get_json()["job"]
+
+
+def test_http_non_admin_refuse(web):
+    c = web[0]
+    r = c.post(API + "/upload/start?as=user", json={"taille": 1, "nom": "a.zip"})
+    assert r.status_code in (302, 401, 403)
+    assert c.get(API + "/lots?as=user").status_code in (302, 401, 403)
+    assert c.get(API + "/lots").status_code == 200
+    assert c.get("/admin/radio").status_code == 200
+
+
+def test_http_start_refuse_nom_et_taille(web):
+    c = web[0]
+    assert c.post(API + "/upload/start", json={"taille": 5, "nom": "a.txt"}).status_code == 400
+    assert c.post(API + "/upload/start", json={"taille": 5 * 1024 ** 3, "nom": "a.zip"}).status_code == 400
+
+
+def test_http_chunk_trop_gros_413(web):
+    c = web[0]
+    tok = c.post(API + "/upload/start", json={"taille": 100, "nom": "a.zip"}).get_json()["token"]
+    r = c.post("%s/upload/%s/chunk?index=0" % (API, tok), data=b"x" * (8 * 1024 * 1024 + 1))
+    assert r.status_code == 413
+    assert c.post("%s/upload/%s/chunk?index=9" % (API, tok), data=b"x").status_code == 400
+
+
+def test_http_finish_incomplet_400(web):
+    c = web[0]
+    tok = c.post(API + "/upload/start", json={"taille": 100, "nom": "a.zip"}).get_json()["token"]
+    assert c.post("%s/upload/%s/finish" % (API, tok)).status_code == 400
+
+
+def test_http_envoi_simulation_application(web):
+    c, tmp, d = web
+    data = open(make_lot(tmp), "rb").read()
+    tok, job = _send(c, data)
+    j = _wait(c, job, ("pret", "erreur"))
+    assert j["statut"] == "pret", j
+    assert j["simulation"]["echanges"]["total"] == 2
+    assert j["simulation"]["expire_at"].startswith("2029-09-27T22:00")
+    assert c.post("%s/job/%s/apply" % (API, job)).status_code == 200
+    j = _wait(c, job, ("applique", "erreur"))
+    assert j["statut"] == "applique", j
+    assert j["rapport"]["echanges_ecrits"] == 2
+    assert d.radio_lots.count_documents({}) == 1
+    assert not os.path.exists(os.path.join(A.UPLOAD_DIR, tok))
+    lots = c.get(API + "/lots").get_json()
+    assert lots["lots"][0]["echanges"] == 2
+
+
+def test_http_abandon_supprime_le_zip(web):
+    c, tmp, d = web
+    tok, job = _send(c, open(make_lot(tmp), "rb").read())
+    assert _wait(c, job, ("pret", "erreur"))["statut"] == "pret"
+    assert os.path.isfile(os.path.join(A.UPLOAD_DIR, tok, "lot.zip"))
+    assert c.post("%s/job/%s/abandon" % (API, job)).status_code == 200
+    assert not os.path.exists(os.path.join(A.UPLOAD_DIR, tok))
+    assert c.get("%s/job/%s" % (API, job)).status_code == 404
+
+
+def test_http_lot_corrompu_erreur(web):
+    c, tmp, d = web
+    tok, job = _send(c, b"pas un zip")
+    j = _wait(c, job, ("pret", "erreur"))
+    assert j["statut"] == "erreur" and j["erreur"]["code"]
+    assert not os.path.exists(os.path.join(A.UPLOAD_DIR, tok))
+
+
+def test_http_mauvais_sha_refuse(web):
+    c, tmp, d = web
+    tok = c.post(API + "/upload/start", json={"taille": 1, "nom": "a.zip", "sha256": "0" * 64}).get_json()["token"]
+    c.post("%s/upload/%s/chunk?index=0" % (API, tok), data=b"a")
+    job = c.post("%s/upload/%s/finish" % (API, tok)).get_json()["job"]
+    j = _wait(c, job, ("erreur",))
+    assert j["erreur"]["code"] == "empreinte_envoi"
