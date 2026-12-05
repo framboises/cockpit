@@ -59,7 +59,7 @@ def purge(db, audio_root, now, apply):
 
     due = {"expire_at": {"$lte": now}}
     tx_col = db["radio_transmissions"]
-    echanges = audio = 0
+    echanges = audio = invalides = 0
     fiches = set()
     ids = []
 
@@ -68,44 +68,50 @@ def purge(db, audio_root, now, apply):
         if not ids:
             return
         links = {"radio_links.tx_id": {"$in": ids}}
+        fiches.update(d["_id"] for d in db["pcorg"].find(links, {"_id": 1}))
         if apply:
-            touched = [d["_id"] for d in db["pcorg"].find(links, {"_id": 1})]
-            fiches.update(touched)
             db["pcorg"].update_many(
                 links, {"$pull": {"radio_links": {"tx_id": {"$in": ids}}}, "$inc": {"bounce_rev": 1}})
             tx_col.delete_many({"_id": {"$in": ids}})
-        else:
-            fiches.update(d["_id"] for d in db["pcorg"].find(links, {"_id": 1}))
         ids = []
 
     for tx in tx_col.find(due, {"audio": 1}):
+        rel = tx.get("audio")
+        if rel and not pcorg_radio.safe_audio_path(audio_root, rel):
+            # chemin invalide : on garde l'echange (et ses liens), repris au prochain passage
+            invalides += 1
+            log.warning("audio invalide, echange conserve : %s (%r)", tx["_id"], rel)
+            continue
         echanges += 1
-        if _delete_audio(audio_root, tx.get("audio"), apply):
+        if rel and _delete_audio(audio_root, rel, apply):
             audio += 1
         ids.append(tx["_id"])
         if len(ids) >= BATCH:
             flush()
     flush()
 
+    sans_echeance = tx_col.count_documents({"expire_at": None})
+    if sans_echeance:
+        log.warning("%d echange(s) sans expire_at : jamais purges", sans_echeance)
+
     analyses = db["radio_analyses"].count_documents(due)
     lots_docs = list(db["radio_lots"].find(due, {"event": 1, "year": 1}))
     epreuves = {(d.get("event"), d.get("year")) for d in lots_docs}
     retex = 0
     if apply:
-        db["radio_analyses"].delete_many(due)
-        db["radio_lots"].delete_many(due)
+        # RETEX avant les lots : si la purge des RETEX echoue, le lot reste et un
+        # nouveau passage reprend.
         for event, year in epreuves:
             retex += radio_retex.purge_retex_radio(db, event, year, now)
+        db["radio_analyses"].delete_many(due)
+        db["radio_lots"].delete_many(due)
     else:
         for event, year in epreuves:
-            years = [year, str(year)]
-            retex += db["edition_retex"].count_documents({
-                "event": event, "year": {"$in": years},
-                "$or": [{"dataset.blocs.radio": {"$exists": True}},
-                        {"section_radio": {"$ne": None, "$exists": True}}]})
+            retex += db["edition_retex"].count_documents(radio_retex.retex_a_purger(event, year))
 
     report = {"echanges": echanges, "audio_supprimes": audio, "fiches_nettoyees": len(fiches),
-              "analyses": analyses, "lots": len(lots_docs), "retex": retex}
+              "analyses": analyses, "lots": len(lots_docs), "retex": retex,
+              "sans_echeance": sans_echeance, "audio_invalides": invalides}
     log.info("purge radio (%s) : %s", "ecriture" if apply else "simulation", json.dumps(report))
     return report
 

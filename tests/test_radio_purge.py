@@ -32,7 +32,8 @@ def imported(db, lot, audio_root):
 def test_purge_nothing_before_expiry(db, imported, audio_root):
     rep = P.purge(db, audio_root, BEFORE, apply=True)
     assert rep == {"echanges": 0, "audio_supprimes": 0, "fiches_nettoyees": 0,
-                   "analyses": 0, "lots": 0, "retex": 0}
+                   "analyses": 0, "lots": 0, "retex": 0,
+                   "sans_echeance": 0, "audio_invalides": 0}
     assert db.radio_transmissions.count_documents({}) == 2
 
 
@@ -82,6 +83,10 @@ def test_purge_never_deletes_outside_root(db, imported, audio_root, tmp_path):
     db.radio_transmissions.update_one({"_id": TX2}, {"$set": {"audio": "../secret.mp3"}})
     rep = P.purge(db, audio_root, AFTER, apply=True)
     assert outside.exists() and rep["audio_supprimes"] == 1
+    assert rep["echanges"] == 1 and rep["audio_invalides"] == 1
+    assert db.radio_transmissions.count_documents({}) == 1
+    assert db.radio_transmissions.find_one({"_id": TX2}) is not None
+    assert len(db.pcorg.find_one({"_id": "f1"})["radio_links"]) == 0  # lien de TX1 seul
 
 
 def test_purge_apply_requires_audio_root(db, imported):
@@ -93,3 +98,48 @@ def test_purge_apply_requires_audio_root(db, imported):
 
 def test_purge_retex_radio_direct(db, imported):
     assert R.purge_retex_radio(db, "24H CAMIONS", 2026, AFTER) == 2
+
+
+def test_retex_failure_keeps_lots_then_rerun_resumes(db, imported, audio_root, monkeypatch):
+    real = R.purge_retex_radio
+    calls = {"n": 0}
+
+    def boom(*a, **k):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise RuntimeError("panne")
+        return real(*a, **k)
+
+    monkeypatch.setattr(R, "purge_retex_radio", boom)
+    with pytest.raises(RuntimeError):
+        P.purge(db, audio_root, AFTER, apply=True)
+    assert db.radio_lots.count_documents({}) == 1
+    rep = P.purge(db, audio_root, AFTER, apply=True)
+    assert rep["lots"] == 1 and rep["retex"] == 2
+    assert db.radio_lots.count_documents({}) == 0
+    assert db.edition_retex.find_one({"_id": "r1"})["dataset"]["blocs"]["radio"]["statut"] == "purge"
+
+
+def test_exchanges_without_expiry_reported_not_deleted(db, imported, audio_root, caplog):
+    db.radio_transmissions.insert_many([
+        {"_id": "rc26-n1", "event": "24H CAMIONS", "year": 2026, "expire_at": None},
+        {"_id": "rc26-n2", "event": "24H CAMIONS", "year": 2026}])
+    with caplog.at_level("WARNING", logger="radio_purge"):
+        rep = P.purge(db, audio_root, AFTER, apply=True)
+    assert rep["sans_echeance"] == 2 and rep["echanges"] == 2
+    assert db.radio_transmissions.count_documents({}) == 2
+    assert "sans expire_at" in caplog.text
+
+
+def test_already_purged_retex_skipped(db, imported):
+    t0 = datetime(2030, 1, 1, tzinfo=timezone.utc)
+    assert R.purge_retex_radio(db, "24H CAMIONS", 2026, t0) == 2
+    assert R.purge_retex_radio(db, "24H CAMIONS", 2026, AFTER) == 0
+    d = db.edition_retex.find_one({"_id": "r1"})
+    assert d["dataset"]["blocs"]["radio"]["purge_le"].replace(tzinfo=timezone.utc) == t0
+
+
+def test_dry_run_retex_count_matches_apply(db, imported, audio_root):
+    dry = P.purge(db, audio_root, AFTER, apply=False)
+    real = P.purge(db, audio_root, AFTER, apply=True)
+    assert dry["retex"] == real["retex"] == 2
