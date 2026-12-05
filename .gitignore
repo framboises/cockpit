@@ -59,3 +59,5 @@ google-services.json
 /.env
 # mp3 en clair des voix du test PC Organisation (publies chiffres)
 /formation/.voix/
+# lots radio deposes pour import (donnees brutes)
+/uploads/radio_lots/
