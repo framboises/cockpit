@@ -284,3 +284,15 @@ def test_scrub_phone_groupings(raw):
                                  "porte 3", "P11 a 07 h 30"])
 def test_scrub_keeps_times_and_dates(raw):
     assert R.scrub(raw) == raw
+
+
+@pytest.mark.parametrize("sep", ["\u00a0", "\u202f", "\u2009", "\t", "\u3000"])
+def test_scrub_phone_unicode_spaces(sep):
+    raw = sep.join(["06", "12", "34", "56", "78"])
+    assert R.scrub("tel " + raw + " fin") == "tel [tel] fin"
+    assert R.scrub("+33" + sep + "6" + sep + "12345678") == "[tel]"
+
+
+def test_scrub_unicode_spaces_keeps_other_masks_and_newlines():
+    s = R.scrub("mail\u00a0jean.dupont@aco.fr\nplaque\u202fAB-123-CD\tradio\u200924058")
+    assert s == "mail [email]\nplaque [plaque] radio [num]"

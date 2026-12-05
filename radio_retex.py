@@ -64,10 +64,12 @@ MAX_PROCEDURES = 30
 
 _EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+")
 # Telephone FR : 0[1-9] ou +33 / 0033 (avec "(0)" eventuel), puis 8 chiffres groupes
-# librement (espaces, points, tirets, 2 au plus entre deux chiffres).
+# librement (blancs, points, tirets, 2 au plus entre deux chiffres).
 _TEL_RE = re.compile(
-    r"(?<![\d+])(?:(?:\+|00)33[ .\-]{0,2}(?:\(0\)[ .\-]{0,2})?[1-9]|0[1-9])"
-    r"(?:[ .\-]{0,2}\d){8}(?!\d)")
+    r"(?<![\d+])(?:(?:\+|00)33[\s.\-]{0,2}(?:\(0\)[\s.\-]{0,2})?[1-9]|0[1-9])"
+    r"(?:[\s.\-]{0,2}\d){8}(?!\d)")
+# Tout blanc Unicode (tabulation, espace insecable, fine...) sauf le saut de ligne.
+_BLANC_RE = re.compile(r"[^\S\n]")
 _PLAQUE_RES = (
     re.compile(r"(?<![\w-])[A-Za-z]{2}-\d{3}-[A-Za-z]{2}(?![\w-])"),     # SIV avec tirets
     re.compile(r"(?<![\w-])[A-Z]{2} ?\d{3} ?[A-Z]{2}(?![\w-])"),          # SIV majuscules
@@ -81,7 +83,7 @@ def scrub(text):
     """Masque telephones, e-mails, plaques et suites de 5 chiffres ou plus."""
     if text is None:
         return ""
-    s = str(text)
+    s = _BLANC_RE.sub(" ", str(text))
     s = _EMAIL_RE.sub("[email]", s)
     s = _TEL_RE.sub("[tel]", s)
     for rx in _PLAQUE_RES:
