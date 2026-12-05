@@ -88,6 +88,8 @@ def test_open_valid_v2_lot(tmp_path):
     ({"drop_audio": True}, "audio_manquant"),
     ({"tx": [{"event": "24H MOTOS"}]}, "epreuve_incoherente"),
     ({"manifest": {"expire_le": "2020-01-01"}}, "lot_expire"),
+    ({"extra": {"audio/MED_SPEC/x.mp3": b"x"}}, "medspec_refuse"),
+    ({"extra": {"audio/24H_CAMIONS/MED_SPEC/x.mp3": b"x"}}, "medspec_refuse"),
     ({"drop": "liens.json"}, "fichier_absent"),
     ({"tx": [{"id": "x y"}]}, "identifiant_invalide"),
     ({"manifest": {"type": "autre"}}, "manifeste_invalide"),
@@ -120,3 +122,24 @@ def test_v3_expurge_flags(tmp_path):
 def test_expurge_ignored_before_v3(tmp_path):
     lot = L.open_lot(make_lot(tmp_path, manifest={"expurge": {"retex_radio.json": True}}))
     assert lot["expurge"]["retex_radio.json"] is False
+
+
+def test_orphan_link_is_kept(tmp_path):
+    path = make_lot(tmp_path)
+    # reecrit liens.json avec un lien orphelin et recalcule l'empreinte
+    src = zipfile.ZipFile(path)
+    liens = json.dumps({"f1": [{"tx_id": TX1, "score": 1.0, "ecart_min": -1.0},
+                               {"tx_id": "rc26-0000000000000000", "score": 1.0, "ecart_min": 0.0}]}).encode()
+    man = json.loads(src.read("manifest.json"))
+    man["fichiers"]["liens.json"] = _sha(liens)
+    out = str(tmp_path / "orphan.zip")
+    with zipfile.ZipFile(out, "w") as z:
+        for i in src.infolist():
+            if i.filename == "manifest.json":
+                z.writestr(i.filename, json.dumps(man))
+            elif i.filename == "liens.json":
+                z.writestr(i.filename, liens)
+            else:
+                z.writestr(i.filename, src.read(i.filename))
+    lot = L.open_lot(out)
+    assert [l["tx_id"] for l in lot["liens"]["f1"]] == [TX1, "rc26-0000000000000000"]

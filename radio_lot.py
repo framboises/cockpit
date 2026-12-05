@@ -50,12 +50,10 @@ def _name_is_dangerous(name):
             or ".." in name.split("/") or "\x00" in name)
 
 
-def _channel_of_audio_member(name):
-    """Segment canal de audio/<EPREUVE>/<ANNEE>/<CANAL>/<fichier>, ou None."""
-    parts = name.split("/")
-    if len(parts) >= 5 and parts[0] == "audio":
-        return parts[3].replace("_", " ")
-    return None
+def _audio_path_has_excluded_channel(path):
+    """Vrai si un segment de dossier du chemin est un canal exclu (MED SPEC)."""
+    return any(pcorg_radio.channel_excluded(seg.replace("_", " "))
+               for seg in path.split("/")[:-1])
 
 
 def _sha256_stream(fileobj):
@@ -134,8 +132,7 @@ def open_lot(zip_path, now=None):
             if name == "manifest.json" or name in fichiers:
                 continue
             if name.startswith("audio/") and name != "audio/":
-                canal = _channel_of_audio_member(name)
-                if canal is not None and pcorg_radio.channel_excluded(canal):
+                if _audio_path_has_excluded_channel(name):
                     raise LotError("medspec_refuse", name)
                 audio[name[len("audio/"):]] = name
                 continue
@@ -185,8 +182,7 @@ def _read_transmissions(z, event, year, audio):
             rel = doc.get("audio")
             if not isinstance(rel, str) or _name_is_dangerous(rel):
                 raise LotError("chemin_dangereux", "audio de %s : %r" % (tx_id, rel))
-            canal_seg = rel.split("/")[2].replace("_", " ") if rel.count("/") >= 3 else None
-            if canal_seg is not None and pcorg_radio.channel_excluded(canal_seg):
+            if _audio_path_has_excluded_channel(rel):
                 raise LotError("medspec_refuse", rel)
             if rel not in audio:
                 raise LotError("audio_manquant", "%s : %s" % (tx_id, rel))
@@ -201,6 +197,7 @@ def _read_transmissions(z, event, year, audio):
 
 
 def _read_liens(z, transmissions):
+    # Un lien vers un echange absent est conserve : la simulation le compte en ecarte.
     liens = _read_json(z, "liens.json", "liens.json")
     if not isinstance(liens, dict):
         raise LotError("manifeste_invalide", "liens.json doit etre un objet")
@@ -211,7 +208,4 @@ def _read_liens(z, transmissions):
             tx_id = link.get("tx_id") if isinstance(link, dict) else None
             if not isinstance(tx_id, str) or not pcorg_radio.TX_ID_RE.match(tx_id):
                 raise LotError("identifiant_invalide", "lien de la fiche %s : %r" % (fiche_id, tx_id))
-            if tx_id not in transmissions:
-                raise LotError("identifiant_invalide",
-                               "lien de la fiche %s vers un echange absent : %s" % (fiche_id, tx_id))
     return liens
