@@ -9,6 +9,7 @@ n'ecrit rien en base ni sur disque.
 import hashlib
 import json
 import os
+import posixpath
 import re
 import zipfile
 from datetime import datetime, time, timedelta, timezone
@@ -72,6 +73,12 @@ def _expiry_bound(periode, version, annee):
 def _name_is_dangerous(name):
     return (not name or name.startswith("/") or "\\" in name
             or ".." in name.split("/") or "\x00" in name)
+
+
+def _audio_name_is_dangerous(name):
+    """Chemin d'audio : en plus, forme canonique exigee ("./", "//", "/" final
+    refuses) ; un fichier = un seul nom (la purge compare les chemins)."""
+    return _name_is_dangerous(name) or posixpath.normpath(name) != name
 
 
 def _audio_path_has_excluded_channel(path):
@@ -168,6 +175,10 @@ def open_lot(zip_path, now=None):
             if name.startswith("audio/") and name != "audio/":
                 if _audio_path_has_excluded_channel(name):
                     raise LotError("medspec_refuse", name)
+                if name.endswith("/"):
+                    continue  # entree de dossier du zip
+                if _audio_name_is_dangerous(name):
+                    raise LotError("chemin_dangereux", name)
                 audio[name[len("audio/"):]] = name
                 continue
             raise LotError("fichier_non_liste", name)
@@ -226,7 +237,7 @@ def _read_transmissions(z, event, year, audio):
                                "echange %s : %r %r, lot %r %r"
                                % (tx_id, doc.get("event"), doc.get("year"), event, year))
             rel = doc.get("audio")
-            if not isinstance(rel, str) or _name_is_dangerous(rel):
+            if not isinstance(rel, str) or _audio_name_is_dangerous(rel):
                 raise LotError("chemin_dangereux", "audio de %s : %r" % (tx_id, rel))
             if _audio_path_has_excluded_channel(rel):
                 raise LotError("medspec_refuse", rel)

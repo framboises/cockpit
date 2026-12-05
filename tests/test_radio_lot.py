@@ -86,6 +86,10 @@ def test_open_valid_v2_lot(tmp_path):
     ({"tx": [{"canal": "MED SPEC"}]}, "medspec_refuse"),
     ({"extra": {"audio/24H_CAMIONS/2026/MED_SPEC/rc26-aaaaaaaaaaaaaaaa.mp3": b"x"}}, "medspec_refuse"),
     ({"drop_audio": True}, "audio_manquant"),
+    ({"tx": [{"audio": "24H_CAMIONS/2026/SUD_EST/./rc26-0123456789abcdef.mp3"}]},
+     "chemin_dangereux"),
+    ({"tx": [{"audio": "24H_CAMIONS/2026/SUD_EST//rc26-0123456789abcdef.mp3"}]},
+     "chemin_dangereux"),
     ({"extra": {"audio/24H_CAMIONS/2026/SUD_EST/rc26-aaaaaaaaaaaaaaaa.mp3": b"x"}},
      "audio_non_reference"),
     ({"tx": [{"event": "24H MOTOS"}]}, "epreuve_incoherente"),
@@ -183,3 +187,8 @@ def test_v1_without_periode_still_bounded(tmp_path):
         L.open_lot(make_lot(tmp_path, manifest={"version": 1, "periode": None,
                                                 "expire_le": "2035-01-01"}))
     assert e.value.code == "expiration_hors_politique"
+
+
+def test_open_accepts_zip_directory_entries(tmp_path):
+    lot = L.open_lot(make_lot(tmp_path, extra={"audio/24H_CAMIONS/2026/": b""}))
+    assert len(lot["audio"]) == 2

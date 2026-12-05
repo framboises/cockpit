@@ -386,6 +386,9 @@ def job_apply(job):
     with _JOBS_LOCK:
         if j["statut"] != "pret" or j["lot"] is None:
             return jsonify({"error": "job_non_pret"}), 409
+        if time.time() - j["created"] > JOB_TTL_S:
+            # son dossier peut avoir ete balaye : redeposer le lot
+            return jsonify({"error": "lot_expire_redeposer"}), 409
         j["statut"] = "en_cours"
     by = (getattr(request, "user_payload", None) or {}).get("email") or ""
     threading.Thread(target=_run_apply, args=(job, by), daemon=True).start()

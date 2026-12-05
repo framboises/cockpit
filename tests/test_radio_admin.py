@@ -277,3 +277,14 @@ def test_sweep_uploads_expire_d_abord_les_jobs_prets(tmp_path, monkeypatch):
         assert not d.exists()
     finally:
         A._JOBS.pop("jobpret" * 3, None)
+
+
+def test_http_apply_job_pret_trop_vieux_409(web):
+    c, tmp, d = web
+    data = open(make_lot(tmp), "rb").read()
+    _, job = _send(c, data)
+    assert _wait(c, job, ("pret", "erreur"))["statut"] == "pret"
+    A._JOBS[job]["created"] = _t.time() - A.JOB_TTL_S - 60
+    r = c.post("%s/job/%s/apply" % (API, job))
+    assert r.status_code == 409 and r.get_json()["error"] == "lot_expire_redeposer"
+    assert A._JOBS[job]["statut"] == "pret"

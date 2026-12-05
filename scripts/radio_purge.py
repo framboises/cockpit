@@ -66,9 +66,14 @@ def _purge_orphans(db, audio_root, now_ts, apply):
     echanges). Liens symboliques ignores, jamais hors de la racine."""
     if not audio_root or not os.path.isdir(audio_root):
         return 0
+    # Chemins absolus resolus des deux cotes (normcase : casse ignoree sous
+    # Windows) : un rel non canonique ("a/./b", "a//b") ou d'une autre casse ne
+    # fait pas paraitre orphelin un fichier cite.
     cites = set()
     for tx in db["radio_transmissions"].find({"audio": {"$type": "string"}}, {"audio": 1}):
-        cites.add(tx["audio"].replace("\\", "/"))
+        p = pcorg_radio.safe_audio_path(audio_root, tx["audio"])
+        if p is not None:
+            cites.add(os.path.normcase(p))
     n = 0
     for dirpath, dirnames, filenames in os.walk(audio_root, followlinks=False):
         for name in filenames:
@@ -76,9 +81,10 @@ def _purge_orphans(db, audio_root, now_ts, apply):
                 continue
             path = os.path.join(dirpath, name)
             rel = os.path.relpath(path, audio_root).replace(os.sep, "/")
-            if rel in cites or os.path.islink(path):
+            if os.path.islink(path):
                 continue
-            if not os.path.realpath(path).startswith(audio_root + os.sep):
+            real = os.path.realpath(path)
+            if not real.startswith(audio_root + os.sep) or os.path.normcase(real) in cites:
                 continue
             try:
                 if now_ts - os.lstat(path).st_mtime <= ORPHAN_MIN_AGE_S:

@@ -227,3 +227,20 @@ def test_purge_sweeps_old_uploads(db, uploads, audio_root):
     rep = P.purge(db, audio_root, BEFORE, apply=True)
     assert rep["envois_balayes"] == 1
     assert not vieux.exists() and neuf.exists()
+
+
+@pytest.mark.parametrize("variante", ["point", "casse"])
+def test_orphan_sweep_keeps_file_cited_through_non_canonical_rel(db, imported, audio_root, variante,
+                                                                  monkeypatch):
+    p = _orphan(audio_root, "24H_CAMIONS/2026/FLUX/rc26-variante00001.mp3", 48)
+    if variante == "point":
+        rel = "24H_CAMIONS/2026/./FLUX/rc26-variante00001.mp3"
+    else:
+        # comportement Windows (normcase met en minuscules) ; le fichier cite sous
+        # une autre casse ne doit pas paraitre orphelin
+        monkeypatch.setattr(P.os.path, "normcase", lambda s: s.lower())
+        rel = "24h_camions/2026/flux/RC26-VARIANTE00001.mp3"
+    db.radio_transmissions.insert_one({"_id": "rc26-variante00001", "event": "24H CAMIONS",
+                                       "year": 2026, "audio": rel, "expire_at": None})
+    rep = P.purge(db, audio_root, BEFORE, apply=True)
+    assert os.path.exists(p) and rep["audio_orphelins"] == 0
