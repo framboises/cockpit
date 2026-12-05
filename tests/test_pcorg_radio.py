@@ -31,3 +31,55 @@ def test_identifiants_d_echange():
     assert R.TX_ID_RE.match("rc26-0123456789abcdef")
     for bad in ("../x", "a b", "x" * 81, "abc"):
         assert not R.TX_ID_RE.match(bad), bad
+
+
+# ---------------------------------------------------------------------------
+# can_read_tx : fiche liee lisible ou manager, jamais MED SPEC
+
+class _Cur(list):
+    def limit(self, n):
+        return _Cur(self[:n])
+
+
+class _Col:
+    def __init__(self, docs):
+        self.docs = docs
+
+    def find_one(self, flt, proj=None):
+        for d in self.docs:
+            if d.get("_id") == flt.get("_id"):
+                return d
+        return None
+
+    def find(self, flt, proj=None):
+        return _Cur([d for d in self.docs
+                     if any(l.get("tx_id") == flt["radio_links.tx_id"] for l in d.get("radio_links", []))])
+
+
+class _FakeDb:
+    def __init__(self, canal="FLUX", linked=True):
+        self.cols = {
+            "radio_transmissions": _Col([{"_id": "tx-aaaaaa", "canal": canal}]),
+            "pcorg": _Col([{"_id": "f1", "category": "PCO.Securite",
+                            "radio_links": [{"tx_id": "tx-aaaaaa"}]}] if linked else []),
+        }
+
+    def __getitem__(self, k):
+        return self.cols[k]
+
+
+def test_can_read_tx_linked_fiche_user(monkeypatch):
+    monkeypatch.setattr(R, "_cat_allowed", lambda p, c: c == "PCO.Securite")
+    assert R.can_read_tx(_FakeDb(), {"roles": ["user"]}, "tx-aaaaaa") is True
+
+
+def test_can_read_tx_unlinked_requires_manager(monkeypatch):
+    monkeypatch.setattr(R, "_cat_allowed", lambda p, c: True)
+    db = _FakeDb(linked=False)
+    assert R.can_read_tx(db, {"roles": ["user"]}, "tx-aaaaaa") is False
+    assert R.can_read_tx(db, {"roles": ["user", "manager"]}, "tx-aaaaaa") is True
+
+
+def test_can_read_tx_medspec_always_false(monkeypatch):
+    monkeypatch.setattr(R, "_cat_allowed", lambda p, c: True)
+    assert R.can_read_tx(_FakeDb(canal="MED SPEC"), {"roles": ["user", "manager"]}, "tx-aaaaaa") is False

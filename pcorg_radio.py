@@ -14,8 +14,8 @@ Routes (role user, categories du groupe appliquees sur la fiche) :
 
 Regles :
   - le canal medical (MED SPEC) n'est jamais importe ni servi ;
-  - l'audio est servi seulement s'il est rattache a une fiche que
-    l'utilisateur peut lire ;
+  - l'audio est servi s'il est rattache a une fiche que l'utilisateur peut
+    lire, ou a un manager (can_read_tx) ;
   - les fichiers vivent hors du depot, sous RADIO_AUDIO_ROOT.
 """
 import logging
@@ -122,6 +122,25 @@ def _tx_view(tx, link):
     }
 
 
+def can_read_tx(db, payload, tx_id, canal=None):
+    """Vrai si l'utilisateur peut lire l'audio / le texte de l'echange.
+
+    Fiche liee lisible (categorie du groupe) OU role manager ; jamais pour un
+    canal MED SPEC. `canal` evite une relecture quand l'appelant l'a deja.
+    """
+    if canal is None:
+        tx = db["radio_transmissions"].find_one({"_id": tx_id}, {"canal": 1})
+        canal = (tx or {}).get("canal")
+    if channel_excluded(canal):
+        return False
+    if "manager" in ((payload or {}).get("roles") or []):
+        return True
+    return any(
+        _cat_allowed(payload, f.get("category"))
+        for f in db["pcorg"].find({"radio_links.tx_id": tx_id}, {"category": 1}).limit(20)
+    )
+
+
 # ---------------------------------------------------------------------------
 # Routes
 # ---------------------------------------------------------------------------
@@ -161,13 +180,8 @@ def radio_audio(tx_id):
     tx = db["radio_transmissions"].find_one({"_id": tx_id}, {"canal": 1, "audio": 1})
     if not tx or channel_excluded(tx.get("canal")) or not tx.get("audio"):
         return jsonify({"ok": False, "error": "introuvable"}), 404
-    # L'audio n'est servi que s'il est rattache a une fiche lisible par l'utilisateur
-    payload = request.user_payload
-    readable = any(
-        _cat_allowed(payload, f.get("category"))
-        for f in db["pcorg"].find({"radio_links.tx_id": tx_id}, {"category": 1}).limit(20)
-    )
-    if not readable:
+    # Audio servi si une fiche liee est lisible, ou pour un manager (page Radio)
+    if not can_read_tx(db, request.user_payload, tx_id, tx.get("canal")):
         return jsonify({"ok": False, "error": "introuvable"}), 404
     path = safe_audio_path(root, tx["audio"])
     if not path or not os.path.isfile(path):

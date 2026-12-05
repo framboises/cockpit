@@ -54,6 +54,7 @@ from pmv import pmv_bp
 from pcorg_assist import pcorg_assist_bp
 from pcorg_radio import pcorg_radio_bp
 from radio_admin import radio_admin_bp
+from radio_page import radio_page_bp
 import dispatch_auto as DA
 import event_courant as EC
 from momentus_api import momentus_bp
@@ -681,6 +682,7 @@ PAGE_REGISTRY = [
     {"id": "balises_mur",  "label": "Mur suivi GPS",      "icon": "share_location",  "role": "manager", "paths": ["/balises-mur", "/api/balises/mur"]},
     {"id": "suivi_gps",    "label": "Suivi GPS",          "icon": "my_location",     "role": "user",    "paths": ["/suivi-gps", "/api/balises/suivi"]},
     {"id": "pmv",          "label": "PMV",                "icon": "signpost",        "role": "manager", "paths": ["/pmv", "/api/pmv"]},
+    {"id": "radio",        "label": "Radio",              "icon": "graphic_eq",      "role": "manager", "paths": ["/radio", "/api/radio"]},
 ]
 ALL_PAGE_IDS = [p["id"] for p in PAGE_REGISTRY]
 
@@ -2907,6 +2909,8 @@ app.register_blueprint(pcorg_radio_bp)
 # Import des lots radio (radio_admin.py) : page /admin/radio, admin, CSRF ACTIF
 # (morceaux binaires envoyes avec X-CSRFToken).
 app.register_blueprint(radio_admin_bp)
+# Page Radio (radio_page.py) : /radio et /api/radio/*, manager (PAGE_REGISTRY).
+app.register_blueprint(radio_page_bp)
 # Dispatch des fiches vers les unites terrain (dispatch_auto.py) : proposition
 # automatique a l'unite la plus proche, file du service (/dispatch-service).
 # Routes user/admin, CSRF ACTIF sur les ecritures.
