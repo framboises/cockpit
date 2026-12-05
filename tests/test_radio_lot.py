@@ -143,3 +143,17 @@ def test_orphan_link_is_kept(tmp_path):
                 z.writestr(i.filename, src.read(i.filename))
     lot = L.open_lot(out)
     assert [l["tx_id"] for l in lot["liens"]["f1"]] == [TX1, "rc26-0000000000000000"]
+
+
+def test_manifest_or_liens_too_big(tmp_path, monkeypatch):
+    monkeypatch.setattr(L, "MAX_META_BYTES", 5)
+    with pytest.raises(L.LotError) as e:
+        L.open_lot(make_lot(tmp_path))
+    assert e.value.code == "fichier_trop_gros"
+
+
+def test_transmissions_too_big(tmp_path, monkeypatch):
+    monkeypatch.setattr(L, "MAX_TRANSMISSIONS_BYTES", 5)
+    with pytest.raises(L.LotError) as e:
+        L.open_lot(make_lot(tmp_path))
+    assert e.value.code == "fichier_trop_gros"
