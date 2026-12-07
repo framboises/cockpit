@@ -450,7 +450,7 @@ def analyze(doc, session=None, sc_lists=None):
     sc_list = (sc_lists or {}).get(doc.get("category"))
     t0 = time.time()
     r = s.post(OLLAMA_URL + "/api/generate", timeout=OLLAMA_TIMEOUT, json={
-        "model": OLLAMA_MODEL, "prompt": PROMPT + source_text(doc, sc_list), "stream": False,
+        "model": OLLAMA_MODEL, "prompt": PROMPT + source_text(doc, sc_list), "stream": False, "think": False,
         "format": "json", "options": {"temperature": 0, "num_predict": NUM_PREDICT}, "keep_alive": "30m"})
     r.raise_for_status()
     body = r.json()

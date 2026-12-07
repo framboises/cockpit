@@ -708,6 +708,7 @@ def _ollama_generate(prompt, num_predict=400, temperature=0.2):
         "model": OLLAMA_MODEL,
         "prompt": prompt,
         "stream": False,
+        "think": False,
         "options": {
             "temperature": float(temperature),
             "num_predict": int(num_predict),
