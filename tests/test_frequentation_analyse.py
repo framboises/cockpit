@@ -171,6 +171,13 @@ def test_pic_par_jour_compare_ecart_calcule_par_cockpit():
     assert r["resolu"]["annees"] == ["2026", "2025"]
 
 
+def test_jours_les_plus_calmes_sur_les_jours_publics_seulement():
+    r = _call({"evenement": "24H AUTOS", "annee": "2026", "top": "3", "ordre": "croissant"})
+    assert "jours_publics_seuls" in r["donnees"]["reserves"]
+    assert "J-10" not in r["resume"].splitlines()[0]
+    assert "jours publics seulement" in r["resume"]
+
+
 def test_jour_non_public_signale_et_sans_ecart_face_a_un_jour_public():
     r = _call({"evenement": "24H AUTOS", "annee": "2026", "comparer_avec": "2025"})
     assert "jour_non_public" in r["donnees"]["reserves"]
@@ -242,7 +249,8 @@ def test_top_et_ordre():
     assert [l["valeurs"]["2026"] for l in ls] == [141777, 108247]
     assert [l["rang"] for l in ls] == [1, 2]
     r = _call({"evenement": "24H AUTOS", "annee": "2026", "top": "1", "ordre": "croissant"})
-    assert r["donnees"]["lignes"][0]["valeurs"]["2026"] == 2350
+    # Jours publics seulement (J-10, 2 350 presents, est un jour de montage)
+    assert r["donnees"]["lignes"][0]["valeurs"]["2026"] == 38209
 
 
 def test_entrees_non_comparables_entre_sources():

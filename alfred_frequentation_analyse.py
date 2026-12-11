@@ -467,8 +467,22 @@ def _analyse_evenement(db, event, eds, cible, p, args, now, note=None, cmp=None)
                      "Comparaison à heure fixe entre une série horaire et une mesure fine : "
                      "décalage possible d'une heure, aucun écart calculé.")
     toutes = list(lignes)
+    # << Les jours les plus calmes >> : les jours de montage / essais (non publics)
+    # gagneraient toujours ; par defaut, seuls les jours publics sont classes
+    publics_seuls = None
+    if p["ordre"] == "croissant" and granularite == "jour" and not offsets:
+        ref = cols[0]["label"]
+        np_ = [l for l in lignes if "jour_non_public" in ((l["cells"].get(ref) or {}).get("flags") or ())]
+        if np_ and len(np_) < len(lignes):
+            lignes = [l for l in lignes if l not in np_]
+            publics_seuls = len(np_)
     lignes, ag = FA.finaliser(cols, lignes, comparable, p["top"], p["ordre"], p["agregat"])
     res = FA.reserves(cols, lignes, metrique, granularite, comparable, motif, toutes)
+    if publics_seuls:
+        res.append(("jours_publics_seuls",
+                    "Classement des jours les plus calmes sur les jours publics seulement : %d jour(s) "
+                    "de montage ou d'essais écartés (demander un jour précis pour les voir)."
+                    % publics_seuls))
     unite = FA.UNITES[metrique]
     entete = "%s, %s, %s : %s, heures de Paris." % (
         event, _desc_metrique(metrique, heure, granularite),
