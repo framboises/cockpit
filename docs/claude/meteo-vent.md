@@ -41,7 +41,7 @@ Couche Vent de la carte, sur la même carte que le radar de pluie, et outil Alfr
 
 ## Alfred
 
-Le vent passe par `cockpit_meteo`. Il n'y a pas de dixième outil : le manifeste reste à 9 outils visibles (`test_manifeste_neuf_outils`).
+Le vent passe par `cockpit_meteo`. Pas d'outil propre au vent (le manifeste compte 10 outils visibles depuis `cockpit_frequentation_analyse`, `test_manifeste_neuf_outils`).
 
 | Appel | Résultat |
 |---|---|

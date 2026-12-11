@@ -563,6 +563,11 @@ def t_frequentation(db, args, ctx):
     return alfred_frequentation.t_frequentation(db, args, ctx)
 
 
+def t_frequentation_analyse(db, args, ctx):
+    import alfred_frequentation_analyse
+    return alfred_frequentation_analyse.t_frequentation_analyse(db, args, ctx)
+
+
 def t_agenda(db, args, ctx):
     import alfred_agenda
     return alfred_agenda.t_agenda(db, args, ctx)
@@ -592,7 +597,10 @@ TOOLS = {
                        "HISTORIQUE de toutes les editions d'un evenement : pic de presents par "
                        "jour et son heure, entrees, comparaison entre annees alignee sur le jour "
                        "de course. A appeler pour TOUTE question de presents, affluence, monde, "
-                       "pic, frequentation ou comparaison d'annees. Recopier le champ resume sans "
+                       "pic, frequentation ou comparaison d'annees simple. Pics par jour ou par "
+                       "heure, classements, moyennes ou medianes entre editions, plusieurs editions "
+                       "jour par jour, presents a une heure donnee, entrees par porte, musee, "
+                       "visites : cockpit_frequentation_analyse. Recopier le champ resume sans "
                        "le reformuler ni le completer (reserves comprises).",
         "parameters": {"type": "object", "properties": {
             "evenement": {"type": "string", "description": "evenement tel que dit par l'operateur "
@@ -605,6 +613,50 @@ TOOLS = {
                                                                "les 3 dernieres editions, toutes"},
             "jour": {"type": "string", "description": "jour vise : samedi, jour de course, "
                                                       "veille, J-1, YYYY-MM-DD, aujourd'hui"},
+        }},
+    },
+    "cockpit_frequentation_analyse": {
+        "fn": t_frequentation_analyse,
+        "capacite": "les analyses de fréquentation : pics, présents à une heure donnée, entrées, entrées par porte, heure par heure ou par jour, comparaisons entre années ou entre événements, moyennes, médianes et classements ; les visiteurs du musée et les visites libres du site, par jour ou par semaine",
+        "description": "ANALYSE chiffree de la frequentation des editions passees (pas le direct, "
+                       "combien de monde en ce moment : cockpit_frequentation) : pic de presents, "
+                       "presents a une heure donnee, entrees, entrees par porte, par heure, par jour "
+                       "ou sur l'edition, comparaison entre annees (alignee sur le jour de course) ou "
+                       "avec un autre evenement, moyenne / mediane / max / min entre editions, "
+                       "classement (top), classement de tous les evenements d'une annee "
+                       "(evenement=toutes), musee et visites libres par jour ou par semaine. Ecarts et "
+                       "pourcentages deja calcules par Cockpit, reserves comprises. A appeler pour "
+                       "toute question de pic, affluence, presents a telle heure, porte la plus "
+                       "chargee, jour le plus charge, moyenne des editions, visiteurs du musee. "
+                       "Recopier le champ resume sans le reformuler ni le completer.",
+        "parameters": {"type": "object", "properties": {
+            "evenement": {"type": "string", "description": "evenement tel que dit par l'operateur (les "
+                                                           "camions, le Mans Classic, SBK), ou toutes pour "
+                                                           "classer tous les evenements de l'annee. Omettre "
+                                                           "s'il n'en cite pas"},
+            "annee": {"type": "string", "description": "annee ou expression de l'operateur TELLE QUELLE : "
+                                                       "2025, l'an dernier, il y a deux ans"},
+            "perimetre": {"type": "string", "description": "enceinte (defaut), musee, visites_libres"},
+            "metrique": {"type": "string", "description": "pic (defaut), presents (a une heure), entrees, "
+                                                         "entrees_porte, billets. Mots de l'operateur acceptes"},
+            "granularite": {"type": "string", "description": "heure, jour (defaut), semaine (musee et "
+                                                            "visites libres seulement), edition"},
+            "jour": {"type": "string", "description": "jour vise TEL QUE DIT : samedi, jour de course, "
+                                                      "veille, J-1, J+1, YYYY-MM-DD, 03/10, aujourd'hui, hier"},
+            "du": {"type": "string", "description": "debut de periode, memes formes que jour (J-3, 2026-10-01)"},
+            "au": {"type": "string", "description": "fin de periode, memes formes que jour"},
+            "heure": {"type": "string", "description": "heure de Paris HH:MM (16h, 16:30) ou maintenant"},
+            "comparer_avec": {"type": "string", "description": "annees a comparer TELLES QUE DITES : 2023, "
+                                                               "2024, l'an dernier, les 3 dernieres, toutes"},
+            "comparer_evenement": {"type": "string", "description": "autre evenement a comparer, tel que "
+                                                                    "dit (les motos, GPF)"},
+            "agregat": {"type": "string", "description": "aucun (defaut), max, min, moyenne, mediane "
+                                                        "entre les editions"},
+            "regrouper_par": {"type": "string", "description": "edition ou porte (entrees_porte : porte "
+                                                              "par defaut)"},
+            "top": {"type": "string", "description": "nombre de lignes les plus fortes (1 a 20) : la porte "
+                                                     "la plus chargee = top 1"},
+            "ordre": {"type": "string", "description": "decroissant (defaut) ou croissant (les plus calmes)"},
         }},
     },
     "cockpit_lieux": {
