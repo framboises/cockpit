@@ -300,6 +300,36 @@ def _texte_maintenant(p, info, now):
     return "%s : FERMÉ, plus d'ouverture prévue" % lib
 
 
+def _quand_fin(f):
+    """'le samedi 26 septembre 2026 à 22:00' ; une fin a 00:00 = minuit de la veille."""
+    if f.hour or f.minute:
+        return "le %s à %s" % (jour_fr(f), f.strftime("%H:%M"))
+    return "le %s à minuit" % jour_fr(f - timedelta(days=1))
+
+
+def _texte_instant(p, info, t):
+    """Un public a un instant choisi (pas maintenant) : ouvert ou ferme, et la
+    plage continue qui le couvre (ou la precedente / la suivante)."""
+    lib = LIBELLE[p]
+    if info["etat"] == "ferme":
+        return "%s : fermé %s" % (lib, AU_PUBLIC[p])
+    if info["etat"] != "ok":
+        return None
+    for d, f in info["plages"]:
+        if d <= t < f:
+            return "%s : OUVERT (plage : %s)" % (lib, texte_plage(d, f))
+    avant = [f for d, f in info["plages"] if f <= t]
+    apres = [d for d, f in info["plages"] if d > t]
+    s = "%s : FERMÉ à cette heure" % lib
+    if avant:
+        s += " (fermé depuis %s)" % _quand_fin(max(avant))
+    if apres:
+        s += ", ouvre le %s à %s" % (jour_fr(apres[0]), apres[0].strftime("%H:%M"))
+    else:
+        s += ", plus d'ouverture prévue ensuite"
+    return s
+
+
 def jours_groupes(dates):
     """'le samedi 26 septembre 2026' / 'du lundi 21 septembre 2026 au dimanche
     27 septembre 2026' / plusieurs groupes separes par ', '."""
@@ -557,6 +587,61 @@ def resoudre_evenement(db, args, ctx, now):
     return event, yr, _parametrage(db, event, yr) if yr else None
 
 
+def resoudre_heure(raw, strict=False):
+    """(h, m) depuis "6h", "06:00", "22h30", "22 h 30", "6 heures", "8h du soir",
+    "midi", "minuit" ; None si rien de clair. strict : "h" ou ":" exiges (heure
+    glissee dans `jour`, "samedi 6h" ; jamais le "26" de "26/09")."""
+    s = str(raw or "").strip().lower()
+    if not s:
+        return None
+    n = norm(s)
+    if not strict and n in ("midi", "a midi"):
+        return 12, 0
+    if not strict and n in ("minuit", "a minuit"):
+        return 0, 0
+    m = re.search(r"(?<![\d/])(\d{1,2})\s*(?:h|:|heures?\b)\s*(\d{2})?(?!\d)", s)
+    if not m and not strict:
+        m = re.fullmatch(r"\s*(?:a\s+|à\s+)?(\d{1,2})()\s*", s)
+    if not m:
+        return None
+    h, mi = int(m.group(1)), int(m.group(2) or 0)
+    if "soir" in n and 1 <= h < 12:
+        h += 12
+    if h > 23 or mi > 59:
+        return None
+    return h, mi
+
+
+def _entier(v):
+    """Capacite saisie (int, "4076", "1 200") en entier > 0, sinon None."""
+    if isinstance(v, bool) or v is None:
+        return None
+    if isinstance(v, (int, float)):
+        return int(v) if v > 0 else None
+    s = re.sub(r"[\s  ]", "", str(v))
+    return int(s) if s.isdigit() and int(s) > 0 else None
+
+
+def capacite_lieu(item):
+    """(capacite, capacite_pratique) d'un lieu du parametrage. Meme priorite que
+    l'ecran Terrains (capacite, puis capacite_theorique), puis `capacity` (tribunes)."""
+    item = item if isinstance(item, dict) else {}
+    cap = next((x for x in (_entier(item.get(k)) for k in ("capacite", "capacite_theorique",
+                                                            "capacity")) if x), None)
+    return cap, _entier(item.get("capacite_pratique"))
+
+
+def _txt_capacite(item):
+    cap, prat = capacite_lieu(item)
+    if not cap and not prat:
+        return ""
+    if not cap:
+        return "capacité pratique %d" % prat
+    if prat and prat != cap:
+        return "capacité %d, pratique %d" % (cap, prat)
+    return "capacité %d" % cap
+
+
 def resoudre_jour(raw, now, dates_evenement):
     """YYYY-MM-DD, aujourd'hui, demain, ou nom de jour (le plus proche dans
     les dates de l'evenement, a defaut la prochaine occurrence)."""
@@ -617,7 +702,7 @@ def _infos(lieu):
     return keep
 
 
-def _decrire(lieu, publics, jour, maintenant, now, ev_lib):
+def _decrire(lieu, publics, jour, maintenant, now, ev_lib, instant=None):
     tete = "%s (%s, %s)" % (lieu["nom"], lieu["categorie"], ev_lib)
     res = {"nom": lieu["nom"], "categorie": lieu["categorie"]}
     if lieu.get("numero"):
@@ -642,10 +727,20 @@ def _decrire(lieu, publics, jour, maintenant, now, ev_lib):
         res["infos"] = _infos(lieu)
     ctrl_txt = ""
     if lieu["kind"] == "plages":
-        ctrl_txt, res["controle"] = controle_item(lieu["item"], jour if not maintenant else now)
+        ctrl_txt, res["controle"] = controle_item(
+            lieu["item"], instant if instant is not None else (jour if not maintenant else now))
         ctrl_txt = " — " + ctrl_txt
     res["plages_continues"] = {p: _plages_json(i) for p, i in infos.items() if i["etat"] == "ok"}
     res["etat_par_public"] = {p: i["etat"] for p, i in infos.items()}
+    if instant is not None:
+        # << la porte nord est-elle ouverte demain a 22h30 ? >>
+        res["ouvert_a_l_instant"] = {p: any(d <= instant < f for d, f in i["plages"])
+                                     for p, i in infos.items() if i["etat"] in ("ok", "ferme")}
+        lignes = [x for x in (_texte_instant(p, i, instant) for p, i in infos.items()) if x]
+        if not lignes:
+            lignes = ["horaires non précisés dans le paramétrage"]
+        return res, "%s — le %s à %s : %s%s." % (
+            tete, jour_fr(instant), instant.strftime("%H:%M"), " | ".join(lignes), ctrl_txt)
     if maintenant:
         lignes = [x for x in (_texte_maintenant(p, i, now) for p, i in infos.items()) if x]
         return res, "%s — maintenant (%s %s) : %s%s." % (
@@ -658,15 +753,39 @@ def _decrire(lieu, publics, jour, maintenant, now, ev_lib):
         tete, " | ".join(blocs), ctrl_txt)
 
 
-def etat_maintenant(lieux, publics, now, ev_lib):
+def _nom_cat(l, capacites):
+    """'CHINETTI (parking)' ou, vue d'ensemble d'un type, 'CHINETTI (parking, capacité 144)'."""
+    c = _txt_capacite(l["item"]) if capacites and l["kind"] == "plages" else ""
+    return "%s (%s%s)" % (l["nom"], l["categorie"], (", " + c) if c else "")
+
+
+def _total_capacites(lieux_ouverts):
+    """Phrase de total pour les lieux listes (le modele n'additionne pas)."""
+    caps = [capacite_lieu(l["item"])[0] for l in lieux_ouverts]
+    connues = [c for c in caps if c]
+    if not connues:
+        return "", None
+    manque = len(caps) - len(connues)
+    return ("Capacité totale des %d lieu(x) ouvert(s) : %d%s." % (
+        len(caps), sum(connues), (" (non renseignée pour %d d'entre eux)" % manque) if manque else "")
+            ), sum(connues)
+
+
+def etat_maintenant(lieux, publics, now, ev_lib, a_l_instant=False, capacites=False, donnees=None):
     """Vue d'ensemble "qu'est-ce qui est ouvert ?" : lieux ouverts a l'instant,
     sinon prochaines ouvertures, sinon "evenement termine". (resume, details).
 
     Constate en prod (07/10/2026, deux semaines apres les 24H CAMIONS) : sans
     cette vue, l'outil rendait la LISTE des lieux et le modele l'a lue comme
     "ouverts maintenant". La reponse dit donc explicitement quand rien n'est
-    ouvert, et pourquoi."""
+    ouvert, et pourquoi.
+
+    a_l_instant : `now` est un instant choisi (jour + heure), pas l'heure
+    courante : en-tete "Le samedi ... à 06:00" au lieu de "En ce moment".
+    capacites : capacite de chaque lieu et total des ouverts (type parking,
+    camping ou tribune demande). donnees : dict rempli pour le champ `donnees`."""
     ouverts, prochaines, derniere_fin = [], [], None
+    lieux_ouverts = []
     for l in lieux:
         if l["kind"] == "service":
             infos = {"tous": {"plages": plages_service(l["item"]["liste"]), "etat": "ok"}}
@@ -683,33 +802,48 @@ def etat_maintenant(lieux, publics, now, ev_lib):
                 elif d > now:
                     prochaines.append((d, l["nom"], p))
         if ici:
-            ouverts.append("%s (%s) : %s" % (l["nom"], l["categorie"], " ; ".join(ici)))
-    tete = "En ce moment (%s %s), %s :" % (jour_fr(now), now.strftime("%H:%M"), ev_lib)
+            ouverts.append("%s : %s" % (_nom_cat(l, capacites), " ; ".join(ici)))
+            lieux_ouverts.append(l)
+    if a_l_instant:
+        tete = "Le %s à %s, %s :" % (jour_fr(now), now.strftime("%H:%M"), ev_lib)
+        a_cette_heure = " à cette heure-là"
+    else:
+        tete = "En ce moment (%s %s), %s :" % (jour_fr(now), now.strftime("%H:%M"), ev_lib)
+        a_cette_heure = ""
+    if donnees is not None:
+        donnees.update({"instant": now.isoformat(timespec="minutes"), "lieux_ouverts": len(ouverts),
+                        "lieux_total": len(lieux), "ouverts": [l["nom"] for l in lieux_ouverts][:40]})
     if ouverts:
-        return "%s %d lieu(x) ouvert(s) sur %d.\n%s" % (tete, len(ouverts), len(lieux),
-                                                       "\n".join(ouverts)), len(ouverts)
+        total = ""
+        if capacites:
+            total, somme = _total_capacites(lieux_ouverts)
+            if donnees is not None and somme:
+                donnees["capacite_totale_ouverts"] = somme
+            total = ("\n" + total) if total else ""
+        return "%s %d lieu(x) ouvert(s) sur %d.%s\n%s" % (tete, len(ouverts), len(lieux), total,
+                                                         "\n".join(ouverts)), len(ouverts)
     if prochaines:
         prochaines.sort()
         d, nom, p = prochaines[0]
-        return ("%s AUCUN lieu n'est ouvert. Prochaine ouverture : %s (%s) le %s à %s."
-                % (tete, nom, LIBELLE[p], jour_fr(d), d.strftime("%H:%M"))), 0
+        if donnees is not None:
+            donnees["prochaine_ouverture"] = {"nom": nom, "debut": d.isoformat(timespec="minutes")}
+        return ("%s AUCUN lieu n'est ouvert%s. Prochaine ouverture : %s (%s) le %s à %s."
+                % (tete, a_cette_heure, nom, LIBELLE[p], jour_fr(d), d.strftime("%H:%M"))), 0
     if derniere_fin is not None and derniere_fin <= now:
-        if derniere_fin.hour or derniere_fin.minute:
-            quand = "le %s à %s" % (jour_fr(derniere_fin), derniere_fin.strftime("%H:%M"))
-        else:
-            quand = "le %s à minuit" % jour_fr(derniere_fin - timedelta(days=1))
-        return ("%s AUCUN lieu n'est ouvert : l'événement est terminé (dernière fermeture %s)."
-                % (tete, quand)), 0
+        return ("%s AUCUN lieu n'est ouvert%s : l'événement est terminé (dernière fermeture %s)."
+                % (tete, a_cette_heure, _quand_fin(derniere_fin))), 0
     return "%s aucun horaire d'ouverture n'est renseigné." % tete, 0
 
 
-def etat_jour(lieux, publics, jour, ev_lib):
+def etat_jour(lieux, publics, jour, ev_lib, capacites=False, donnees=None):
     """Vue d'ensemble "les parkings ouvrent a quelle heure demain ?" : lieux
     ouverts ce jour-la, regroupes par horaires identiques. Sans elle, l'outil
-    repondait sur l'instant present (signale par la VM le 08/10/2026)."""
+    repondait sur l'instant present (signale par la VM le 08/10/2026).
+    capacites / donnees : comme etat_maintenant."""
     J = jour.replace(hour=0, minute=0)
     J1 = J + timedelta(days=1)
     groupes, fermes, bornes = {}, 0, []
+    lieux_ouverts = []
     for l in lieux:
         if l["kind"] == "service":
             infos = {"tous": {"plages": plages_service(l["item"]["liste"]), "etat": "ok"}}
@@ -721,8 +855,12 @@ def etat_jour(lieux, publics, jour, ev_lib):
         if not lignes:
             fermes += 1
             continue
-        groupes.setdefault(" | ".join(lignes), []).append("%s (%s)" % (l["nom"], l["categorie"]))
+        lieux_ouverts.append(l)
+        groupes.setdefault(" | ".join(lignes), []).append(_nom_cat(l, capacites))
     tete = "Le %s, %s :" % (jour_fr(jour), ev_lib)
+    if donnees is not None:
+        donnees.update({"jour": J.strftime("%Y-%m-%d"), "lieux_ouverts": len(lieux_ouverts),
+                        "lieux_total": len(lieux), "ouverts": [x["nom"] for x in lieux_ouverts][:40]})
     if not groupes:
         if not bornes:
             return "%s aucun horaire d'ouverture n'est renseigné." % tete, 0
@@ -731,6 +869,12 @@ def etat_jour(lieux, publics, jour, ev_lib):
     n = sum(len(v) for v in groupes.values())
     l = ["%s %d lieu(x) ouvert(s) sur %d%s." % (tete, n, len(lieux),
                                                ", %d fermé(s) ce jour-là" % fermes if fermes else "")]
+    if capacites:
+        total, somme = _total_capacites(lieux_ouverts)
+        if total:
+            l.append(total)
+        if donnees is not None and somme:
+            donnees["capacite_totale_ouverts"] = somme
     for texte, noms in sorted(groupes.items(), key=lambda x: -len(x[1])):
         l.append("- %s : %s" % (", ".join(noms), texte))
     return "\n".join(l), n
@@ -853,6 +997,130 @@ def horaires_visites(db, jour, now):
     return "\n".join(l), {"jour": k0, "visites": info}
 
 
+# ---------------------------------------------------------------------------
+# Remplissage en direct des parkings / campings (calcul de l'ecran Terrains)
+# ---------------------------------------------------------------------------
+
+REMPLISSAGE_FRAIS_MIN = 30   # au-dela, le releve n'est plus annonce "en direct"
+REMPLISSAGE_TYPES = ("parking", "camping")
+
+
+def _vrai(v):
+    return v is True or norm(v) in ("true", "oui", "1", "yes", "vrai")
+
+
+def _paris(dt_utc):
+    """datetime naif UTC (data_access) -> naif heure de Paris."""
+    from datetime import timezone
+    if dt_utc.tzinfo is None:
+        dt_utc = dt_utc.replace(tzinfo=timezone.utc)
+    return dt_utc.astimezone(TZ_PARIS).replace(tzinfo=None)
+
+
+def lire_remplissage(db, event, year, now):
+    """{statut, terrains, releve, en_direct, evenement_compteurs}.
+    statut : ok | autre_evenement (les compteurs en direct suivent un autre
+    evenement : leurs chiffres ne valent rien ici) | indisponible.
+    terrains : terrains_fill.remplissage (occupe / capacite / taux, AUCUNE
+    vente ni produit), releve converti en heure de Paris."""
+    import terrains_fill
+    try:
+        glob = terrains_fill.lire_global(db)
+        ev_cpt = str(glob.get("evenement") or "").strip()
+        act = glob.get("activation_timestamp")
+        if not ev_cpt or norm(ev_cpt) != norm(event) or (
+                isinstance(act, datetime) and str(_paris(act).year) != str(year)):
+            return {"statut": "autre_evenement", "evenement_compteurs": ev_cpt or None}
+        terrains = terrains_fill.remplissage(db, event, str(year), glob)
+    except Exception:
+        return {"statut": "indisponible"}
+    for t in terrains:
+        if t.get("releve"):
+            t["releve"] = _paris(t["releve"])
+    releves = [t["releve"] for t in terrains if t.get("releve")]
+    releve = max(releves) if releves else None
+    en_direct = bool(glob.get("live_controle_actif")) and releve is not None and \
+        (now - releve) <= timedelta(minutes=REMPLISSAGE_FRAIS_MIN)
+    return {"statut": "ok", "terrains": terrains, "releve": releve, "en_direct": en_direct}
+
+
+def _txt_remplissage(t):
+    """'PRAIRIE (compteur commun à PRAIRIE 1, PRAIRIE 2) : occupation 500 / capacité 1000 (50 %)'."""
+    if len(t["membres"]) > 1:
+        nom = "%s (compteur commun à %s)" % (t["nom"], ", ".join(t["membres"]))
+    else:
+        # Une seule parcelle : son nom du parametrage, pas celui du compteur
+        nom = t["membres"][0] if t["membres"] else t["nom"]
+    if t["occupe"] is None:
+        return "%s : pas de compteur associé" % nom
+    if t["capacite"]:
+        return "%s : occupation %d / capacité %d (%d %%)" % (nom, t["occupe"], t["capacite"], t["taux"])
+    return "%s : occupation %d (capacité non renseignée)" % (nom, t["occupe"])
+
+
+def _tete_remplissage(r):
+    if not r.get("releve"):
+        return "aucun relevé de compteur"
+    quand = "%s à %s" % (jour_fr(r["releve"]), r["releve"].strftime("%H:%M"))
+    if r["en_direct"]:
+        return "en direct, relevé le %s" % quand
+    return "PAS EN DIRECT : dernier relevé le %s, compteurs à l'arrêt" % quand
+
+
+def _remplissage_indispo(r, ev_lib):
+    if r["statut"] == "autre_evenement":
+        if r.get("evenement_compteurs"):
+            return ("Remplissage : les compteurs du contrôle d'accès en direct sont réglés sur %s, "
+                    "pas sur %s : non disponible." % (r["evenement_compteurs"], ev_lib))
+        return "Remplissage : aucun événement suivi par le contrôle d'accès en direct : non disponible."
+    return "Remplissage : calcul indisponible."
+
+
+def _donnees_terrain(t):
+    return {"nom": t["nom"], "occupe": t["occupe"], "capacite": t["capacite"], "taux": t["taux"]}
+
+
+def vue_remplissage(db, event, year, now, ev_lib, type_=None):
+    """(resume, donnees) : tous les terrains suivis par l'ecran Terrains."""
+    r = lire_remplissage(db, event, year, now)
+    if r["statut"] != "ok":
+        return _remplissage_indispo(r, ev_lib), {"statut": r["statut"]}
+    ts = [t for t in r["terrains"] if not type_ or t["type"] == type_]
+    don = {"statut": "ok", "en_direct": r["en_direct"],
+           "releve": r["releve"].isoformat(timespec="minutes") if r["releve"] else None}
+    if not ts:
+        return ("Remplissage %s : aucun %s relié à la billetterie dans le paramétrage (seuls ces "
+                "terrains sont suivis, comme sur l'écran Terrains)." % (
+                    ev_lib, "terrain" if not type_ else type_)), dict(don, terrains=[])
+    avec = sorted([t for t in ts if t["occupe"] is not None],
+                  key=lambda t: (t["taux"] is None, -(t["taux"] or 0), t["nom"]))
+    sans = [t for t in ts if t["occupe"] is None]
+    l = ["Remplissage des %s, %s (%s) :" % (
+        {"parking": "parkings", "camping": "campings"}.get(type_, "parkings et campings"),
+        ev_lib, _tete_remplissage(r))]
+    occ = sum(t["occupe"] for t in avec)
+    cap = sum(t["capacite"] for t in avec if t["capacite"])
+    if avec:
+        l.append("Total des %d terrain(s) avec compteur : occupation %d%s." % (
+            len(avec), occ, (" / capacité %d (%d %%)" % (cap, round(occ / cap * 100))) if cap and all(
+                t["capacite"] for t in avec) else ""))
+        don.update(occupe_total=occ, capacite_totale=cap or None)
+    l += ["- " + _txt_remplissage(t) for t in avec]
+    if sans:
+        l.append("Sans compteur associé : %s." % ", ".join(t["nom"] for t in sans))
+    don["terrains"] = [_donnees_terrain(t) for t in avec][:40]
+    return "\n".join(l), don
+
+
+def remplissage_du_lieu(r, lieu):
+    """Terrain suivi qui contient ce lieu (par nom de parcelle), ou None."""
+    if r.get("statut") != "ok":
+        return None
+    cibles = {norm(lieu.get("brut") or lieu["nom"]), norm(lieu["nom"])}
+    return next((t for t in r["terrains"] if t["type"] == lieu["categorie"]
+                 and cibles & {norm(m) for m in t["membres"]}), None)
+
+
 def t_lieux(db, args, ctx, now=None):
     args = args or {}
     now = now or datetime.now(TZ_PARIS).replace(tzinfo=None, second=0, microsecond=0)
@@ -906,6 +1174,42 @@ def t_lieux(db, args, ctx, now=None):
     if p_raw and p is None:
         base["note_public"] = "Public '%s' non reconnu : les trois publics sont donnés." % p_raw
 
+    # Instant choisi (<< samedi a 6h >>) : jour + heure ; l'heure peut aussi
+    # avoir ete glissee dans `jour` (<< samedi 6h >>). Sans jour : aujourd'hui.
+    h_raw = str(args.get("heure") or "").strip()
+    hm = resoudre_heure(h_raw) if h_raw else None
+    if hm is None and not h_raw and args.get("jour"):
+        hm = resoudre_heure(args.get("jour"), strict=True)
+    instant = None
+    if h_raw and hm is None:
+        base["note_heure"] = "Heure « %s » non comprise : horaires donnés sans heure." % h_raw
+    elif hm is not None and args.get("jour") and jour is None:
+        base["note_heure"] = "Jour « %s » non compris : préciser le jour." % args.get("jour")
+    elif hm is not None:
+        J = (jour or now).replace(hour=0, minute=0, second=0, microsecond=0)
+        instant = J.replace(hour=hm[0], minute=hm[1])
+
+    # Remplissage en direct (ecran Terrains) : demande explicite, ou d'office
+    # pour un parking / camping nomme (silencieux s'il n'est pas disponible).
+    rempl_demande = _vrai(args.get("remplissage"))
+    _rempl = {}
+
+    def rempl():
+        if "r" not in _rempl:
+            _rempl["r"] = lire_remplissage(db, event, year, now)
+        return _rempl["r"]
+
+    if rempl_demande and not nom:
+        t_r = type_ if type_ in REMPLISSAGE_TYPES else None
+        resume, donnees = vue_remplissage(db, event, year, now, ev_lib, t_r)
+        if type_ and not t_r:
+            resume = ("Remplissage : seuls les parkings et campings ont des compteurs.\n" + resume)
+        if instant is not None or jour is not None:
+            resume += "\n(Le remplissage n'existe qu'en direct : chiffres du dernier relevé.)"
+        if len(resume) > RESUME_MAX:
+            resume = resume[:RESUME_MAX].rsplit("\n", 1)[0] + "\n[… préciser parking ou camping]"
+        return dict(base, trouve=True, vue="remplissage", resume=resume, donnees=donnees)
+
     if nom:
         lieux, candidats = trouver(cat, nom, type_)
         if not lieux:
@@ -935,21 +1239,55 @@ def t_lieux(db, args, ctx, now=None):
         # comme une liste de lieux ouverts.
         lieux = [l for l in cat if (not type_ or l["categorie"] == type_)
                  and l["kind"] in ("plages", "service")]
-        if jour is not None and not maintenant:
-            resume, n_ouverts = etat_jour(lieux, publics, jour, ev_lib)
+        # Capacites seulement pour un type qui en a (sinon le resume grossit
+        # pour rien) ; le total des ouverts est calcule ici, pas par le modele
+        caps = type_ in ("parking", "camping", "tribune")
+        donnees = {}
+        if instant is not None:
+            resume, n_ouverts = etat_maintenant(lieux, publics, instant, ev_lib, a_l_instant=True,
+                                                capacites=caps, donnees=donnees)
+            vue = "etat_instant"
+        elif jour is not None and not maintenant:
+            resume, n_ouverts = etat_jour(lieux, publics, jour, ev_lib, capacites=caps,
+                                          donnees=donnees)
             vue = "etat_jour"
         else:
-            resume, n_ouverts = etat_maintenant(lieux, publics, now, ev_lib)
+            resume, n_ouverts = etat_maintenant(lieux, publics, now, ev_lib, capacites=caps,
+                                                donnees=donnees)
             vue = "etat_maintenant"
         if len(resume) > RESUME_MAX:
             resume = resume[:RESUME_MAX].rsplit("\n", 1)[0] + "\n[… préciser un type de lieu]"
-        return dict(base, trouve=True, vue=vue, lieux_ouverts=n_ouverts, resume=resume)
+        return dict(base, trouve=True, vue=vue, lieux_ouverts=n_ouverts, resume=resume,
+                    donnees=donnees)
 
-    details, resumes = [], []
+    details, resumes, don_lieux = [], [], []
     for l in lieux:
-        d, r = _decrire(l, publics, jour, maintenant, now, ev_lib)
+        d, r = _decrire(l, publics, jour, maintenant, now, ev_lib, instant=instant)
+        dl = {"nom": l["nom"], "categorie": l["categorie"]}
+        if l["kind"] == "plages":
+            cap, prat = capacite_lieu(l["item"])
+            if cap:
+                dl["capacite"] = cap
+            if prat and prat != cap:
+                dl["capacite_pratique"] = prat
+        if "ouvert_a_l_instant" in d:
+            dl["ouvert"] = d["ouvert_a_l_instant"]
+        if l["categorie"] in REMPLISSAGE_TYPES and l["kind"] == "plages" and (
+                rempl_demande or len(lieux) <= VARIANTES_MAX):
+            rr = rempl()
+            t = remplissage_du_lieu(rr, l)
+            if t is not None:
+                r = r[:-1] if r.endswith(".") else r
+                r += " — remplissage (%s) : %s." % (_tete_remplissage(rr), _txt_remplissage(t))
+                d["remplissage"] = dict(_donnees_terrain(t), en_direct=rr["en_direct"])
+                dl["remplissage"] = d["remplissage"]
+            elif rempl_demande:
+                r = r[:-1] if r.endswith(".") else r
+                r += " — " + (_remplissage_indispo(rr, ev_lib).rstrip(".") if rr["statut"] != "ok"
+                              else "remplissage : terrain non suivi (pas relié à la billetterie)") + "."
         details.append(d)
         resumes.append(r)
+        don_lieux.append(dl)
     resume = "\n".join(resumes)
     if len(resume) > RESUME_MAX:
         coupe = resume[:RESUME_MAX].rsplit("\n", 1)[0]
@@ -961,4 +1299,7 @@ def t_lieux(db, args, ctx, now=None):
     if len(details) > VARIANTES_MAX:
         # Vue d'ensemble : le resume porte tout, le detail alourdirait le contexte
         details = [{"nom": d["nom"], "categorie": d["categorie"]} for d in details]
-    return dict(base, trouve=True, resume=resume, lieux=details)
+    donnees = {"lieux": don_lieux[:len(details)][:VARIANTES_MAX * 3]}
+    if instant is not None:
+        donnees["instant"] = instant.isoformat(timespec="minutes")
+    return dict(base, trouve=True, resume=resume, lieux=details, donnees=donnees)

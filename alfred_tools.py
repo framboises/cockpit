@@ -634,6 +634,14 @@ TOOLS = {
                        "poste de secours Dunlop, le virage V4, le Welcome Center >>) : situer=<lieu> "
                        "(nature, infos de la carte, carre). Un nom absent du parametrage donne aussi "
                        "sa position. Cockpit ajoute les boutons << Voir sur la carte >> et Waze. "
+                       "HEURE PRECISE (<< quelles portes sont ouvertes samedi a 6 h >>, << la porte nord "
+                       "est-elle ouverte demain a 22h30 >>) : jour + heure ; sans nom, les lieux ouverts a "
+                       "cet instant ; avec nom, ouvert ou ferme a cet instant et sa plage. type=parking, "
+                       "camping ou tribune sans nom : capacite de chaque lieu et capacite totale des lieux "
+                       "ouverts. REMPLISSAGE (<< le parking Expo est-il plein >>, << combien de monde dans "
+                       "les campings >>) : remplissage=true, avec nom ou type ; occupation, capacite et taux "
+                       "du controle d'acces en direct, sans ventes ; un parking ou camping nomme le porte "
+                       "d'office quand il est disponible. "
                        "OCCUPATION D'UN ESPACE (<< les Gardens sont-ils occupes / reserves / libres "
                        "vendredi 13 >>, << qui est au PEC cette semaine >>) : occupation=<espace TEL "
                        "QUE DIT> et quand=<moment TEL QUEL>, sans autre parametre ; reservations "
@@ -649,8 +657,17 @@ TOOLS = {
                        "description": "le mot de l'operateur TEL QUEL (accredites, orga, staff, "
                                       "public, spectateurs, VIP...) : l'outil le traduit. Omettre "
                                       "si non precise (les trois publics sont alors donnes)"},
-            "jour": {"type": "string", "description": "YYYY-MM-DD, aujourd'hui, demain ou un "
-                                                      "jour de la semaine (samedi)"},
+            "jour": {"type": "string", "description": "YYYY-MM-DD, 26/09, aujourd'hui, demain ou un "
+                                                      "jour de la semaine (samedi) ; peut porter l'heure "
+                                                      "(samedi 6h)"},
+            "heure": {"type": "string", "description": "heure visee telle que dite par l'operateur (6h, "
+                                                       "22h30, midi, 8h du soir), avec jour si ce n'est pas "
+                                                       "aujourd'hui : ce qui est ouvert a cet instant, ou si "
+                                                       "le lieu nomme est ouvert a cet instant"},
+            "remplissage": {"type": "boolean", "description": "remplissage en direct des parkings et "
+                                                              "campings (occupation, capacite, taux) ; "
+                                                              "donne d'office pour un parking ou camping "
+                                                              "nomme"},
             "maintenant": {"type": "boolean", "description": "ouvert ou ferme a l'instant"},
             "evenement": {"type": "string", "description": "seulement si l'operateur le cite"},
             "annee": {"type": "string"},

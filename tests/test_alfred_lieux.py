@@ -214,7 +214,7 @@ def test_type_et_jour_sans_nom_repond_pour_ce_jour():
     r = lieux(type="parking", jour="26/09")
     assert r["vue"] == "etat_jour"
     assert r["resume"].startswith("Le samedi 26 septembre 2026, 24H CAMIONS 2026 :")
-    assert "CHINETTI (parking)" in r["resume"] and "En ce moment" not in r["resume"]
+    assert "CHINETTI (parking, capacité 1200)" in r["resume"] and "En ce moment" not in r["resume"]
     r = lieux(type="parking", jour="2026-10-15")
     assert "AUCUN lieu ouvert ce jour-là" in r["resume"] and "Horaires renseignés du samedi 26 septembre" in r["resume"]
 
@@ -327,6 +327,210 @@ def test_evenement_sans_parametrage():
     r = L.t_lieux(_db(), {"nom": "porte nord", "evenement": "24H CAMIONS", "annee": "2031"},
                   CTX, now=NOW)
     assert r["disponible"] is False
+
+
+# --- Heure (instant choisi) ----------------------------------------------------
+
+def test_resoudre_heure():
+    cas = {"6h": (6, 0), "06:00": (6, 0), "22h30": (22, 30), "22 h 30": (22, 30),
+           "à 6 heures": (6, 0), "8h du soir": (20, 0), "midi": (12, 0), "minuit": (0, 0),
+           "6": (6, 0), "25h": None, "tantôt": None}
+    for s, attendu in cas.items():
+        assert L.resoudre_heure(s) == attendu, s
+    # Heure glissee dans le jour : "h" ou ":" exiges, jamais le 26 de 26/09
+    assert L.resoudre_heure("samedi 6h", strict=True) == (6, 0)
+    assert L.resoudre_heure("26/09 22:30", strict=True) == (22, 30)
+    assert L.resoudre_heure("26/09", strict=True) is None
+    assert L.resoudre_heure("2026-09-26", strict=True) is None
+
+
+def test_quelles_portes_ouvertes_samedi_a_6h():
+    r = lieux(type="porte", jour="samedi", heure="6h")
+    assert r["vue"] == "etat_instant"
+    res = r["resume"]
+    assert res.startswith("Le samedi 26 septembre 2026 à 06:00, 24H CAMIONS 2026 :")
+    assert "En ce moment" not in res
+    assert "PORTE NORD PIETONS (porte) : organisation (accrédités) jusqu'au dimanche" in res
+    # PORTE EST : public a 07:00, organisation fermee : pas ouverte a 06:00
+    assert "PORTE EST" not in res
+    assert r["donnees"]["instant"] == "2026-09-26T06:00"
+    assert r["donnees"]["ouverts"] == ["PORTE NORD PIETONS"]
+    # Meme reponse avec l'heure glissee dans le jour
+    assert lieux(type="porte", jour="samedi 6h")["resume"] == res
+
+
+def test_heure_sans_jour_aujourd_hui():
+    r = lieux(type="porte", heure="23h")
+    assert r["resume"].startswith("Le vendredi 25 septembre 2026 à 23:00")
+
+
+def test_porte_ouverte_demain_a_22h30_avec_sa_plage():
+    r = lieux(nom="porte nord pietons", jour="demain", heure="22h30")
+    res = r["resume"]
+    assert res.startswith("PORTE NORD PIETONS (porte, 24H CAMIONS 2026) — le samedi 26 septembre "
+                          "2026 à 22:30 :")
+    assert ("organisation (accrédités) : OUVERT (plage : en continu du vendredi 25 septembre 2026 "
+            "à 06:00 au dimanche 27 septembre 2026 à 21:00)") in res
+    assert "public : OUVERT (plage : en continu du samedi 26 septembre 2026 à 07:00" in res
+    assert r["donnees"]["lieux"][0]["ouvert"] == {"organisation": True, "public": True, "vip": True}
+    assert r["donnees"]["instant"] == "2026-09-26T22:30"
+
+
+def test_porte_fermee_a_l_instant_dit_depuis_quand_et_la_suite():
+    r = lieux(nom="porte est", jour="samedi", heure="21h")
+    res = r["resume"]
+    assert ("public : FERMÉ à cette heure (fermé depuis le samedi 26 septembre 2026 à 20:00), "
+            "plus d'ouverture prévue ensuite") in res
+    assert "fermé à l'organisation" in res
+    assert r["donnees"]["lieux"][0]["ouvert"] == {"organisation": False, "public": False,
+                                                  "vip": False}
+    r = lieux(nom="porte est", jour="samedi", heure="5h")
+    assert "FERMÉ à cette heure, ouvre le samedi 26 septembre 2026 à 07:00" in r["resume"]
+
+
+def test_instant_apres_l_evenement():
+    r = lieux(jour="2026-10-15", heure="10h")
+    assert "AUCUN lieu n'est ouvert à cette heure-là : l'événement est terminé" in r["resume"]
+
+
+def test_heure_incomprise_ou_jour_incompris():
+    r = lieux(nom="porte nord pietons", heure="tantôt")
+    assert "note_heure" in r and "— le " not in r["resume"]
+    r = lieux(type="porte", jour="la saint glinglin", heure="6h")
+    assert "Jour « la saint glinglin » non compris" in r["note_heure"]
+    assert r["vue"] == "etat_maintenant"
+
+
+# --- Capacites dans la vue d'ensemble --------------------------------------------
+
+def test_capacites_dans_la_vue_d_un_type():
+    r = lieux(type="parking", jour="26/09")
+    assert "CHINETTI (parking, capacité 1200)" in r["resume"]
+    assert "Capacité totale des 1 lieu(x) ouvert(s) : 1200." in r["resume"]
+    assert r["donnees"]["capacite_totale_ouverts"] == 1200
+    r = lieux(type="parking", jour="samedi", heure="12h")
+    assert "CHINETTI (parking, capacité 1200) : " in r["resume"]
+    # Pas pour les portes, ni sans type
+    assert "capacité" not in lieux(type="porte")["resume"]
+    assert "capacité" not in lieux(jour="26/09")["resume"]
+
+
+def test_capacite_pratique_et_chaines():
+    assert L.capacite_lieu({"capacite": None, "capacite_theorique": "1 200",
+                            "capacite_pratique": "550"}) == (1200, 550)
+    assert L.capacite_lieu({"capacite_theorique": "", "capacity": "185"}) == (185, None)
+    assert L._txt_capacite({"capacite": 691, "capacite_pratique": "550"}) == "capacité 691, pratique 550"
+
+
+def test_capacites_ne_font_pas_exploser_le_resume():
+    pk = [dict(CHINETTI, id="p%d" % i, name="PARKING NUMERO %03d LONG NOM" % i, capacite=100 + i)
+          for i in range(150)]
+    data = {"parkingsHoraires": pk}
+    db = FakeDb(parametrages=[{"event": "24H CAMIONS", "year": "2026", "data": data}])
+    r = L.t_lieux(db, {"type": "parking", "jour": "26/09"}, CTX, now=NOW)
+    assert len(r["resume"]) <= L.RESUME_MAX + 60
+    assert "Capacité totale des 150 lieu(x) ouvert(s) : %d." % sum(100 + i for i in range(150)) in r["resume"]
+    assert len(r["donnees"]["ouverts"]) == 40
+
+
+# --- Remplissage en direct (calcul de l'ecran Terrains) ---------------------------
+
+def _tk(*p):
+    return [{"days": "all", "product": x} for x in p]
+
+
+def _db_rempl(evenement="24H CAMIONS", actif=True, sans_compteur=False):
+    data = {"portesHoraires": {"a3": EST},
+            "parkingsHoraires": [
+                dict(CHINETTI, ticketing=_tk("24C P Chinetti")),
+                {"id": "pr1", "name": "PRAIRIE 1", "capacite": 600, "ticketing": _tk("24C P Prairie"),
+                 "access": {"public": True}, "dates": CHINETTI["dates"]},
+                {"id": "pr2", "name": "PRAIRIE 2", "capacite": 400, "ticketing": _tk("24C P Prairie"),
+                 "access": {"public": True}, "dates": CHINETTI["dates"]},
+                {"id": "ka", "name": "KARTING SUD", "capacite": 804, "access": {"public": True},
+                 "dates": CHINETTI["dates"]}],
+            "campingsHoraires": [{"id": "hx", "name": "HOUX", "capacite": 1523,
+                                  "ticketing": _tk("24C AA Houx")}]}
+    param = {"event": "24H CAMIONS", "year": "2026", "data": data,
+             "tickets": {"lastUpdate": "x", "products": {"24C P Chinetti": {"ventes": 4321},
+                                                         "24C P Prairie": {"ventes": 777}}}}
+    glob = {"_id": "___GLOBAL___", "evenement": evenement, "live_controle_actif": actif,
+            "activation_timestamp": datetime(2026, 9, 20, 6, 0),
+            "locations_selectionnees": [{"id": 7, "type": "Area", "name": "Parking CHINETTI"},
+                                        {"id": 8, "type": "Area", "name": "PRAIRIE"}],
+            "corrections_compteurs": {"8": 10}}
+    cpt = [] if sans_compteur else [
+        # Heures UTC en base : 08:00 UTC = 10:00 a Paris
+        {"requested_location_id": "7", "requested_location_type": "Area", "current": "300",
+         "upper_limit": "N/A", "timestamp": datetime(2026, 9, 26, 8, 0)},
+        {"requested_location_id": "8", "requested_location_type": "Area", "current": "760",
+         "upper_limit": "N/A", "timestamp": datetime(2026, 9, 26, 7, 58)}]
+    return FakeDb(parametrages=[param], data_access=[glob] + cpt)
+
+
+NOW_LIVE = datetime(2026, 9, 26, 10, 10)
+
+
+def test_parking_nomme_porte_son_remplissage_d_office():
+    r = L.t_lieux(_db_rempl(), {"nom": "parking chinetti"}, CTX, now=NOW_LIVE)
+    res = r["resume"]
+    assert ("remplissage (en direct, relevé le samedi 26 septembre 2026 à 10:00) : CHINETTI : "
+            "occupation 300 / capacité 1200 (25 %).") in res
+    assert r["lieux"][0]["remplissage"] == {"nom": "Parking CHINETTI", "occupe": 300, "capacite": 1200,
+                                            "taux": 25, "en_direct": True}
+    assert r["donnees"]["lieux"][0]["remplissage"]["occupe"] == 300
+    # Jamais de ventes ni de produits
+    import json
+    brut = json.dumps(r, ensure_ascii=False, default=str)
+    assert "4321" not in brut and "ventes" not in brut and "24C P" not in brut
+
+
+def test_parcelles_d_un_compteur_commun():
+    r = L.t_lieux(_db_rempl(), {"nom": "prairie 2"}, CTX, now=NOW_LIVE)
+    assert ("PRAIRIE (compteur commun à PRAIRIE 1, PRAIRIE 2) : occupation 750 / capacité 1000 (75 %)"
+            in r["resume"])
+
+
+def test_vue_remplissage_de_tous_les_terrains():
+    r = L.t_lieux(_db_rempl(), {"remplissage": True}, CTX, now=NOW_LIVE)
+    assert r["vue"] == "remplissage"
+    res = r["resume"]
+    assert res.startswith("Remplissage des parkings et campings, 24H CAMIONS 2026 (en direct, relevé "
+                          "le samedi 26 septembre 2026 à 10:00) :")
+    assert "Total des 2 terrain(s) avec compteur : occupation 1050 / capacité 2200 (48 %)." in res
+    # Plus rempli d'abord
+    assert res.index("PRAIRIE (compteur commun") < res.index("- CHINETTI : occupation 300")
+    assert "Sans compteur associé : HOUX." in res
+    assert "KARTING" not in res   # sans billetterie : hors ecran Terrains
+    assert r["donnees"]["terrains"][0] == {"nom": "PRAIRIE", "occupe": 750, "capacite": 1000, "taux": 75}
+    assert r["donnees"]["en_direct"] is True and r["donnees"]["occupe_total"] == 1050
+    r = L.t_lieux(_db_rempl(), {"remplissage": "oui", "type": "camping"}, CTX, now=NOW_LIVE)
+    assert r["resume"].startswith("Remplissage des campings") and "CHINETTI" not in r["resume"]
+
+
+def test_remplissage_pas_en_direct_le_dit():
+    r = L.t_lieux(_db_rempl(), {"remplissage": True}, CTX, now=datetime(2026, 9, 26, 12, 0))
+    assert "PAS EN DIRECT : dernier relevé le samedi 26 septembre 2026 à 10:00" in r["resume"]
+    r = L.t_lieux(_db_rempl(actif=False), {"remplissage": True}, CTX, now=NOW_LIVE)
+    assert "PAS EN DIRECT" in r["resume"] and r["donnees"]["en_direct"] is False
+
+
+def test_remplissage_d_un_autre_evenement_jamais_donne():
+    db = _db_rempl(evenement="INTER ÉCURIES")
+    r = L.t_lieux(db, {"nom": "parking chinetti"}, CTX, now=NOW_LIVE)
+    assert "remplissage" not in r["resume"] and "300" not in r["resume"]
+    r = L.t_lieux(db, {"nom": "parking chinetti", "remplissage": True}, CTX, now=NOW_LIVE)
+    assert "réglés sur INTER ÉCURIES, pas sur 24H CAMIONS 2026 : non disponible" in r["resume"]
+    r = L.t_lieux(db, {"remplissage": True}, CTX, now=NOW_LIVE)
+    assert r["vue"] == "remplissage" and "non disponible" in r["resume"]
+    assert r["donnees"] == {"statut": "autre_evenement"}
+
+
+def test_remplissage_terrain_non_suivi_ou_porte():
+    r = L.t_lieux(_db_rempl(), {"nom": "karting sud", "remplissage": True}, CTX, now=NOW_LIVE)
+    assert "terrain non suivi (pas relié à la billetterie)" in r["resume"]
+    r = L.t_lieux(_db_rempl(), {"nom": "porte est"}, CTX, now=NOW_LIVE)
+    assert "remplissage" not in r["resume"]
 
 
 # --- Taille ------------------------------------------------------------------
