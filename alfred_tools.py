@@ -808,13 +808,24 @@ TOOLS = {
                        "qui est prevu >>, << quoi de prevu demain / ce soir / ce week-end >>, << quand "
                        "est le prochain match >>, << y a-t-il un seminaire >>, << quand commence le "
                        "montage >>. Pour les horaires d'UN lieu (porte, parking, tribune), "
-                       "cockpit_lieux. Recopier le champ resume sans le reformuler ni le completer.",
+                       "cockpit_lieux. Filtres dedies : statut (confirme / option), type (seminaire, "
+                       "roulage...), lieu (salle, piste), plage du / au. "
+                       "Recopier le champ resume sans le reformuler ni le completer.",
         "parameters": {"type": "object", "properties": {
             "quand": {"type": "string", "description": "moment TEL QUEL : aujourd'hui, demain, ce "
                                                        "soir, samedi, ce week-end, 18/10, "
                                                        "prochaines 6 heures. Omettre = 12 prochaines heures"},
             "quoi": {"type": "string", "description": "sujet TEL QUEL : match, Antares, seminaire, "
                                                       "piste Maison Blanche, montage, ouverture..."},
+            "statut": {"type": "string", "enum": ["confirme", "option"],
+                       "description": "reservations Momentus confirmees ou en option (non confirmees)"},
+            "type": {"type": "string", "description": "type de reservation Momentus TEL QUEL : seminaire, "
+                                                      "roulage, visite, interne, travaux..."},
+            "lieu": {"type": "string", "description": "lieu ou salle TEL QUE DIT (Garden, PEC, piste "
+                                                      "Maison Blanche) : seules les vignettes de ce lieu"},
+            "du": {"type": "string", "description": "debut d'une plage de dates TEL QUEL (18/12, lundi, "
+                                                    "2026-12-18) ; avec au. Remplace quand"},
+            "au": {"type": "string", "description": "fin de la plage (comprise), avec du"},
             "evenement": {"type": "string", "description": "seulement si l'operateur le cite"},
             "annee": {"type": "string"},
         }},
@@ -857,8 +868,16 @@ TOOLS = {
                        "absents de la fiche. "
                        "Question de suite sur une fiche deja donnee (<< et s'il ne respire pas ? >>) : "
                        "code de la fiche + situation = la question. carre : position d'un carre du "
-                       "carroyage (P5, AA12).",
+                       "carroyage (P5, AA12). theme : liste des fiches publiees d'un theme "
+                       "(<< quelles fiches pour la securite >>, theme=tous pour toutes). code + section : "
+                       "une partie precise d'une fiche (<< qui prevenir sur la P05 >> : section=qui "
+                       "prevenir ; a demander, a faire, a consigner, attention, cas couverts).",
         "parameters": {"type": "object", "properties": {
+            "theme": {"type": "string", "description": "theme cite (secours, securite, technique, flux, "
+                                                       "acces) ou tous : liste des fiches publiees"},
+            "section": {"type": "string", "description": "avec code : partie de la fiche demandee "
+                                                         "(qui prevenir, a demander, a faire, a "
+                                                         "consigner, attention, cas couverts)"},
             "situation": {"type": "string", "description": "la situation ou la question de "
                                                            "l'operateur, MOT POUR MOT"},
             "code": {"type": "string", "description": "code d'une fiche (P01...) seulement s'il est "

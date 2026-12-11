@@ -190,8 +190,102 @@ def _champs(p):
     return {k: set(_mots(v)) for k, v in out.items()}
 
 
+def _masquer_tout(v):
+    """Telephones, e-mails et plaques masques dans tout le contenu d'une fiche
+    (saisi librement par les admins ; decision du 11/12/2026)."""
+    import alfred_main_courante as AM
+    if isinstance(v, str):
+        return AM.masquer(v)
+    if isinstance(v, list):
+        return [_masquer_tout(x) for x in v]
+    if isinstance(v, dict):
+        return {k: _masquer_tout(x) for k, x in v.items()}
+    return v
+
+
 def publiees(db):
-    return list(db[COL].find({"status": "published"}, {"_id": 0}).sort("code", 1))
+    return [_masquer_tout(p) for p in db[COL].find({"status": "published"}, {"_id": 0}).sort("code", 1)]
+
+
+# Section d'une fiche demandee par l'operateur -> (champ, libelle)
+SECTIONS = [
+    (("qui prevenir", "prevenir", "acteur", "acteurs", "service", "services", "engager", "contacter",
+      "appeler"), "acteurs", "qui prévenir / engager"),
+    (("question", "questions", "demander"), "questions", "à demander"),
+    (("que faire", "faire", "conduite", "action", "actions", "etapes"), "conduite", "à faire"),
+    (("consigner", "noter", "ecrire", "main courante"), "consigner", "à consigner"),
+    (("piege", "pieges", "attention", "erreur", "erreurs"), "pieges", "attention"),
+    (("cas", "sous cas", "souscas", "situations"), "souscas", "cas couverts"),
+]
+
+
+def section_demandee(raw):
+    n = _norm(raw)
+    if not n:
+        return None
+    for mots, champ, lib in SECTIONS:
+        if any(re.search(r"\b%s\b" % re.escape(m), n) for m in mots):
+            return champ, lib
+    return None
+
+
+def t_section(p, raw):
+    sec = section_demandee(raw)
+    if not sec:
+        return {"disponible": True, "vue": "section_inconnue", "trouve": True, "code": p["code"],
+                "resume": "Section « %s » non comprise. Sections : qui prévenir, à demander, à faire, "
+                          "à consigner, attention, cas couverts." % str(raw)[:40],
+                "liens": [lien(p)]}
+    champ, lib = sec
+    v = p.get(champ)
+    items = [x for x in v if x] if isinstance(v, list) else ([v] if str(v or "").strip() else [])
+    tete = "Fiche %s %s, %s" % (p["code"], p.get("titre") or "", lib)
+    if not items:
+        resume = tete + " : rien d'écrit dans la fiche. Ne pas l'improviser."
+    elif len(items) == 1:
+        resume = tete + " : " + str(items[0]).strip()
+    else:
+        resume = tete + " :\n" + "\n".join("%d. %s" % (i, x) for i, x in enumerate(items, 1))
+    return {"disponible": True, "vue": "section", "trouve": True, "code": p["code"],
+            "titre": p.get("titre"), "section": champ, "liens": [lien(p)],
+            "donnees": {"code": p["code"], "section": champ, "contenu": items},
+            "consigne": "Ne rien ajouter qui ne soit dans la fiche : ni moyen, ni service, ni numero.",
+            "resume": resume}
+
+
+def themes(db):
+    """[(cle, libelle)] des themes du wiki (cockpit_wiki_categories), dans l'ordre."""
+    out = []
+    for c in db["cockpit_wiki_categories"].find({}, {"_id": 0}).sort("order", 1):
+        if c.get("key"):
+            out.append((c["key"], c.get("label") or c["key"]))
+    return out
+
+
+def t_theme(db, fiches, raw):
+    ths = themes(db)
+    connus = {k for k, _ in ths}
+    for f in fiches:
+        if f.get("dom") and f["dom"] not in connus:
+            ths.append((f["dom"], f["dom"]))
+            connus.add(f["dom"])
+    n = _norm(raw)
+    tous = bool(re.search(r"\b(tous|toutes|tout|liste|sommaire)\b", n))
+    retenus = [(k, lib) for k, lib in ths
+               if tous or any(_proche(w, m) for w in _norm(raw).split()
+                              for m in set(_norm(k).split()) | set(_norm(lib).split()))]
+    if not retenus:
+        return {"disponible": True, "vue": "theme_inconnu", "trouve": False,
+                "themes": [lib for _, lib in ths],
+                "resume": "Thème « %s » inconnu. Thèmes : %s." % (str(raw)[:40], ", ".join(lib for _, lib in ths))}
+    l, donnees = [], {}
+    for k, lib in retenus:
+        fs = [f for f in fiches if f.get("dom") == k]
+        donnees[lib] = ["%s %s" % (f["code"], f.get("titre") or "") for f in fs]
+        l.append("Fiches réflexes publiées, thème %s (%d) : %s." % (
+            lib, len(fs), ", ".join(donnees[lib]) or "aucune"))
+    return {"disponible": True, "vue": "theme", "trouve": True, "donnees": donnees,
+            "resume": "\n".join(l)}
 
 
 def identifier(fiches, texte):
@@ -434,7 +528,13 @@ def t_reference(db, args, ctx=None):
     if str(args.get("carre") or "").strip():
         return t_carre(db, args["carre"])
     fiches = publiees(db)
+    if str(args.get("theme") or "").strip() and not str(args.get("code") or "").strip():
+        return t_theme(db, fiches, str(args["theme"]))
     code = str(args.get("code") or "").strip().upper()
+    if code and str(args.get("section") or "").strip():
+        p = next((f for f in fiches if f.get("code") == code), None)
+        if p:
+            return t_section(p, args["section"])
     texte = str(args.get("situation") or "").strip()[:300]
     if not code:
         m = re.search(r"\b([PC])\s?(\d{1,2})\b", texte.upper())

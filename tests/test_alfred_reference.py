@@ -226,6 +226,36 @@ def test_manifeste_reference_remplace_wiki():
     assert any("fiches réflexes" in s for s in AT.presentation()["sait_faire"])
 
 
+def test_theme_liste_les_fiches_publiees():
+    db = FakeDb(cockpit_wiki_procedures=[P01, P05, P06, P13, P17, P26, P33], cockpit_wiki_categories=[
+        {"key": "secours", "label": "Secours", "order": 1},
+        {"key": "securite", "label": "Sécurité", "order": 2},
+        {"key": "acces", "label": "Accès", "order": 3}])
+    r = R.t_reference(db, {"theme": "sécurité"}, {})
+    assert r["vue"] == "theme" and "P05 Agression" in r["resume"] and "P26" in r["resume"]
+    assert "P01" not in r["resume"]
+    r = R.t_reference(db, {"theme": "tous"}, {})
+    assert "Secours (1)" in r["resume"] and "Accès (0)" in r["resume"]   # P33 brouillon : absente
+    r = R.t_reference(db, {"theme": "cuisine"}, {})
+    assert r["vue"] == "theme_inconnu" and "Secours" in r["resume"]
+
+
+def test_section_d_une_fiche_et_masquage():
+    p = dict(P01, acteurs="CMS au 06 12 34 56 78, Pompiers si gravité. Mail cms@exemple.fr")
+    db = _db(fiches=(p, P05))
+    r = R.t_reference(db, {"code": "P01", "section": "qui prévenir"}, {})
+    assert r["vue"] == "section" and r["section"] == "acteurs"
+    assert "06 12 34 56 78" not in r["resume"] and "cms@exemple.fr" not in r["resume"]
+    assert "CMS" in r["resume"] and "Pompiers" in r["resume"]
+    r = R.t_reference(db, {"code": "P01", "section": "à demander"}, {})
+    assert "1. La personne est-elle consciente" in r["resume"]
+    r = R.t_reference(db, {"code": "P05", "section": "attention"}, {})
+    assert "rien d'écrit" in r["resume"]
+    # Le guide complet aussi est masque
+    r = R.t_reference(db, {"code": "P01"}, {})
+    assert "06 12 34 56 78" not in json.dumps(r, ensure_ascii=False)
+
+
 def test_liens_liste_blanche():
     import alfred_chat as AC
     ok = AC._liens_surs([{"url": "/wiki#P01", "libelle": "Ouvrir la fiche P01"},

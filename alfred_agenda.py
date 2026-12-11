@@ -414,6 +414,51 @@ def _filtrer(vs, quoi):
     return [v for v in vs if ok(v)], "« %s »" % quoi
 
 
+PLAGE_MAX_JOURS = 62
+STATUTS = {"option": "option", "options": "option", "non confirme": "option", "non confirmee": "option",
+           "non confirmes": "option", "non confirmees": "option",
+           "confirme": "confirme", "confirmee": "confirme", "confirmes": "confirme", "confirmees": "confirme"}
+
+
+def plage_du_au(du, au, now):
+    """(debut, fin, libelle) pour une plage de dates du / au (au compris), ou
+    None. Limitee a PLAGE_MAX_JOURS."""
+    if not str(du or "").strip():
+        return None
+    p = now.astimezone(TZ_PARIS)
+    d = _jour_cite(_norm(du), p)
+    if d is None:
+        return None
+    a = _jour_cite(_norm(au), p) if str(au or "").strip() else d
+    if a is None or a < d:
+        a = d
+    lib = "du %s au %s" % (_libelle_jour(d, p), _libelle_jour(a, p)) if a != d else _libelle_jour(d, p)
+    if (a - d).days + 1 > PLAGE_MAX_JOURS:
+        a = d + timedelta(days=PLAGE_MAX_JOURS - 1)
+        lib += " (limité à %d jours)" % PLAGE_MAX_JOURS
+    return d, a + timedelta(days=1), lib
+
+
+def filtres_dedies(vs, args):
+    """Filtres en parametres propres (statut, type, lieu), en plus de `quoi`.
+    (vignettes, libelle ou None)."""
+    libs = []
+    st = STATUTS.get(_norm(args.get("statut")))
+    if st:
+        vs = [v for v in vs if v["famille"] == "momentus" and (v["option"] if st == "option" else not v["option"])]
+        libs.append("réservations confirmées" if st == "confirme" else "réservations non confirmées (option)")
+    typ = [w for w in _norm(args.get("type")).split() if w not in VIDES and len(w) > 2]
+    if typ:
+        vs = [v for v in vs if v["famille"] == "momentus"
+              and all(_contient(w, _norm(v["department"])) for w in typ)]
+        libs.append("type « %s »" % " ".join(typ))
+    lieu = [w for w in _norm(args.get("lieu")).split() if w not in VIDES and len(w) > 1]
+    if lieu:
+        vs = [v for v in vs if all(_contient(w, _norm(v["place"])) for w in lieu)]
+        libs.append("lieu « %s »" % " ".join(lieu))
+    return vs, ", ".join(libs) or None
+
+
 def _ligne(v, plusieurs_ev):
     if v["journee"]:
         h = "journée"
@@ -495,6 +540,9 @@ def t_agenda(db, args, ctx, now=None):
     import pcorg_summary as PS
 
     f = fenetre(args.get("quand"), now)
+    plage = plage_du_au(args.get("du"), args.get("au"), now)
+    if plage:
+        f = plage
     paires, resolu, cands = _paires(db, args, ctx, now, annee_hint=f[0].year if f else None)
     # << Le Mans FC joue quand >> : le modele passe << Le Mans >> en evenement
     # (ambigu : LE MANS CLASSIC, LE MANS FC - X...) ; c'est une question sur
@@ -513,7 +561,8 @@ def t_agenda(db, args, ctx, now=None):
     if f is None:
         if args.get("quand"):
             resolu["quand_non_compris"] = str(args["quand"])[:60]
-        if quoi or resolu.get("evenement"):
+        if quoi or resolu.get("evenement") or any(str(args.get(k) or "").strip()
+                                                   for k in ("statut", "type", "lieu")):
             # << quand est le prochain match >> : on cherche loin devant
             # Evenement cite : toute son edition a venir (montage des 24h autos en mai)
             jours = 400 if resolu.get("evenement") else RECHERCHE_JOURS
@@ -542,6 +591,10 @@ def t_agenda(db, args, ctx, now=None):
         for v in vs:
             _masquer_client(v)
     vs, filtre = _filtrer(vs, quoi)
+    filtre_quoi = filtre
+    vs, extra = filtres_dedies(vs, args)
+    if extra:
+        filtre = ", ".join(x for x in (filtre, extra) if x)
     if filtre:
         resolu["filtre"] = filtre
     vs = _regrouper_voisins(_regrouper_momentus(sorted(vs, key=lambda v: (v["_t"], v["activity"]))))
@@ -606,7 +659,7 @@ def t_agenda(db, args, ctx, now=None):
         l.append("Rien de prévu dans les %d prochains jours pour ce sujet." % RECHERCHE_JOURS)
     else:
         l.append("Rien de prévu sur ce créneau dans la timeline.")
-    if not vs and filtre and not admin:
+    if not vs and filtre_quoi and not admin:
         # Un nom de client cherche par un operateur : ne pas laisser croire
         # qu'il n'y a rien, sans dire s'il y a quelque chose
         l.append("Les noms des clients Momentus ne sont pas communiqués : si c'est un client, "

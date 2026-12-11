@@ -165,6 +165,47 @@ def test_personnes_agenda(monkeypatch):
     assert v["Garden 2, Garden 1"]["personnes"] == 120 and v["PEC"]["personnes"] is None
 
 
+# --- agenda : filtres dedies (statut, type, lieu, du / au) ---------------
+
+def _agenda(monkeypatch, args, ctx=None):
+    import event_courant
+    monkeypatch.setattr(event_courant, "active_pairs", lambda db, **k: [("SAISON", 2026)])
+
+    def it(date, act, s, place, dep, **kw):
+        d = {"date": date, "activity": act, "start": s, "end": "", "place": place,
+             "origin": "momentus", "department": dep}
+        d.update(kw)
+        return d
+    db = Db()
+    db["timetable"] = Col([{"event": "SAISON", "year": "2026", "data": {
+        "2026-12-11": [it("2026-12-11", "A", "09:00", "Garden 2", "Séminaire"),
+                       it("2026-12-11", "B", "10:00", "Piste MAISON BLANCHE", "Roulage Piste",
+                          momentus_status="option")],
+        "2026-12-15": [it("2026-12-15", "C", "09:00", "PEC", "Séminaire", momentus_status="option")],
+        "2026-12-20": [it("2026-12-20", "D", "09:00", "Garden 1", "Séminaire")],
+    }}])
+    return A.t_agenda(db, args, {"admin": True} if ctx is None else ctx, now=NOW)
+
+
+def test_agenda_filtres_dedies(monkeypatch):
+    r = _agenda(monkeypatch, {"statut": "option", "quand": "cette semaine"})
+    acts = [v["activity"] for v in r["vignettes"]]
+    assert acts == ["B", "C"] and "non confirmées" in r["resume"]
+    r = _agenda(monkeypatch, {"statut": "confirme", "quand": "aujourd'hui"})
+    assert [v["activity"] for v in r["vignettes"]] == ["A"]
+    r = _agenda(monkeypatch, {"type": "roulage", "quand": "aujourd'hui"})
+    assert [v["activity"] for v in r["vignettes"]] == ["B"]
+    r = _agenda(monkeypatch, {"lieu": "garden"})          # sans quand : recherche devant (A deja commencee)
+    assert [v["activity"] for v in r["vignettes"]] == ["D"]
+    # Plage du / au (au compris)
+    r = _agenda(monkeypatch, {"du": "15/12", "au": "20/12"})
+    assert [v["activity"] for v in r["vignettes"]] == ["C", "D"]
+    assert "du mardi 15/12 au dimanche 20/12" in r["resume"]
+    # Filtre dedie sans resultat : pas le message sur les noms de clients
+    r = _agenda(monkeypatch, {"statut": "option", "lieu": "garden", "quand": "aujourd'hui"}, ctx={})
+    assert r["vignettes"] == [] and "ne sont pas communiqués" not in r["resume"]
+
+
 # --- c) occupation --------------------------------------------------------
 
 def test_occupation_un_jour_non_admin():
