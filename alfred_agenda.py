@@ -426,10 +426,28 @@ def plage_du_au(du, au, now):
     if not str(du or "").strip():
         return None
     p = now.astimezone(TZ_PARIS)
+    a = _jour_cite(_norm(au), p) if str(au or "").strip() else None
     d = _jour_cite(_norm(du), p)
     if d is None:
-        return None
-    a = _jour_cite(_norm(au), p) if str(au or "").strip() else d
+        # Numero seul (<< du 15 au 20 >>, << entre le 3 et le 10 janvier >>) :
+        # le mois de `au` s'il est donne, sinon le mois courant
+        m = re.fullmatch(r"(?:le )?(\d{1,2})", _norm(du))
+        ref = a or p.replace(hour=0, minute=0, second=0, microsecond=0)
+        try:
+            d = ref.replace(day=int(m.group(1))) if m else None
+        except ValueError:
+            d = None
+        if d is None:
+            return None
+        if a is not None and d > a:          # << du 28 au 3 janvier >> : mois precedent
+            d = (d.replace(day=1) - timedelta(days=1)).replace(day=d.day) if d.day <= 28 else d
+    if a is None and str(au or "").strip():
+        m = re.fullmatch(r"(?:le )?(\d{1,2})", _norm(au))
+        try:
+            a = d.replace(day=int(m.group(1))) if m else None
+        except ValueError:
+            a = None
+    a = a or d
     if a is None or a < d:
         a = d
     lib = "du %s au %s" % (_libelle_jour(d, p), _libelle_jour(a, p)) if a != d else _libelle_jour(d, p)

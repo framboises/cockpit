@@ -677,17 +677,26 @@ TOOLS = {
         "capacite": "un point de situation général en une fois (fréquentation, trafic, météo, alertes, main courante, échéances) ; les alertes actives de la centrale ; l'événement en cours, sa phase, ses dates et sa description",
         "description": "Situation en cours en UN appel, redigee par Cockpit. Sans parametre : point "
                        "de situation (evenement, presents, trafic, meteo, alertes, main courante, "
-                       "6 prochaines heures) : a appeler pour toute question generale (ou en est-on, "
-                       "point de situation, briefing). sujet=\"alertes\" : les alertes actives de la "
-                       "centrale (y a-t-il des alertes, quelles alertes). sujet=\"evenement\" : "
-                       "evenement(s) en cours, phase, dates, public, description (quel evenement, "
-                       "on est en quelle phase). Photo de l'instant seulement : pour une periode "
+                       "horizon_h prochaines heures, 6 par defaut) : a appeler pour toute question "
+                       "generale (ou en est-on, point de situation, briefing). sujet=\"alertes\" : les "
+                       "alertes actives de la centrale (y a-t-il des alertes, quelles alertes). "
+                       "sujet=\"evenement\" : evenement(s) en cours, phase, dates, public, description "
+                       "(quel evenement, on est en quelle phase). sujet=\"a_venir\" : ce qui est prevu "
+                       "dans les horizon_h prochaines heures (1 a 48, 6 par defaut) (qu'est-ce qui arrive "
+                       "dans les 3 prochaines heures, quoi de prevu d'ici ce soir) ; pour un jour ou une "
+                       "date precise, cockpit_agenda. sujet=\"moyens\" : tablettes Field et patrouilles, "
+                       "disponibles, engagees (intervention, sur place, pause, depuis combien de temps, "
+                       "fiche liee) ou hors ligne (quels moyens sont dispo, quelles equipes sont "
+                       "engagees). Photo de l'instant seulement : pour une periode "
                        "passee (cette nuit, depuis 2 h) ou toute question de fiches, appeler "
                        "cockpit_main_courante. Recopier le champ resume sans le reformuler ni le "
                        "completer.",
         "parameters": {"type": "object", "properties": {
-            "sujet": {"type": "string", "enum": ["alertes", "evenement"],
+            "sujet": {"type": "string", "enum": ["alertes", "evenement", "a_venir", "moyens"],
                       "description": "omettre pour le point de situation general"},
+            "horizon_h": {"type": "integer", "minimum": 1, "maximum": 48,
+                          "description": "avec sujet=a_venir (ou sans sujet) : nombre d'heures a "
+                                         "regarder devant, 6 par defaut"},
         }},
     },
     "cockpit_main_courante": {

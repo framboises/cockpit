@@ -7,9 +7,16 @@ le point lui-meme (long, a sa facon, parfois une ligne de trop). Comme les
 autres outils, Cockpit redige ici un `resume` court a recopier.
 
 - sans `sujet` : evenement, presents, trafic, meteo, alertes, main courante
-  (compteurs + 3 fiches les plus urgentes), 6 prochaines heures ;
+  (compteurs + 3 fiches les plus urgentes), `horizon_h` prochaines heures
+  (6 par defaut) ;
 - sujet << alertes >> : alertes actives de la centrale, une par ligne ;
-- sujet << evenement >> : evenement(s) actif(s), phase, dates, description.
+- sujet << evenement >> : evenement(s) actif(s), phase, dates, description ;
+- sujet << a_venir >> : agenda des `horizon_h` prochaines heures (1 a 48,
+  6 par defaut), rendu par alfred_agenda ;
+- sujet << moyens >> : tablettes Field disponibles / engagees / hors ligne
+  (alfred_moyens), sans nom de personne.
+
+Chaque vue rend `resume` (texte pret) et `donnees` (dict court).
 
 Les alertes LAPI (definitions << anpr-* >>) ne sortent JAMAIS dans le chat,
 et toute plaque d'un message est masquee. Lecture seule.
@@ -26,16 +33,38 @@ PHASES = {"public": "ouverte au public", "montage": "montage", "demontage": "dé
           "course": "course", "pre": "avant-ouverture"}
 
 
+SUJETS = ("alertes", "evenement", "a_venir", "moyens")
+HORIZON_DEFAUT_H = 6
+HORIZON_MAX_H = 48
+
+
 def sujet_demande(raw):
     from alfred_main_courante import _norm
     n = _norm(raw)
     if not n:
         return None
+    if n.replace(" ", "_") in SUJETS:
+        return n.replace(" ", "_")
     if "alert" in n or "centrale" in n:
         return "alertes"
+    if any(w in n for w in ("moyen", "tablette", "patrouille", "equipe", "unite", "engage", "disponib",
+                            "field")):
+        return "moyens"
+    if any(w in n for w in ("a venir", "prevu", "programme", "agenda", "prochaine heure",
+                            "prochaines heures")):
+        return "a_venir"
     if any(w in n for w in ("evenement", "epreuve", "phase", "edition", "event")):
         return "evenement"
     return None
+
+
+def horizon(raw):
+    """horizon_h borne a 1..48 h ; absent ou illisible : 6 h."""
+    try:
+        h = int(float(str(raw).replace(",", ".")))
+    except (TypeError, ValueError):
+        return HORIZON_DEFAUT_H
+    return max(1, min(h, HORIZON_MAX_H))
 
 
 def _hm(dt):
@@ -80,6 +109,7 @@ def vue_alertes(db, ctx):
     heure = datetime.now(TZ_PARIS).strftime("%H:%M")
     if not al:
         return {"disponible": True, "vue": "alertes", "nombre": 0,
+                "donnees": {"heure": heure, "nombre": 0, "alertes": []},
                 "resume": "Aucune alerte active dans la centrale d'alerte (%s)." % heure}
     l = ["Alertes actives de la centrale (%s) : %d." % (heure, len(al))]
     for a in al[:ALERTES_MAX]:
@@ -89,6 +119,7 @@ def vue_alertes(db, ctx):
     if len(al) > ALERTES_MAX:
         l.append("… et %d autres." % (len(al) - ALERTES_MAX))
     return {"disponible": True, "vue": "alertes", "nombre": len(al), "alertes": al[:ALERTES_MAX],
+            "donnees": {"heure": heure, "nombre": len(al), "alertes": al[:ALERTES_MAX]},
             "resume": "\n".join(l)}
 
 
@@ -148,7 +179,8 @@ def vue_evenement(db, ctx):
     p = event_courant.payload(db)
     actifs = p.get("active") or []
     if not actifs:
-        return {"disponible": True, "vue": "evenement", "resume": "Aucun événement actif."}
+        return {"disponible": True, "vue": "evenement", "donnees": {"actifs": []},
+                "resume": "Aucun événement actif."}
     l = ["Événement en cours : %s." % ligne_evenement(db, actifs[0])]
     for a in actifs[1:]:
         l.append("Aussi actif : %s." % ligne_evenement(db, a))
@@ -167,7 +199,32 @@ def vue_evenement(db, ctx):
                 l.append("%s : %s" % (a["event"], c["description"].rstrip(".") + "."))
     return {"disponible": True, "vue": "evenement", "evenement_courant": p.get("current"),
             "evenements_actifs": actifs, "contexte_evenements": contextes or None,
+            "donnees": {"actifs": [{k: a.get(k) for k in ("event", "year", "phase", "kind")} for a in actifs],
+                        "conflit": bool(p.get("conflict"))},
             "resume": "\n".join(l)}
+
+
+# ---------------------------------------------------------------------------
+# A venir (agenda des N prochaines heures)
+# ---------------------------------------------------------------------------
+
+def vue_a_venir(db, args, ctx):
+    """Ce qui est prevu dans les `horizon_h` prochaines heures : l'agenda
+    (alfred_agenda.t_agenda, fenetre << prochaines N heures >>), son resume
+    repris sans retouche (Momentus masque hors admin, factorisation)."""
+    import alfred_tools as AT
+    h = horizon((args or {}).get("horizon_h"))
+    ag = AT.t_agenda(db, {"quand": "prochaines %d heures" % h}, ctx)
+    if not ag.get("disponible"):
+        return dict(ag, vue="a_venir", donnees={"horizon_h": h})
+    vs = ag.get("vignettes") or []
+    resolu = ag.get("resolu") or {}
+    return {"disponible": True, "vue": "a_venir",
+            "donnees": {"horizon_h": h, "fenetre": resolu.get("fenetre"), "perimetre": resolu.get("perimetre"),
+                        "nombre": len(vs),
+                        "vignettes": [{k: v.get(k) for k in ("date", "debut", "fin", "journee", "en_cours",
+                                                             "activity", "place")} for v in vs[:15]]},
+            "resume": ag.get("resume") or "Rien de prévu dans les %d prochaines heures." % h}
 
 
 # ---------------------------------------------------------------------------
@@ -261,13 +318,13 @@ def _lignes_main_courante(mc):
     return l
 
 
-def _ligne_agenda(tl):
+def _ligne_agenda(tl, h=HORIZON_DEFAUT_H):
     if not tl.get("disponible"):
-        return "À venir (6 h) : indisponible."
+        return "À venir (%d h) : indisponible." % h
     vs = [v for v in tl.get("vignettes") or [] if not v.get("journee")][:5]
     if not vs:
-        return "À venir (6 h) : rien de prévu à la timeline."
-    return "À venir (6 h) : " + " ; ".join(
+        return "À venir (%d h) : rien de prévu à la timeline." % h
+    return "À venir (%d h) : " % h + " ; ".join(
         "%s%s %s%s%s" % (v.get("debut") or "", "-" + v["fin"] if v.get("fin") else "", v.get("activity") or "",
                          ", " + v["place"] if v.get("place") else "", " (en cours)" if v.get("en_cours") else "")
         for v in vs) + "."
@@ -287,6 +344,18 @@ def t_situation(db, args, ctx):
             return vue_evenement(db, ctx)
         except Exception as exc:
             return AT._indisponible("evenement", exc)
+    if sujet == "a_venir":
+        try:
+            return vue_a_venir(db, args, ctx)
+        except Exception as exc:
+            return AT._indisponible("agenda", exc)
+    if sujet == "moyens":
+        try:
+            import alfred_moyens
+            return alfred_moyens.vue_moyens(db, ctx)
+        except Exception as exc:
+            return AT._indisponible("moyens", exc)
+    h = horizon(args.get("horizon_h"))
 
     tr = AT.t_trafic(db, {}, ctx)
     me = AT.t_meteo(db, {}, ctx)
@@ -302,7 +371,7 @@ def t_situation(db, args, ctx):
         except Exception as exc:
             mc = AT._indisponible("main_courante", exc)
     try:
-        tl = AT.t_agenda(db, {"quand": "prochaines 6 heures"}, ctx)
+        tl = AT.t_agenda(db, {"quand": "prochaines %d heures" % h}, ctx)
     except Exception as exc:
         tl = AT._indisponible("agenda", exc)
     try:
@@ -328,10 +397,13 @@ def t_situation(db, args, ctx):
         l.append("Main courante : non consultable sur ce canal.")
     else:
         l += _lignes_main_courante(mc)
-    l.append(_ligne_agenda(tl))
+    l.append(_ligne_agenda(tl, h))
     return {
         "disponible": True, "vue": "situation", "heure": heure,
         "evenement": ev.get("evenement_courant"), "contexte_evenements": ev.get("contexte_evenements"),
         "alertes": len(al) if al is not None else None,
+        "donnees": {"heure": heure, "horizon_h": h, "alertes": len(al) if al is not None else None,
+                    "presents": pr.get("presents") if pr.get("disponible") else None,
+                    "fiches_en_cours": ((mc or {}).get("compteurs") or {}).get("en_cours") if mc else None},
         "resume": "\n".join(l),
     }

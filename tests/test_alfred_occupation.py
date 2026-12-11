@@ -201,6 +201,10 @@ def test_agenda_filtres_dedies(monkeypatch):
     r = _agenda(monkeypatch, {"du": "15/12", "au": "20/12"})
     assert [v["activity"] for v in r["vignettes"]] == ["C", "D"]
     assert "du mardi 15/12 au dimanche 20/12" in r["resume"]
+    r = _agenda(monkeypatch, {"du": "15", "au": "20"})          # numeros seuls : mois courant
+    assert [v["activity"] for v in r["vignettes"]] == ["C", "D"]
+    p = A.plage_du_au("3", "10 janvier", NOW)                  # mois de au
+    assert (p[0].month, p[0].day, p[1].day) == (1, 3, 11)
     # Filtre dedie sans resultat : pas le message sur les noms de clients
     r = _agenda(monkeypatch, {"statut": "option", "lieu": "garden", "quand": "aujourd'hui"}, ctx={})
     assert r["vignettes"] == [] and "ne sont pas communiqués" not in r["resume"]
