@@ -548,6 +548,9 @@ def t_meteo_ou_vent(db, args, ctx):
     """cockpit_meteo : le mur meteo sans parametre, le vent (alfred_vent) des
     qu'un parametre de vent est passe. Fusionne pour garder 9 outils visibles."""
     args = args or {}
+    import alfred_meteo
+    if alfred_meteo.concerne(args):
+        return alfred_meteo.t_meteo_jour(db, args, ctx)
     if (str(args.get("sujet") or "").strip().lower() == "vent"
             or any(args.get(k) not in (None, "") for k in ("lieu", "horizon_h", "seuil_rafale_kmh"))):
         import alfred_vent
@@ -786,12 +789,27 @@ TOOLS = {
                        "apres-midi >>, << demain >>) ; lieu pour un point de la carte tel que dit "
                        "(tribune, porte, parking) ; seuil_rafale_kmh pour les premieres heures ou la "
                        "rafale depasse le seuil sur l'enceinte (<< quand passe-t-on 60 km/h >>, "
-                       "demontage de tentes, drones). Recopier le champ resume sans le reformuler.",
+                       "demontage de tentes, drones). JOUR : jour=\"hier\", \"demain\", \"samedi\", "
+                       "\"dimanche dernier\" pour la meteo de ce jour au circuit, observee pour un jour "
+                       "passe (depuis 1950), prevue AROME / ARPEGE ou tendance ECMWF pour un jour a venir "
+                       "(jusqu'a J+15) : temperatures, pluie (cumul, heures, periodes), rafale max, "
+                       "orage. PLUIE / ORAGE / CHALEUR : sujet avec horizon_h (<< quand commence la "
+                       "pluie >>, << combien de pluie cette nuit >>, << risque d'orage cet apres-midi >>, "
+                       "<< chaleur demain >> = jour + sujet). Toujours dire si c'est observe, prevu ou "
+                       "une tendance. Recopier le champ resume sans le reformuler.",
         "parameters": {"type": "object", "properties": {
-            "sujet": {"type": "string", "enum": ["vent"], "description": "vent : le vent actuel ; "
-                                                                        "omettre pour le mur meteo"},
+            "sujet": {"type": "string", "enum": ["vent", "pluie", "orage", "chaleur"],
+                      "description": "vent : le vent (actuel, ou la serie avec horizon_h) ; pluie, orage, "
+                                     "chaleur : les prochaines horizon_h heures, ou le jour donne par "
+                                     "jour ; omettre pour le mur meteo"},
+            "jour": {"type": "string", "description": "jour dans les mots de l'operateur, passe ou a "
+                                                      "venir : hier, demain, samedi, dimanche dernier, "
+                                                      "ce week-end, 13/12, 2026-12-13 ; jour passe sans "
+                                                      "date : ajouter dernier ; omettre pour les "
+                                                      "conditions actuelles"},
             "lieu": {"type": "string", "description": "lieu de la carte TEL QUE DIT, omettre = circuit"},
-            "horizon_h": {"type": "integer", "description": "heures de prevision de vent, 1 a 42"},
+            "horizon_h": {"type": "integer", "description": "heures a venir : vent 1 a 42, pluie / orage "
+                                                           "/ chaleur 1 a 96 (24 par defaut)"},
             "seuil_rafale_kmh": {"type": "number", "description": "seuil de rafale en km/h cite par "
                                                                   "l'operateur"},
         }},
