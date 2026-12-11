@@ -857,6 +857,10 @@ def t_lieux(db, args, ctx, now=None):
     args = args or {}
     now = now or datetime.now(TZ_PARIS).replace(tzinfo=None, second=0, microsecond=0)
     import alfred_portails
+    if str(args.get("occupation") or "").strip():
+        # Occupation Momentus d'un espace (canal Cockpit seulement)
+        import alfred_occupation
+        return alfred_occupation.t_occupation(db, args, ctx)
     if str(args.get("portail") or "").strip() or str(args.get("autour") or "").strip():
         # Portails / portillons / acces piste (couche 3P, hors parametrage)
         return alfred_portails.t_portails(db, args)

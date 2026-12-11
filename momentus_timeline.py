@@ -112,6 +112,15 @@ def _status(ev):
     return ""
 
 
+def _personnes(v):
+    """Effectif Momentus en entier strictement positif, sinon None."""
+    try:
+        n = int(float(v))
+    except (TypeError, ValueError):
+        return None
+    return n if n > 0 else None
+
+
 def paris_today(now=None):
     now = now or datetime.now(timezone.utc)
     if now.tzinfo is None:
@@ -323,6 +332,11 @@ def build_items(db, d_from, d_to):
             d = ", ".join(detail)
             if d and d not in item["_detail"]:
                 item["_detail"].append(d)
+            # Effectif lisible par Alfred (agenda) : le plus grand des creneaux
+            # fusionnes, jamais la somme (meme equipe qui change de salle)
+            n = _personnes(att)
+            if n and n > (item.get("momentus_personnes") or 0):
+                item["momentus_personnes"] = n
             x += timedelta(days=1)
     for item in fn_items.values():
         bits = [_interne_bit(item.get("momentus_compte_aco")), "Momentus",
@@ -367,6 +381,8 @@ def build_items(db, d_from, d_to):
             }
             if client_name(ev):
                 item["momentus_client"] = client_name(ev)
+            if _personnes(att):
+                item["momentus_personnes"] = _personnes(att)
             _tag_interne(item, ev)
             if len(fids) == 1:
                 item["feature_id"] = fids[0]

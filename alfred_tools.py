@@ -631,6 +631,10 @@ TOOLS = {
                        "poste de secours Dunlop, le virage V4, le Welcome Center >>) : situer=<lieu> "
                        "(nature, infos de la carte, carre). Un nom absent du parametrage donne aussi "
                        "sa position. Cockpit ajoute les boutons << Voir sur la carte >> et Waze. "
+                       "OCCUPATION D'UN ESPACE (<< les Gardens sont-ils occupes / reserves / libres "
+                       "vendredi 13 >>, << qui est au PEC cette semaine >>) : occupation=<espace TEL "
+                       "QUE DIT> et quand=<moment TEL QUEL>, sans autre parametre ; reservations "
+                       "Momentus jour par jour, << libre >> = aucune reservation Momentus. "
                        "Recopier le champ resume sans le reformuler ni le completer.",
         "parameters": {"type": "object", "properties": {
             "nom": {"type": "string", "description": "nom du lieu tel que dit par l'operateur "
@@ -660,6 +664,12 @@ TOOLS = {
                                                         "giratoire de l'oeuf, passerelle du Houx, "
                                                         "poste de secours Dunlop, virage V4, "
                                                         "batiment Welcome Center)"},
+            "occupation": {"type": "string", "description": "espace dont on veut l'occupation "
+                                                             "(reservations Momentus), TEL QUE DIT : "
+                                                             "Gardens, PEC, salle Hunaudieres, Welcome"},
+            "quand": {"type": "string", "description": "avec occupation seulement : moment TEL QUEL "
+                                                       "(aujourd'hui, demain, vendredi 13, ce week-end, "
+                                                       "cette semaine, 18/12). Omettre = aujourd'hui"},
         }},
     },
     "cockpit_situation": {
@@ -904,11 +914,25 @@ OUTILS_MAIN_COURANTE = {"cockpit_main_courante", "cockpit_main_courante_fiches",
                         "cockpit_precedents"}
 
 
+# Parametres reserves au canal Cockpit (chat des operateurs) : retires du
+# manifeste de la vue complete sans jeton (WhatsApp), et refuses par l'outil.
+PARAMS_CANAL_COCKPIT = {"cockpit_lieux": ("occupation", "quand")}
+PHRASE_OCCUPATION = re.compile(r"OCCUPATION D'UN ESPACE.*?<< libre >> = aucune reservation Momentus\. ")
+
+
+def _definition(name, t, sans_main_courante):
+    params, desc = t["parameters"], t["description"]
+    retires = PARAMS_CANAL_COCKPIT.get(name) if sans_main_courante else None
+    if retires:
+        params = dict(params, properties={k: v for k, v in params.get("properties", {}).items()
+                                          if k not in retires})
+        desc = PHRASE_OCCUPATION.sub("", desc)
+    return {"type": "function", "function": {"name": name, "description": desc, "parameters": params}}
+
+
 def manifest(sans_main_courante=False):
     """Definitions au format tool-calling OpenAI/Ollama."""
-    return [{"type": "function",
-             "function": {"name": name, "description": t["description"],
-                          "parameters": t["parameters"]}}
+    return [_definition(name, t, sans_main_courante)
             for name, t in TOOLS.items() if not t.get("masque")
             and not (sans_main_courante and name in OUTILS_MAIN_COURANTE)]
 

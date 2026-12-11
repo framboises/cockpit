@@ -43,6 +43,15 @@ LIBELLE_FAMILLE = {"voisins": "événements voisins", "momentus": "réservations
                    "ouvertures": "ouvertures et fermetures"}
 
 
+def _personnes(v):
+    """Effectif en entier strictement positif, sinon None."""
+    try:
+        n = int(float(v))
+    except (TypeError, ValueError):
+        return None
+    return n if n > 0 else None
+
+
 def _norm(s):
     import unicodedata
     s = unicodedata.normalize("NFKD", str(s or "")).encode("ascii", "ignore").decode("ascii")
@@ -87,6 +96,21 @@ def _jour_cite(n, p):
             return d if d >= m0 - timedelta(days=60) else d.replace(year=d.year + 1)
         except ValueError:
             return None
+    # << vendredi 13 >> : le numero du jour prime (prochain 13, ce mois-ci ou
+    # le suivant) ; le jour de la semaine est verifie par alerte_jour. Pas
+    # << samedi 6 h >> (une heure).
+    m = re.search(r"\b(?:%s) (\d{1,2})\b(?! ?(?:h|heure|heures)\b)" % "|".join(JOURS), n)
+    if m and 1 <= int(m.group(1)) <= 31:
+        an, mois = m0.year, m0.month
+        for _ in range(13):
+            try:
+                d = m0.replace(year=an, month=mois, day=int(m.group(1)))
+                if d >= m0:
+                    return d
+            except ValueError:
+                pass
+            an, mois = (an + 1, 1) if mois == 12 else (an, mois + 1)
+        return None
     for i, j in enumerate(JOURS):
         if re.search(r"\b%s\b" % j, n):
             ecart = (i - p.weekday()) % 7
@@ -96,8 +120,32 @@ def _jour_cite(n, p):
     return None
 
 
+def alerte_jour(raw, jour):
+    """Avertissement si le jour de la semaine cite ne tombe pas a la date
+    retenue (<< vendredi 13 >> quand le 13 est un dimanche), sinon "". La
+    date retenue est celle du numero : on ne choisit pas a la place de
+    l'operateur, on le dit."""
+    if jour is None:
+        return ""
+    n = _norm(raw)
+    cites = [j for j in JOURS if re.search(r"\b%s\b" % j, n)]
+    if len(cites) != 1 or not re.search(r"\d", n) or JOURS[jour.weekday()] == cites[0]:
+        return ""
+    return "attention : le %s est un %s, pas un %s" % (
+        jour.strftime("%d/%m"), JOURS[jour.weekday()], cites[0])
+
+
 def fenetre(raw, now):
-    """(debut, fin, libelle) en heure de Paris, ou None si rien n'est compris."""
+    """(debut, fin, libelle) en heure de Paris, ou None si rien n'est compris.
+    Le libelle porte l'avertissement d'alerte_jour s'il y a lieu."""
+    f = _fenetre(raw, now)
+    if f is None:
+        return None
+    a = alerte_jour(raw, f[0] if re.search(r"\d", _norm(raw)) else None)
+    return (f[0], f[1], "%s (%s)" % (f[2], a)) if a else f
+
+
+def _fenetre(raw, now):
     p = now.astimezone(TZ_PARIS)
     n = _norm(raw)
     if not n:
@@ -211,6 +259,7 @@ def _vignettes(doc, debut, fin):
                 "department": str(it.get("department") or "").strip(),
                 "famille": _famille(it),
                 "option": it.get("momentus_status") == "option" or "| option |" in rem,
+                "personnes": _personnes(it.get("momentus_personnes")) if it.get("origin") == "momentus" else None,
                 "remarque": rem if it.get("origin") == "parametrage" else "",
                 "_vid": it.get("voisins_id"), "_role": it.get("voisins_role"),
                 "_t": s.timestamp(),
@@ -242,6 +291,9 @@ def _regrouper_momentus(vs):
             g["fin"] = v["fin"]
         g["en_cours"] = g["en_cours"] or v["en_cours"]
         g["option"] = g["option"] and v["option"]
+        # Le plus grand effectif du jour, jamais la somme (meme equipe, autre salle)
+        if v.get("personnes") and v["personnes"] > (g.get("personnes") or 0):
+            g["personnes"] = v["personnes"]
         g["_t"] = min(g["_t"], v["_t"])
     for g in groupes.values():
         l = g.pop("_lieux")
@@ -372,6 +424,8 @@ def _ligne(v, plusieurs_ev):
         s += ", " + v["place"]
     if v["famille"] == "momentus" and v["department"] and not v.get("_masque"):
         s += " (%s)" % v["department"]
+    if v["famille"] == "momentus" and v.get("personnes"):
+        s += ", %d pers." % v["personnes"]
     if v["option"]:
         s += " [option, non confirmé]"
     if v["en_cours"]:
@@ -562,6 +616,6 @@ def t_agenda(db, args, ctx, now=None):
         resume = resume[: RESUME_MAX - 40].rsplit("\n", 1)[0] + "\n[liste coupée]"
     return {"disponible": True, "vue": "recherche" if recherche else "fenetre", "resolu": resolu,
             "vignettes": [{k: v.get(k) for k in ("date", "debut", "fin", "journee", "en_cours", "activity",
-                                                  "place", "famille", "option", "evenement")}
+                                                  "place", "famille", "option", "personnes", "evenement")}
                           for v in vs[:LISTE_MAX]],
             "resume": resume}
