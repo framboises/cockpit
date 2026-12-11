@@ -718,7 +718,9 @@ def _analyse_musee(db, args, p, now):
                 du = au - timedelta(days=6)
         if du > au:
             du, au = au, du
-        dates = [du + timedelta(days=i) for i in range((au - du).days + 1)][-400:]
+        if (au - du).days > 399:          # borne AVANT de construire la liste
+            du = au - timedelta(days=399)
+        dates = [du + timedelta(days=i) for i in range((au - du).days + 1)]
     ref_annee = dates[-1].year
     autres, n_ed = _annees(args, ref_annee)
     annees = [ref_annee] + [y for y in autres if y != ref_annee]
