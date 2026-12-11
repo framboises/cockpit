@@ -905,12 +905,28 @@ TOOLS = {
                        "similaires, precedents, d'habitude ca se passe comment, l'an dernier >>. "
                        "Ce n'est PAS la conduite a tenir (cockpit_reference) ni la main courante de "
                        "l'edition en cours (cockpit_main_courante). situation = les mots de "
-                       "l'operateur. Recopier resume tel quel, n'en tirer aucune consigne.",
+                       "l'operateur. Filtres possibles : annee, categorie, lieu, moyen ; avec un "
+                       "filtre, situation peut rester vide (ex. << combien de cas CMS aux 24H camions "
+                       "2025 >> : moyen=CMS, evenement=24H CAMIONS, annee=2025) et Cockpit compte toutes "
+                       "les fiches du filtre, par edition, avec duree et delais. "
+                       "Recopier resume tel quel, n'en tirer aucune consigne.",
         "parameters": {"type": "object", "properties": {
-            "situation": {"type": "string", "description": "la situation a rapprocher, MOT POUR MOT"},
+            "situation": {"type": "string", "description": "la situation a rapprocher, MOT POUR MOT ; "
+                                                           "peut rester vide si un filtre est donne"},
             "evenement": {"type": "string", "description": "seulement si l'operateur limite a un "
                                                            "evenement (24H, Le Mans Classic, GPF...)"},
-        }, "required": ["situation"]},
+            "annee": {"type": "string", "description": "seulement si l'operateur limite a une ou des "
+                                                       "annees, ses mots TELS QUELS : 2025, 2023 et 2024, "
+                                                       "l'an dernier"},
+            "categorie": {"type": "string", "description": "seulement si l'operateur cite une categorie, "
+                                                           "son mot TEL QUEL : secours, secu, surete, "
+                                                           "technique, flux, information, fourriere"},
+            "lieu": {"type": "string", "description": "seulement si l'operateur cite un lieu, ses mots "
+                                                      "TELS QUELS : tribune 13, porte nord, village"},
+            "moyen": {"type": "string", "description": "seulement si l'operateur cite un moyen engage, "
+                                                       "ses mots TELS QUELS : CMS, pompiers, police, "
+                                                       "cynophile, patrouille, fourriere"},
+        }, "required": []},
     },
     # Remplace par cockpit_reference (identification par Cockpit) ; garde
     # executable pour un wrapper qui l'appellerait encore.
