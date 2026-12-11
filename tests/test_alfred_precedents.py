@@ -310,3 +310,11 @@ def test_aucun_cas_filtre_rend_donnees(monkeypatch):
     r, _ = _run([_fiche(1, "Malaise", ["CMS"], year=2024)], monkeypatch, situation="", annee="2023 et 2025")
     assert r["vue"] == "aucun" and "années 2023 et 2025" in r["resume"] and "Ne pas en inventer" in r["resume"]
     assert r["donnees"]["trouves"] == 0 and r["donnees"]["filtres"]["annee"] == [2023, 2025]
+
+
+def test_masquer_nom_devant_une_fonction():
+    import alfred_precedents as P
+    assert 'Lottier' not in P.masquer('Lottier Agent cyno sur place')
+    assert 'Lottier' not in P.masquer('M. Jean Lottier Agent cyno')
+    assert P.masquer('Police Agent present') == 'Police Agent present'
+

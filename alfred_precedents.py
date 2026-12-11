@@ -146,11 +146,21 @@ _SIGLES = {"CMS", "CMP", "SERI", "PCA", "PCO", "PCS", "ACO", "BPS", "PDA", "NORD
            "TERANGA", "PROGUARD", "SKIDATA", "WC", "CIK", "LMC", "GPF", "IAME", "FIA", "DSE", "RD", "PS"}
 
 
+_RX_SUITE_NOM = re.compile(r"(?<=\[nom\] )([A-ZÀ-Ý][a-zà-ÿ'-]{2,}|[A-ZÀ-Ý]{3,})\b")
+_RX_AVANT_FONCTION = re.compile(r"\b([A-ZÀ-Ý][a-zà-ÿ'-]{2,}|[A-ZÀ-Ý]{3,})(\s+(?:[Aa]gent|[Cc]hef|[Rr]esponsable|"
+                                r"[Ss]uperviseur|[Oo]p[ée]rateur|[Cc]oordinateur|[Rr][ée]gulateur)\b)")
+
+
 def masquer(texte):
     import alfred_main_courante as AM
     t = _RX_CIVILITE.sub("[nom]", AM.masquer(texte))
     t = _RX_PRENOM_NOM.sub(_prenom_nom, t)
     t = _RX_INITIALE.sub("[nom]", t)
+    # << [nom] Lottier Agent cyno >> : le mot qui suit un nom masque, et un nom
+    # devant une fonction (Agent, Chef, Responsable...), sont des noms
+    t = _RX_SUITE_NOM.sub(lambda m: m.group(0) if m.group(1) in _PAS_UN_NOM else "[nom]", t)
+    t = _RX_AVANT_FONCTION.sub(lambda m: m.group(0) if m.group(1) in _PAS_UN_NOM
+                               else "[nom]" + m.group(2), t)
     t = _RX_PRENOM_AGE.sub(lambda m: m.group(0) if m.group(0) in _PAS_UN_NOM else "[prénom]", t)
     return _RX_APRES.sub(lambda m: m.group(0) if m.group(3) in _PAS_UN_NOM
                          else m.group(1) + m.group(2) + "[nom]", t)

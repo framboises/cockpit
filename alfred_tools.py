@@ -715,7 +715,13 @@ TOOLS = {
                        "urgences en cours, ce qui s'est passe (cette nuit, depuis 2 h, hier : "
                        "TOUJOURS passer `periode`), ce qui est en cours, << y a-t-il quelque chose "
                        "sur X >> (`texte`). Passer `evenement` des que l'operateur en cite un (les "
-                       "24h camions). Un numero de fiche cite va dans `fiche`. Recopier le champ "
+                       "24h camions). Un numero de fiche cite va dans `fiche`. Pour COMPTER : "
+                       "`regrouper_par` (<< combien de secours par tribune cette nuit >> : categorie "
+                       "secours, regrouper_par tribune, periode cette nuit), `moyen` (<< combien de "
+                       "prises en charge CMS aux 24h camions >> : evenement, moyen CMS, statut toutes), "
+                       "`lieu`. << Plus ou moins qu'hier ? >>, << que l'an dernier ? >> : `comparer_avec`. "
+                       "Tous les comptes, ecarts et pourcentages sont deja calcules dans resume et "
+                       "donnees : ne jamais refaire un calcul. Recopier le champ "
                        "resume sans le reformuler ni le completer ; pour un resume court (<< resume "
                        "la nuit >>), recopier le champ synthese (3 lignes) ; ne jamais inventer de fiche. "
                        "Ne cree ni ne modifie aucune fiche.",
@@ -729,6 +735,18 @@ TOOLS = {
                                                           "implique"},
             "texte": {"type": "string", "description": "mot cherche (lieu, objet, nom de porte...)"},
             "statut": {"type": "string", "description": "en cours (defaut), closes, toutes"},
+            "lieu": {"type": "string", "description": "lieu dit par l'operateur TEL QUEL : tribune 13, "
+                                                      "porte nord, T34, village, houx"},
+            "moyen": {"type": "string", "description": "moyen engage dit par l'operateur TEL QUEL : CMS, "
+                                                       "pompiers, SDIS, police, gendarmerie, forces de "
+                                                       "l'ordre, cynophile, patrouille, fourriere, "
+                                                       "ambulance, SAMU"},
+            "regrouper_par": {"type": "string", "description": "categorie, lieu, secteur, heure, urgence, "
+                                                               "moyen ; ou le mot de l'operateur (par "
+                                                               "tribune, par porte)"},
+            "tri": {"type": "string", "description": "recentes, anciennes, urgence"},
+            "limite": {"type": "integer", "description": "nombre de fiches a lister, 1 a 25, defaut 12"},
+            "comparer_avec": {"type": "string", "description": "hier, edition precedente (l'an dernier)"},
             "evenement": {"type": "string", "description": "seulement si l'operateur le cite"},
             "annee": {"type": "string"},
         }},
