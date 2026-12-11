@@ -327,7 +327,12 @@ def t_main_courante_fiche(db, args, ctx):
 
 
 def t_trafic(db, args, ctx):
-    """Verdict global et axes, meme calcul que le mur circulation et la montre."""
+    """Verdict global et axes, meme calcul que le mur circulation et la montre.
+    Axe, type d'alerte ou evolution : alfred_trafic."""
+    args = args or {}
+    import alfred_trafic
+    if alfred_trafic.concerne(args):
+        return alfred_trafic.t_trafic_filtre(db, args, ctx)
     try:
         import watch_pages
         b = watch_pages.build_trafic(db)
@@ -859,9 +864,27 @@ TOOLS = {
     "cockpit_trafic": {
         "fn": t_trafic,
         "capacite": "le trafic routier autour du site (Waze) : verdict, accidents, temps par axe",
-        "description": "Etat du trafic routier (Waze) : verdict global identique au mur "
-                       "circulation, accidents en zone, temps et retard par axe.",
-        "parameters": {"type": "object", "properties": {}},
+        "description": "Etat du trafic routier (Waze). SANS parametre : verdict global identique au "
+                       "mur circulation, accidents en zone, temps et retard par axe. axe pour une route "
+                       "ou un axe tel que dit (<< sur la D338 >>, << la rocade >>, << l'A11 >>) ; type "
+                       "pour un seul type d'alerte (<< y a-t-il des accidents >> = type accidents, sans "
+                       "axe = rayon de 3,5 km du circuit) ; evolution pour la tendance depuis N heures "
+                       "(<< ca se degage ? >>, << ca empire depuis 2 h ? >>) : longueur des bouchons, "
+                       "retard cumule et alertes, sens s'ameliore, se degrade, stable ou contraste, "
+                       "seuils dits. Les trois se combinent. Recopier le champ resume sans le reformuler.",
+        "parameters": {"type": "object", "properties": {
+            "axe": {"type": "string", "description": "route ou axe tel que dit par l'operateur (A11, A28, "
+                                                     "D323, D338, rocade, route de Tours, Hunaudieres, "
+                                                     "Mulsanne, Chemin aux Boeufs) : seulement les alertes, "
+                                                     "bouchons et itineraires de cet axe"},
+            "type": {"type": "string", "enum": ["accidents", "bouchons", "fermetures", "travaux", "dangers"],
+                     "description": "un seul type d'alerte Waze : accidents (y a-t-il des accidents), "
+                                    "bouchons, fermetures (routes fermees), travaux, dangers (vehicule "
+                                    "arrete, objet, animal, meteo)"},
+            "evolution": {"type": "integer", "description": "nombre d'heures, 1 a 12, 2 par defaut : comment "
+                                                           "le trafic evolue depuis N heures (ca se degage, "
+                                                           "ca empire, ca s'arrange)"},
+        }},
     },
     "cockpit_meteo": {
         "fn": t_meteo_ou_vent,
