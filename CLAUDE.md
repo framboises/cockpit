@@ -83,6 +83,8 @@ Pas de tests automatisés ni de linter configurés.
 | `ALFRED_DM_REFUSAL_COOLDOWN` | Délai min entre deux refus DM au même contact (s) | `3600` |
 | `ALFRED_TOOLS_SECRET` | Secret HMAC des appels VM → Cockpit (`/api/alfred-tools/*`) et du jeton de portée du chat. Distinct d'`ALFRED_ASK_SECRET` | — (vide : outils refusés, chat sans portée) |
 | `ALFRED_TOOLS_UNSCOPED_SECRET` | Secret HMAC DISTINCT donnant la vue PC Org complète aux outils sans jeton de portée (chemin WhatsApp du wrapper). Ignoré s'il est égal à `ALFRED_TOOLS_SECRET` | — (vide : tout appel sans portée refusé) |
+| `ALFRED_ANNUAIRE_GROUPES` | Groupes Cockpit (noms, virgules) ayant droit a l'outil Alfred `cockpit_annuaire` en plus des comptes du domaine et des super_admin (`alfred_annuaire.py`). Ajouter ici le groupe des operateurs video | `PCORG,ENCADREMENT PCORG` |
+| `ALFRED_ANNUAIRE_RATE_10MIN` | Recherches annuaire max par operateur sur 10 min | `20` |
 | `ALFRED_CHAT_CONTEXT_MODE` | Contexte du chat vers le wrapper : `prefix` (ligne en tête du message), `field` (`channel` + `context`), `both` | `prefix` |
 | `ALFRED_CHAT_TIMEOUT` | Attente de la réponse du wrapper pour le chat (s), au-delà de son global de 180 s | `190` |
 | `ALFRED_CHAT_MAX_CONCURRENT` | Appels simultanés du chat vers la VM | `2` |

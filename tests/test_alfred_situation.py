@@ -106,8 +106,10 @@ def test_manifeste_neuf_outils():
     noms = [t["function"]["name"] for t in AT.manifest()]
     assert "cockpit_alertes" not in noms and "cockpit_evenement" not in noms
     assert "cockpit_alertes" in AT.TOOLS and "cockpit_evenement" in AT.TOOLS     # encore executables
-    # 10 depuis cockpit_frequentation_analyse (11/12/2026, valide avec le wrapper)
-    assert len(noms) == 10
+    # 10 depuis cockpit_frequentation_analyse (11/12/2026, valide avec le wrapper),
+    # 11 avec cockpit_annuaire (12/12/2026), absent de la vue sans jeton
+    assert len(noms) == 11
+    assert "cockpit_annuaire" not in [t["function"]["name"] for t in AT.manifest(sans_main_courante=True)]
     sit = next(t for t in AT.manifest() if t["function"]["name"] == "cockpit_situation")
     enum = sit["function"]["parameters"]["properties"]["sujet"]["enum"]
     assert enum[:2] == ["alertes", "evenement"] and set(enum) <= set(S.SUJETS)

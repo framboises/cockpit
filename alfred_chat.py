@@ -216,15 +216,18 @@ def _unb64(s):
     return base64.urlsafe_b64decode(s + "=" * (-len(s) % 4))
 
 
-def make_scope(email, event, year, cat_query, alert_slugs, now=None, mc_tout=False):
+def make_scope(email, event, year, cat_query, alert_slugs, now=None, mc_tout=False, annuaire=False):
     """mc_tout : main courante de tout le PC (epreuve + SAISON, PCO et PCS),
-    reserve aux admins ; sinon la regle de l'ecran pour l'evenement choisi."""
+    reserve aux admins ; sinon la regle de l'ecran pour l'evenement choisi.
+    annuaire : droit a l'outil cockpit_annuaire (alfred_annuaire.droit_annuaire)."""
     if not TOOLS_SECRET:
         return None
     d = {"e": email, "ev": event, "yr": year, "c": cat_query,
          "a": alert_slugs, "x": int((now or time.time()) + SCOPE_TTL_S)}
     if mc_tout:
         d["mt"] = 1
+    if annuaire:
+        d["an"] = 1
     body = json.dumps(d, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
     sig = hmac.new(TOOLS_SECRET.encode("utf-8"), body, hashlib.sha256).hexdigest()
     return _b64(body) + "." + sig
@@ -250,7 +253,8 @@ def read_scope(token, now=None):
         return None
     return {"email": d.get("e"), "event": d.get("ev"), "year": d.get("yr"),
             "cat_query": d.get("c"), "alert_slugs": d.get("a"),
-            "mc_tout": bool(d.get("mt")), "admin": bool(d.get("mt"))}
+            "mc_tout": bool(d.get("mt")), "admin": bool(d.get("mt")),
+            "annuaire": bool(d.get("an"))}
 
 
 def _scope_for(payload, event, year):
@@ -268,8 +272,13 @@ def _scope_for(payload, event, year):
         slugs = _get_user_alert_slugs(payload)
     except Exception:
         slugs = []
+    try:
+        import alfred_annuaire
+        annuaire = alfred_annuaire.droit_annuaire(_db(), payload.get("email"))
+    except Exception:
+        annuaire = False
     return make_scope((payload.get("email") or "").lower(), event, year, cat_q, slugs,
-                      mc_tout=admin)
+                      mc_tout=admin, annuaire=annuaire)
 
 
 # ---------------------------------------------------------------------------
@@ -958,6 +967,9 @@ def tools_call():
         if name in alfred_tools.OUTILS_MAIN_COURANTE:
             return jsonify({"ok": False, "error": "hors_canal",
                             "message": "La main courante n'est pas consultable sur ce canal."}), 403
+        if name in alfred_tools.OUTILS_CANAL_COCKPIT:
+            return jsonify({"ok": False, "error": "hors_canal",
+                            "message": "L'annuaire n'est pas consultable sur ce canal."}), 403
         ctx = {"sans_main_courante": True}
     else:
         return jsonify({"ok": False, "error": "scope_requis"}), 403

@@ -597,6 +597,11 @@ def t_precedents(db, args, ctx):
     return alfred_precedents.t_precedents(db, args, ctx)
 
 
+def t_annuaire(db, args, ctx):
+    import alfred_annuaire
+    return alfred_annuaire.t_annuaire(db, args, ctx)
+
+
 TOOLS = {
     "cockpit_frequentation": {
         "fn": t_frequentation,
@@ -1060,6 +1065,18 @@ TOOLS = {
                                                        "cynophile, patrouille, fourriere"},
         }, "required": []},
     },
+    "cockpit_annuaire": {
+        "fn": t_annuaire,
+        "capacite": "la fonction, la direction et le service d'une personne de l'ACO nommée par son prénom et son nom",
+        "description": "Annuaire : << qui est Prenom Nom ? >>. Rend la fonction, la direction et le service "
+                       "d'UNE personne nommee par son prenom ET son nom. Jamais d'email, de telephone, de "
+                       "responsable ni d'equipe ; pas de recherche par service, fonction ou liste (refusee). "
+                       "Reserve aux salaries ACO et aux operateurs PC Organisation et video. "
+                       "Recopier le champ resume sans le reformuler.",
+        "parameters": {"type": "object", "properties": {
+            "personne": {"type": "string", "description": "prenom et nom de la personne, ex. << Marie Dupont >>"},
+        }, "required": ["personne"]},
+    },
     # Remplace par cockpit_reference (identification par Cockpit) ; garde
     # executable pour un wrapper qui l'appellerait encore.
     "cockpit_wiki_procedures": {
@@ -1088,6 +1105,8 @@ TOOLS = {
 OUTILS_MAIN_COURANTE = {"cockpit_main_courante", "cockpit_main_courante_fiches",
                         "cockpit_main_courante_fiche", "cockpit_main_courante_compteurs",
                         "cockpit_precedents"}
+# Outils reserves au chat Cockpit (jeton de portee) : jamais dans la vue sans jeton.
+OUTILS_CANAL_COCKPIT = OUTILS_MAIN_COURANTE | {"cockpit_annuaire"}
 
 
 # Parametres reserves au canal Cockpit (chat des operateurs) : retires du
@@ -1110,7 +1129,7 @@ def manifest(sans_main_courante=False):
     """Definitions au format tool-calling OpenAI/Ollama."""
     return [_definition(name, t, sans_main_courante)
             for name, t in TOOLS.items() if not t.get("masque")
-            and not (sans_main_courante and name in OUTILS_MAIN_COURANTE)]
+            and not (sans_main_courante and name in OUTILS_CANAL_COCKPIT)]
 
 
 def presentation():
