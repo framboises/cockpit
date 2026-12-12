@@ -574,6 +574,9 @@ def chat_state():
         "busy": any(m.get("status") in ("queued", "running") for m in msgs),
         "user": {"name": name},
         "health": health(),
+        # Heure du serveur : la page en deduit l'ecart d'horloge pour le
+        # compteur de reflexion (horloge serveur non synchronisee constatee).
+        "now": _iso(_now()),
     })
 
 
@@ -637,7 +640,8 @@ def chat_ask():
     threading.Thread(target=_run_ask, args=(asst_msg["_id"], s["_id"], ctx, is_new, scope),
                      daemon=True, name="alfred-chat-" + asst_msg["_id"][:8]).start()
     return jsonify({"ok": True, "session_id": s["_id"],
-                    "user_message": _pub(user_msg), "assistant_message": _pub(asst_msg)})
+                    "user_message": _pub(user_msg), "assistant_message": _pub(asst_msg),
+                    "now": _iso(_now())})
 
 
 @alfred_chat_bp.route("/api/alfred-chat/message/<mid>", methods=["GET"])

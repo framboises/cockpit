@@ -44,7 +44,7 @@
 
   var state = {
     open: false, large: false, view: "chat", // chat | history | archive
-    messages: [], sessionId: null, busy: false, pendingId: null,
+    messages: [], sessionId: null, busy: false, pendingId: null, starts: {}, skew: 0,
     pollTimer: null, healthTimer: null, tickTimer: null, health: null,
     unread: 0, loaded: false, archive: null
   };
@@ -518,6 +518,21 @@
     return w;
   }
 
+  // Debut d'attente d'une reponse, en heure du navigateur. created_at vient
+  // de l'horloge du serveur, qui peut avancer : sans correction, le debut
+  // tombe dans le futur et le compteur reste a 0 s. On prefere l'heure
+  // d'envoi notee par la page, sinon created_at corrige de l'ecart mesure.
+  function noteSkew(now) {
+    var t = Date.parse(now || "");
+    if (t) state.skew = t - Date.now();
+  }
+  function startedAt(m) {
+    if (state.starts[m.id]) return state.starts[m.id];
+    var t = Date.parse(m.created_at || "");
+    if (!t) return Date.now();
+    return Math.min(t - (state.skew || 0), Date.now());
+  }
+
   function typingLabel(started) {
     var s = Math.max(0, Math.round((Date.now() - started) / 1000));
     var txt = s < 4 ? "Alfred reflechit" : s < 20 ? "Alfred consulte Cockpit" : s < 45 ? "Analyse en cours, un instant" : "C'est un peu long, Alfred travaille encore";
@@ -537,7 +552,7 @@
     var row = el("div", "ac-row " + (isUser ? "is-user" : "is-bot") + (isErr ? " is-error" : ""));
     row.setAttribute("data-id", m.id);
     if (!isUser) {
-      var started = Date.parse(m.created_at) || Date.now();
+      var started = startedAt(m);
       var av = avatar(pending ? typingPose(started) : isErr ? "stop"
         : m.rating === 1 ? "pouce" : m.rating === -1 ? "salut" : "neutre", "is-sm");
       if (pending) av.setAttribute("data-started", String(started));
@@ -549,8 +564,8 @@
       var t = el("div", "ac-typing");
       var d = el("span", "ac-dots");
       d.appendChild(el("span")); d.appendChild(el("span")); d.appendChild(el("span"));
-      var lbl = el("span", "ac-typing-label", typingLabel(Date.parse(m.created_at) || Date.now()));
-      lbl.setAttribute("data-started", String(Date.parse(m.created_at) || Date.now()));
+      var lbl = el("span", "ac-typing-label", typingLabel(started));
+      lbl.setAttribute("data-started", String(started));
       t.appendChild(d); t.appendChild(lbl);
       bubble.appendChild(t);
     } else if (isErr) {
@@ -717,6 +732,7 @@
       state.loaded = true;
       state.sessionId = j.session_id;
       state.messages = j.messages || [];
+      noteSkew(j.now);
       applyHealth(j.health);
       var pend = pendingMessage();
       state.busy = !!pend;
@@ -748,6 +764,8 @@
     input.value = ""; autosize();
     var tmp = { id: "tmp-u", role: "user", content: text, status: "done", created_at: new Date().toISOString() };
     var tmpA = { id: "tmp-a", role: "assistant", content: "", status: "queued", created_at: new Date().toISOString() };
+    var t0 = Date.now();
+    state.starts["tmp-a"] = t0;
     state.messages.push(tmp, tmpA);
     render();
     scrollBottom(true);
@@ -766,6 +784,8 @@
         return;
       }
       state.sessionId = j.session_id;
+      noteSkew(j.now);
+      state.starts[j.assistant_message.id] = t0;
       state.messages.push(j.user_message, j.assistant_message);
       render();
       startPolling(j.assistant_message.id);
