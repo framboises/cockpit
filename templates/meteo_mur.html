@@ -590,8 +590,9 @@
     if (v.echeance) {
       vider(ech);
       var s = document.createElement("small");
-      // Pendant la pluie, l'heure affichee est celle de la FIN prevue.
-      s.textContent = v.titre === "PLUIE EN COURS" ? "FIN" : "ÉCHÉANCE";
+      // Pendant la pluie, l'heure affichee est celle de la FIN prevue. Le titre
+      // porte l'intensite (« PLUIE MODEREE EN COURS ») depuis titan_shared du 12/12.
+      s.textContent = /EN COURS$/.test(v.titre || "") ? "FIN" : "ÉCHÉANCE";
       ech.appendChild(s);
       ech.appendChild(document.createTextNode(String(v.echeance).slice(0, 5)));
       ech.style.color = couleur;

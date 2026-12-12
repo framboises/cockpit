@@ -672,11 +672,15 @@ def _piaf(db, maintenant):
 
     if p.get("en_cours"):
         fin = (" jusqu'à %s" % _a(p["fin_a"])) if p.get("fin_a") else ""
-        return "radar (PIAF, mur météo, le plus précis sur 2 h) : il pleut maintenant%s" % fin
+        libelle = (" (%s)" % p["intensite_libelle"]) if p.get("intensite_libelle") else ""
+        return "radar (PIAF, mur météo, le plus précis sur 2 h) : il pleut maintenant sur le circuit%s%s" % (
+            libelle, fin)
     if not p.get("horizon_min"):
         return None   # run PIAF sans echeance a venir : perime, on se tait
     if p.get("attendue") and p.get("a"):
-        return "radar (PIAF, mur météo, le plus précis sur 2 h) : pluie attendue à %s" % _a(p["a"])
+        libelle = (" (%s)" % p["intensite_libelle"]) if p.get("intensite_libelle") else ""
+        return "radar (PIAF, mur météo, le plus précis sur 2 h) : pluie attendue sur le circuit à %s%s" % (
+            _a(p["a"]), libelle)
     return "radar (PIAF, mur météo) : pas de pluie dans les %d prochaines minutes" % p["horizon_min"]
 
 

@@ -392,7 +392,11 @@ def t_meteo(db, args, ctx):
                    "rafale_kmh": act.get("vent_rafale_kmh")},
         "pluie": ({"attendue": True, "en_cours": bool(pluie.get("en_cours")),
                    "dans_min": pluie.get("dans_min"), "pic_mmh": pluie.get("pic_mmh"),
-                   "intensite_mmh": pluie.get("intensite_mmh"), "fin_a": pluie.get("fin_a")}
+                   "intensite_mmh": pluie.get("intensite_mmh"), "fin_a": pluie.get("fin_a"),
+                   # Sur la zone du circuit (titan_shared, 12/12) : « pluie moderee »…
+                   "intensite_libelle": pluie.get("intensite_libelle"),
+                   "part_zone_pct": pluie.get("part_zone_pct"),
+                   "pic_libelle": pluie.get("pic_libelle")}
                   if pluie.get("attendue") else {"attendue": False}),
         "vigilance_meteo_france": vig.get("couleur_jour"),
         "consignes": [{"niveau": c.get("niveau"), "texte": c.get("texte")}

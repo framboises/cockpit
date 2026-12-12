@@ -259,8 +259,10 @@ def _ligne_meteo(me):
     pl = me.get("pluie") or {}
     if pl.get("en_cours"):
         fin = str(pl.get("fin_a") or "")[11:16]
-        s += " Pluie en cours%s, %s." % (
-            " (%s mm/h au radar)" % _nombre(round(pl["intensite_mmh"], 1)) if pl.get("intensite_mmh") is not None else "",
+        libelle = pl.get("intensite_libelle")
+        s += " %s en cours%s, %s." % (
+            libelle.capitalize() if libelle else "Pluie",
+            " (%s mm/h sur le circuit)" % _nombre(round(pl["intensite_mmh"], 1)) if pl.get("intensite_mmh") is not None else "",
             "fin prévue vers %s" % fin if fin else "pas de fin prévue sur l'horizon PIAF")
     elif pl.get("attendue"):
         s += " Pluie attendue dans %s min%s." % (pl.get("dans_min"), " (jusqu'à %s mm/h)" % _nombre(round(
