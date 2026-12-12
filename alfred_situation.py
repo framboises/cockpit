@@ -80,6 +80,17 @@ def _nombre(x):
     return ("%.1f" % x).replace(".", ",").replace(",0", "") if isinstance(x, float) else str(x)
 
 
+def _duree(minutes):
+    """154 -> « 2 h 34 », 20 -> « 20 min » (même écriture que le verdict du mur, titan_shared)."""
+    if not isinstance(minutes, (int, float)):
+        return "%s min" % minutes
+    minutes = int(minutes)
+    if minutes < 60:
+        return "%d min" % minutes
+    heures, reste = divmod(minutes, 60)
+    return "%d h %02d" % (heures, reste) if reste else "%d h" % heures
+
+
 # ---------------------------------------------------------------------------
 # Alertes
 # ---------------------------------------------------------------------------
@@ -265,7 +276,7 @@ def _ligne_meteo(me):
             " (%s mm/h sur le circuit)" % _nombre(round(pl["intensite_mmh"], 1)) if pl.get("intensite_mmh") is not None else "",
             "fin prévue vers %s" % fin if fin else "pas de fin prévue sur l'horizon PIAF")
     elif pl.get("attendue"):
-        s += " Pluie attendue dans %s min%s." % (pl.get("dans_min"), " (jusqu'à %s mm/h)" % _nombre(round(
+        s += " Pluie attendue dans %s%s." % (_duree(pl.get("dans_min")), " (jusqu'à %s mm/h)" % _nombre(round(
             pl["pic_mmh"], 1)) if pl.get("pic_mmh") is not None else "")
     vig = []
     for c in me.get("contraintes") or []:

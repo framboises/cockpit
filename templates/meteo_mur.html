@@ -129,6 +129,24 @@
   }
   .verdict-echeance small{display:block; font-size:var(--t-libelle); color:var(--muted);
     font-weight:700; letter-spacing:0.09em; margin-bottom:0.4vh}
+  /* Intensite de la pluie sur le circuit : jauge de cinq barres + le mot en
+     grand. De loin, on compte les barres avant de lire « MODÉRÉE ». */
+  .verdict-intensite{
+    flex:0 0 auto; display:flex; flex-direction:column; align-items:center; line-height:1;
+    padding:0.8vh 1.2vw; border-radius:0.8vw; border:0.125rem solid currentColor;
+  }
+  .verdict-intensite small{display:block; font-size:var(--t-libelle); color:var(--muted);
+    font-weight:700; letter-spacing:0.09em; margin-bottom:0.4vh}
+  .intensite-corps{display:flex; align-items:flex-end; gap:0.8vw}
+  .intensite-jauge{width:min(4.6vw, 7.6vh); height:min(4vw, 6.6vh)}
+  .intensite-mot{font-size:var(--t-grand); font-weight:900; white-space:nowrap}
+  .intensite-pic{font-size:var(--t-libelle); color:var(--muted); font-weight:800;
+    letter-spacing:0.08em; margin-top:0.5vh; white-space:nowrap}
+  /* Pendant la pluie, les gouttes du picto tombent : un mur fige et un mur
+     a jour se ressemblent, une animation lente dit que c'est maintenant. */
+  .goutte-anim{animation:tombe 1.2s linear infinite}
+  @keyframes tombe{0%{transform:translateY(-5px);opacity:0}25%{opacity:1}100%{transform:translateY(6px);opacity:0}}
+  @media (prefers-reduced-motion: reduce){.goutte-anim{animation:none}}
 
   /* --- Corps : conditions du moment + les quatre contraintes -------------- */
   .corps{
@@ -240,6 +258,7 @@
       <span class="verdict-titre une-ligne" id="verdict-titre">CHARGEMENT</span>
       <span class="verdict-detail une-ligne" id="verdict-detail"></span>
     </div>
+    <div class="verdict-intensite" id="verdict-intensite" hidden></div>
     <span class="verdict-echeance" id="verdict-echeance" hidden></span>
   </section>
 
@@ -422,6 +441,50 @@
   }
   function poser(hote, el) { vider(hote); hote.appendChild(el); }
 
+  // Intensite de la pluie sur le circuit (titan_shared.meteo.seuils,
+  // CLASSES_PLUIE_MMH) : un rang de 1 a 5, un mot, une teinte (celles de la
+  // palette radar, du bleu pale au violet).
+  var INTENSITES = {
+    fine:       { rang: 1, mot: "FINE",       couleur: "#bae6fd" },
+    faible:     { rang: 2, mot: "FAIBLE",     couleur: "#7dd3fc" },
+    moderee:    { rang: 3, mot: "MODÉRÉE",    couleur: "#38bdf8" },
+    forte:      { rang: 4, mot: "FORTE",      couleur: "#3b82f6" },
+    tres_forte: { rang: 5, mot: "TRÈS FORTE", couleur: "#a855f7" }
+  };
+  // « pluie tres forte » (pic_libelle) -> INTENSITES.tres_forte
+  function intensiteDuLibelle(libelle) {
+    return INTENSITES[String(libelle || "").replace(/^pluie /, "").replace(/ /g, "_")] || null;
+  }
+  function svgIc(contenu, classe, viewBox) {
+    var span = document.createElement("span");
+    span.innerHTML = '<svg class="ic ' + (classe || "") + '" viewBox="' + (viewBox || "0 0 64 64") +
+                     '" aria-hidden="true">' + contenu + '</svg>';
+    return span.firstChild;
+  }
+  // Nuage avec une a cinq gouttes selon le rang ; gouttes animees si `anime`.
+  // Seuls des nombres internes entrent dans la chaine (aucune donnee).
+  function pictoPluie(inten, anime) {
+    var xs = [[32], [26, 38], [22, 32, 42], [18, 28, 38, 48], [15, 23.5, 32, 40.5, 49]][inten.rang - 1];
+    var s = "";
+    xs.forEach(function (x, i) {
+      s += '<line x1="' + x + '" y1="46" x2="' + (x - 4) + '" y2="57"' +
+           (anime ? ' class="goutte-anim" style="animation-delay:' + (i * 0.24).toFixed(2) + 's"' : "") + '/>';
+    });
+    return nuage(inten.rang >= 4 ? "#64748b" : "#94a3b8", -8) +
+           '<g stroke="' + inten.couleur + '" stroke-width="' + (inten.rang >= 4 ? 5 : 4) +
+           '" stroke-linecap="round">' + s + '</g>';
+  }
+  // Cinq barres croissantes, remplies jusqu'au rang.
+  function jaugePluie(inten) {
+    var s = "", i, h;
+    for (i = 1; i <= 5; i++) {
+      h = 8 + i * 9;
+      s += '<rect x="' + ((i - 1) * 13 + 1) + '" y="' + (56 - h) + '" width="10" height="' + h + '" rx="2.5" fill="' +
+           (i <= inten.rang ? inten.couleur : "rgba(148,163,184,0.25)") + '"/>';
+    }
+    return s;
+  }
+
   // Lever / coucher du soleil (approximation a quelques minutes, largement
   // suffisante pour choisir entre soleil et lune).
   function soleilDuJour(date) {
@@ -573,15 +636,54 @@
     infosPied.vigilance = txt;
   }
 
-  function majVerdict(v) {
+  // L'intensite ne s'affiche que si le verdict PARLE de la pluie : une
+  // consigne de rafales passe devant la pluie, et sa bande reste la sienne.
+  function intensiteDuVerdict(v, pluie) {
+    if (!pluie || !pluie.attendue || !/^PLUIE/.test(v.titre || "")) return null;
+    return INTENSITES[pluie.intensite_classe] || null;
+  }
+
+  function majIntensite(inten, pluie) {
+    var boite = $("verdict-intensite");
+    if (!inten) { boite.hidden = true; return; }
+    vider(boite);
+    var s = document.createElement("small");
+    s.textContent = pluie.en_cours ? "INTENSITÉ" : "ATTENDUE";
+    boite.appendChild(s);
+    var corps = document.createElement("div");
+    corps.className = "intensite-corps";
+    corps.appendChild(svgIc(jaugePluie(inten), "intensite-jauge", "0 0 64 56"));
+    var mot = document.createElement("span");
+    mot.className = "intensite-mot";
+    mot.textContent = inten.mot;
+    corps.appendChild(mot);
+    boite.appendChild(corps);
+    // Le pic de la prevision, s'il est plus fort que ce qui tombe ou arrive.
+    var pic = intensiteDuLibelle(pluie.pic_libelle);
+    if (pic && pic.rang > inten.rang) {
+      var p = document.createElement("span");
+      p.className = "intensite-pic";
+      p.style.color = pic.couleur;
+      p.textContent = "PUIS " + pic.mot;
+      boite.appendChild(p);
+    }
+    boite.style.color = inten.couleur;
+    boite.hidden = false;
+  }
+
+  function majVerdict(v, pluie) {
     if (!v) return;
     var couleur = COULEUR[v.niveau] || "var(--text)";
     var bande = $("verdict");
     bande.style.background = TEINTE[v.niveau] || "transparent";
     bande.style.borderLeftColor = couleur;
-    poser($("verdict-ic"), v.niveau === "normal"
-      ? picto("ok", "verdict-ic")
-      : picto("attention", "verdict-ic", couleur));
+    var inten = intensiteDuVerdict(v, pluie);
+    poser($("verdict-ic"), inten
+      ? svgIc(pictoPluie(inten, !!pluie.en_cours), "verdict-ic")
+      : v.niveau === "normal"
+        ? picto("ok", "verdict-ic")
+        : picto("attention", "verdict-ic", couleur));
+    majIntensite(inten, pluie);
     $("verdict-titre").textContent = v.titre || "";
     $("verdict-titre").style.color = couleur;
     $("verdict-titre").classList.toggle("clign", v.niveau === "critique");
@@ -841,7 +943,7 @@
       .then(function (r) { return r.json(); })
       .then(function (d) {
         majVigilance(d.vigilance);
-        majVerdict(d.verdict);
+        majVerdict(d.verdict, d.prochaine_pluie);
         majActuel(d.actuel);
         majTendance(d.prochaines);
         majContraintes(d.contraintes);
@@ -861,6 +963,7 @@
         $("verdict-detail").textContent = "le mur n'est plus alimenté — vérifier Cockpit";
         $("verdict").style.borderLeftColor = "var(--sev-critique)";
         poser($("verdict-ic"), picto("attention", "verdict-ic", "var(--sev-critique)"));
+        $("verdict-intensite").hidden = true;
         var el = $("flux");
         vider(el);
         var p = document.createElement("span");

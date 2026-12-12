@@ -114,6 +114,13 @@
     if (typeof v === "number") return v.toLocaleString("fr-FR");
     return String(v);
   }
+  // 154 -> "2 h 34", 20 -> "20 min" (meme ecriture que le verdict du mur).
+  function duree(min) {
+    if (typeof min !== "number") return fmt(min) + " min";
+    if (min < 60) return min + " min";
+    var h = Math.floor(min / 60), m = min % 60;
+    return h + " h" + (m ? " " + String(m).padStart(2, "0") : "");
+  }
 
   // Markdown leger (puces, paragraphes, **gras**) en noeuds DOM.
   function mdInline(line) {
@@ -317,7 +324,7 @@
       var out = [el("div", { "class": "air-kvs" }, [
         kv("Temperature", a.temperature_c != null ? a.temperature_c + " C" : null),
         kv("Rafales", a.vent_rafale_kmh != null ? a.vent_rafale_kmh + " km/h" : null),
-        kv("Pluie", p.attendue ? "dans " + fmt(p.dans_min) + " min" : "non attendue"),
+        kv("Pluie", p.attendue ? "dans " + duree(p.dans_min) : "non attendue"),
         kv("Vigilance", d.vigilance_couleur_jour)
       ])];
       if (d.verdict && d.verdict.titre) out.push(el("p", { "class": "air-note", text: d.verdict.titre + (d.verdict.detail ? " - " + d.verdict.detail : "") }));
