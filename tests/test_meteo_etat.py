@@ -286,7 +286,8 @@ class TestProchainePluie:
         etat = meteo_etat.etat_mur(
             base(meteo_grilles=piaf({15: 0.0, 30: 1.4, 45: 6.2, 60: 0.3})),
             MAINTENANT)
-        assert etat["verdict"]["titre"] == "PLUIE DANS 20 MIN"
+        # L'intensite est dans le titre depuis titan_shared du 12/12 (1,4 mm/h = pluie faible).
+        assert etat["verdict"]["titre"] == "PLUIE FAIBLE DANS 20 MIN"
         assert etat["verdict"]["niveau"] == "vigilance"
         assert etat["verdict"]["echeance"] == "12:20"
 
