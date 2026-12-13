@@ -6016,9 +6016,14 @@ def webhook_parametrage_updated():
 
     try:
         result = run_merge(db, event, str(year))
+        # Niveau warning : la prod n'ecrit pas les INFO, et sans cette ligne
+        # rien ne prouvait qu'une sauvegarde GroundMaster avait ete fusionnee
+        logger.warning("Merge GroundMaster %s %s : %s vignettes (%s creees, %s mises a jour, %s supprimees)",
+                       event, year, result.get("vignettes_count", "?"), result.get("crees", "?"),
+                       result.get("mises_a_jour", "?"), result.get("supprimees", "?"))
         return jsonify(result)
     except Exception as e:
-        logger.error(f"Erreur webhook merge: {e}")
+        logger.exception(f"Erreur webhook merge {event} {year}: {e}")
         return jsonify({"error": str(e)}), 500
 
 

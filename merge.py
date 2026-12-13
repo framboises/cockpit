@@ -954,22 +954,12 @@ def _merge_todos(old_todo_str: str, new_todo_str: str) -> str:
     return "\n".join(result)
 
 
-def _parse_todo_str(todo_str: str) -> list:
-    """Parse un string markdown de todos en [{text, done}, ...]."""
-    if not todo_str:
-        return []
-    tasks = []
-    for line in todo_str.strip().split("\n"):
-        line = line.strip()
-        m = re.match(r'^-?\s*\[(x|X|\s)?\]\s*(.*)$', line)
-        if m:
-            tasks.append({
-                "text": m.group(2).strip(),
-                "done": bool(m.group(1) and m.group(1).lower() == "x")
-            })
-        elif line:
-            tasks.append({"text": line, "done": False})
-    return tasks
+def _parse_todo_str(todo_str) -> list:
+    """Todos d'une vignette en [{text, done}, ...] : chaine markdown ou liste
+    de l'ancien format (vignettes 2025 et timetables importes, ou une liste
+    faisait echouer tout le merge de l'edition, GP EXPLORER 2025)."""
+    import timeline_tasks
+    return timeline_tasks.parse_todo_str(todo_str)
 
 
 def _patch_vignette(existing: dict, new_v: dict) -> dict:
@@ -1060,6 +1050,7 @@ def update_timetable_document(event, year, vignettes, db=None):
                 str(v.get("param_id", ""))
             )
     all_ids = {v["_id"] for v in vignettes}
+    n_crees = 0
 
     for v in vignettes:
         date_key = v["date"]
@@ -1090,6 +1081,7 @@ def update_timetable_document(event, year, vignettes, db=None):
                 # Nouvelle vignette
                 items.append(v)
                 stored = v
+                n_crees += 1
         if tpl is not None:
             task_entries[str(stored.get("_id"))] = {"vignette": stored, "tpl": tpl}
 
@@ -1135,6 +1127,8 @@ def update_timetable_document(event, year, vignettes, db=None):
         upsert=True
     )
     logger.info(f"Timetable mis a jour : {len(vignettes)} vignettes mergees, orphelines nettoyees")
+    return {"crees": n_crees, "mises_a_jour": len(vignettes) - n_crees,
+            "supprimees": len(removed_ids)}
 
 
 # ---------------------------------------------------------------------------
@@ -1167,10 +1161,10 @@ def run_merge(db, event: str, year: str):
     vignettes.extend(process_dynamic_categories(data, event, year, db=db))
 
     # 3. Mise a jour timetable avec patch + nettoyage
-    update_timetable_document(event, year, vignettes, db=db)
+    bilan = update_timetable_document(event, year, vignettes, db=db) or {}
 
     logger.info(f"Merge termine : {len(vignettes)} vignettes pour {event} {year}")
-    return {"ok": True, "vignettes_count": len(vignettes)}
+    return {"ok": True, "vignettes_count": len(vignettes), **bilan}
 
 
 # ---------------------------------------------------------------------------

@@ -61,3 +61,16 @@ def test_soeur_manquante_recreee_sans_ecraser_l_existante(monkeypatch):
     items = {i["_id"]: i for i in db.timetable.doc["data"]["2026-11-08"]}
     assert sorted(items) == ["A", "B"]
     assert items["A"]["end"] == "00:00" and items["B"]["end"] == "22:00"
+
+
+def test_todo_ancien_format_liste_ne_fait_plus_echouer_le_merge(monkeypatch):
+    # GP EXPLORER 2025 : todo en liste de chaines (ancien format) en base
+    ancien = _fermeture("B", "22:00")
+    ancien["todo"] = ["Vérifier présence PDA", "Fermer la porte"]
+    db = DB({"event": "INTER ECURIES", "year": "2026", "version": 1,
+             "data": {"2026-11-08": [ancien]}})
+    neuf = _fermeture("B", "22:00")
+    neuf["todo"] = "- [ ] Fermer la porte"
+    _run(db, [neuf], monkeypatch)
+    todo = db.timetable.doc["data"]["2026-11-08"][0]["todo"]
+    assert todo.split("\n") == ["- [ ] Fermer la porte", "- [ ] Vérifier présence PDA"]
