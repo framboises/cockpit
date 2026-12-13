@@ -1045,17 +1045,25 @@ def update_timetable_document(event, year, vignettes, db=None):
     # Set des IDs generes pour le nettoyage des orphelines
     generated_ids = set()
 
+    # Ids de TOUTE la generation, connus avant la boucle : le repli par
+    # (param_id, activity) ne doit reprendre qu'une ANCIENNE vignette, jamais
+    # une soeur de la meme generation pas encore traitee. Sans ca, deux
+    # fermetures de la meme porte le meme jour (00:00 et 22:00) se
+    # confondaient et l'une disparaissait a chaque merge (INTER ECURIES 2026,
+    # PORTE SUD le 08/11 ; 24H CAMIONS 2026, TUNNEL SECURITE le 27/09).
     for v in vignettes:
-        date_key = v["date"]
-        vid = v.get("_id")
-        if not vid:
-            vid = _mk_seed_id(
-                event, year, date_key,
+        if not v.get("_id"):
+            v["_id"] = _mk_seed_id(
+                event, year, v["date"],
                 str(v.get("activity", "")),
                 str(v.get("place", "")),
                 str(v.get("param_id", ""))
             )
-            v["_id"] = vid
+    all_ids = {v["_id"] for v in vignettes}
+
+    for v in vignettes:
+        date_key = v["date"]
+        vid = v["_id"]
 
         generated_ids.add(vid)
         data_field.setdefault(date_key, [])
@@ -1074,7 +1082,7 @@ def update_timetable_document(event, year, vignettes, db=None):
             idx2 = next((i for i, x in enumerate(items)
                          if x.get("param_id") == v.get("param_id")
                          and x.get("activity") == v.get("activity")
-                         and x.get("_id") not in generated_ids), None)
+                         and x.get("_id") not in all_ids), None)
             if idx2 is not None:
                 items[idx2] = _patch_vignette(items[idx2], v)
                 stored = items[idx2]
