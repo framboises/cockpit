@@ -49,11 +49,7 @@ Pas de tests automatisés ni de linter configurés.
 | `CLAUDE_MAX_TOKENS_RETRY` | `max_tokens` du retry sur troncature `stop_reason=max_tokens` | `32000` |
 | `CLAUDE_RETRY_MAX_ATTEMPTS` | Nombre d'essais sur erreurs réseau / HTTP 429-503-529 | `3` |
 | `CLAUDE_RETRY_BACKOFF_BASE_S` | Base de l'exponential backoff entre retries | `1.0` |
-| `CRISE_JWT_SECRET` | Clé HS256 pour les sessions animateur d'exercice de crise | — (refus de démarrage en prod si vide) |
-| `CRISE_JWT_TTL_HOURS` | Durée du cookie de session animateur | `8` |
-| `CRISE_PIN_LOCKOUT_THRESHOLD` | Nombre d'échecs avant lockout d'IP | `6` |
-| `CRISE_PIN_LOCKOUT_WINDOW_MIN` | Fenêtre d'évaluation des échecs | `15` |
-| `CRISE_PIN_LOCKOUT_DURATION_MIN` | Durée du lockout après dépassement du seuil | `60` |
+| `COCKPIT_CEREBRO_CRISE_URL` | Destination de la redirection 302 de `/crise` et `/crise/*` (exercices de crise partis dans Cerebro, `crise_redirection.py`) ; valeur invalide = défaut | `https://formation.lemans.org/crise` |
 | `VALHALLA_URL` | URL du service Valhalla externe (calcul d'itinéraires) | `http://localhost:8002` |
 | `VALHALLA_TIMEOUT_SECONDS` | Timeout HTTP des appels Valhalla | `5` |
 | `VALHALLA_ADMIN_URL` | Service valhalla-admin (saisons, épreuves, chargement des scénarios) | même hôte que `VALHALLA_URL`, port `8003` |
@@ -162,7 +158,7 @@ Le detail de chaque domaine vit dans `docs/claude/`. **Lire le fichier concerne 
 - `docs/claude/vision.md` : Integration Vision (tablettes scan billets vehicule, JWT RS256, CORS, sync Firestore facturee)
 - `docs/claude/meteo-vent.md` : Couche Vent de la carte d'accueil (AROME-PI au quart d'heure sur 6 h puis AROME horaire jusqu'a 42 h, collecte tools/Meteo/collecte_vent.py, bascule Pluie / Vent / Rafales / Pluie + Vent avec curseur commun au radar, /api/meteo/vent/*, alerte de rafale sur l'enceinte, vent dans l'outil Alfred cockpit_meteo)
 - `docs/claude/ia-resume-pcorg.md` : Assistant IA : resume de periode pcorg, rapport matinal, couts et budget IA, prompt caching
-- `docs/claude/crise.md` : Exercices de crise : auth PIN animateur, sessions JWT, anti-bruteforce
+- `docs/claude/crise.md` : Exercices de crise DEPLACES vers Cerebro : redirection 302 de `/crise/*` (`crise_redirection.py`), export des anciennes collections `crise_*` (`scripts/export_crise_collections.py`), ce qui a ete retire (`crise_auth.py`, `crise/`, variables `CRISE_*`)
 - `docs/claude/routing.md` : Routing Valhalla : 4 modes (normal, piste, god, god + piste) et leurs recettes, regles saison / epreuve du service valhalla-admin, page /admin/itineraire (chargement des scenarios), acces piste par groupe de balises
 - `docs/claude/affluence.md` : Affluence previsionnelle : panier ticketing, ventes_prev vs ventes_prev_final, projections
 - `docs/claude/scans.md` : Chaine scans : import matrice Sirius OU journal une ligne par scan (Weezevent, csv ; colonnes detectees et corrigeables, analyse en job de fond, 200 Mo + limite IIS du web.config), historique_controle, rapport HTML, vue Frequentation, analyse Claude
