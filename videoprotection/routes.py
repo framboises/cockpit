@@ -100,19 +100,11 @@ def _listes():
             for c, vals in M.CHAMPS.items()}
 
 
-def _controles_cerfa(d, camp):
-    """Controles du remplisseur Cerfa, a titre d'INFORMATION : le module ne
-    bloque pas le Cerfa (decision de Ludo, 19/12/2026)."""
-    if not camp:
-        return None
-    from . import cerfa_13806 as C
-    donnees = dict(camp.get("donnees") or {})
-    donnees["personnes"] = [p for p in d["vp_personnes"].find({"campagne_id": camp["_id"], "type": "nominative"},
-                                                               sort=[("ordre", 1)])]
-    err, avert = C.controler(donnees)
-    a_confirmer = [k for k, e in (camp.get("etats") or {}).items() if e == "a_confirmer" and k.startswith("installateur")]
-    return {"points": err, "avertissements": avert, "installateur_a_confirmer": sorted(a_confirmer),
-            "provenance_installateur": (camp.get("provenance") or {}).get("installateur.certifie", "")}
+def _evolutions(dossier, champs_par_cle, rapp, d):
+    remp = {k: v["remplacement"] for k, v in S.decisions_par_app(d).items() if "remplacement" in v}
+    ev = M.evolutions(dossier, champs_par_cle, rapp, remp)
+    ev["libelles"] = M.EVOLUTIONS
+    return ev
 
 
 @vp_bp.route("/api/videoprotection/etat")
@@ -121,7 +113,7 @@ def etat():
     d = S.db()
     vues, fiches = S.synchroniser(d, _qui())
     dossier = S.vues_du_dossier(vues, fiches)
-    rapp = list(d["vp_rapprochement"].find({}))
+    rapp = S.rapprochements_decores(d)
     presence = M.presence_2025(rapp)
     ids_par_cle = {}
     for r in rapp:
@@ -167,9 +159,9 @@ def etat():
                          "etat": aut.get("etat"), "reference": courant} if aut else None,
         "references": refs,
         "campagne": {"id": camp.get("_id"), "nom": camp.get("nom"), "statut": camp.get("statut"),
-                     "unite_compte": camp.get("unite_compte", "vue"), "etats": etats,
-                     "installateur": (camp.get("donnees") or {}).get("installateur"),
-                     "cerfa": _controles_cerfa(d, camp)} if camp else None,
+                     "unite_compte": camp.get("unite_compte", "vue"), "etats": etats} if camp else None,
+        "evolutions": _evolutions(dossier, champs_par_cle, rapp, d),
+        "nombres": M.nombres_cerfa(dossier, champs_par_cle, camp.get("unite_compte", "vue")),
         "listes": dict(_listes(), unites=M.UNITES, statuts_reference=M.STATUT_REFERENCE, origines=M.ORIGINES,
                        sorts_2025=M.SORTS_2025),
         "roles": sorted(request.vp_roles),
@@ -179,11 +171,11 @@ def etat():
 @vp_bp.route("/api/videoprotection/comptes")
 @_acces("lecture")
 def comptes():
-    """Point 4 : passage du dossier des cameras (vues actives) au tri, lignes
-    2025 sans correspondance (decision a saisir), lignes 2025 en double."""
+    """Passage du dossier des cameras (vues actives) au tri, lignes 2025 sans
+    correspondance (decision saisie ou proposee), doublons, decisions."""
     d = S.db()
     vues = S.lire_vues(d)
-    rapp = list(d["vp_rapprochement"].find({}))
+    rapp = S.rapprochements_decores(d)
     lignes = {ln["id"]: ln for ln in S.lignes_2025(d)}
     nom_vue = {v["cle"]: "%s / %s (canal %s)" % (v["appareil"], v["nom"], v["canal"]) for v in vues}
     app_nom = {v["camera_id"]: v["appareil"] for v in vues}
@@ -192,17 +184,30 @@ def comptes():
         if r.get("ligne") is None or (r.get("vue_cle") and r.get("decision") != "rejete"):
             continue
         ln = lignes.get(r["ligne"]) or {}
+        sp = r.get("sort_propose") or {}
         sans.append({"id": r["_id"], "ligne": r["ligne"], "nom_2025": ln.get("nom", ""), "type_2025": ln.get("type", ""),
                      "commentaire": ln.get("commentaire", ""), "anomalie": ln.get("anomalie", ""),
                      "rejete": r.get("decision") == "rejete", "sort": r.get("sort_2025"),
-                     "sort_note": r.get("sort_note", ""), "sort_par": r.get("sort_par", "")})
+                     "sort_note": r.get("sort_note", ""), "sort_par": r.get("sort_par", ""),
+                     "propose": {"v": sp.get("v"), "ref": sp.get("ref", ""), "note": sp.get("note", ""),
+                                 "source": sp.get("source", ""), "etat": sp.get("etat"), "id": sp.get("id")} if sp else None,
+                     "remplacee_par": app_nom.get(r.get("cible_app")) if r.get("relation") == "remplacee_par" else None})
     meme_vue, meme_app = M.doublons_2025(rapp, vues)
     dbl = lambda ids: [{"ligne": i, "nom_2025": (lignes.get(i) or {}).get("nom", "")} for i in ids]
+    dec = []
+    for x in S.decisions(d, ("exclusion", "remplacement", "remplacement_libre"), actives=False):
+        dec.append({"id": x["_id"], "type": x["type"], "appareil": app_nom.get(x.get("camera_id"), x.get("appareil", "")),
+                    "motif": x.get("motif", ""), "travaux": x.get("travaux"), "travaux_lib": M.TRAVAUX.get(x.get("travaux"), ""),
+                    "date": x.get("date"), "devis": x.get("devis", ""),
+                    "lignes": [{"ligne": i, "nom_2025": (lignes.get(i) or {}).get("nom", "")} for i in x.get("lignes") or []],
+                    "source": x.get("source", ""), "note": x.get("note", ""), "etat": x["etat"],
+                    "par": x.get("valide_par", ""), "le": _paris(x.get("valide_le"))})
     return jsonify({
         "explication": M.explication_comptes(vues),
         "sans_correspondance": sans,
         "meme_vue": [{"vue": nom_vue.get(k, k), "lignes": dbl(ids)} for k, ids in meme_vue.items()],
         "meme_appareil": [{"appareil": app_nom.get(k, k), "lignes": dbl(ids)} for k, ids in meme_app.items()],
+        "decisions": dec,
         "sorts": M.SORTS_2025,
     })
 
@@ -210,8 +215,8 @@ def comptes():
 @vp_bp.route("/api/videoprotection/rapprochement/<rid>/sort", methods=["POST"])
 @_acces("saisie")
 def rapprochement_sort(rid):
-    """Decision sur une ligne 2025 sans correspondance : retiree, renommee,
-    deplacee, jamais posee (ou vide pour annuler)."""
+    """Decision saisie sur une ligne 2025 sans correspondance (ou vide pour
+    annuler). Une proposition (vp_decisions) se valide par /decisions/<id>."""
     d = S.db()
     r = d["vp_rapprochement"].find_one({"_id": rid})
     b = request.get_json(silent=True) or {}
@@ -221,6 +226,41 @@ def rapprochement_sort(rid):
     maj = {"sort_2025": sort, "sort_note": str(b.get("note") or "")[:300], "sort_par": _qui(), "sort_le": S.maintenant()}
     d["vp_rapprochement"].update_one({"_id": rid}, {"$set": maj})
     S.audit(d, _qui(), "sort_2025", cible=rid, avant=r.get("sort_2025"), apres=sort)
+    return jsonify({"ok": True})
+
+
+@vp_bp.route("/api/videoprotection/decisions/<did>", methods=["POST"])
+@_acces("saisie")
+def decision(did):
+    """Valider, rejeter ou remettre en proposition une decision. Valider une
+    exclusion valide aussi le perimetre "hors dossier" de ses vues ; valider
+    le sort propose d'une ligne 2025 l'enregistre comme decision saisie."""
+    d = S.db()
+    x = d["vp_decisions"].find_one({"_id": did})
+    action = (request.get_json(silent=True) or {}).get("action")
+    etat = {"valider": "valide", "rejeter": "rejete", "annuler": "propose"}.get(action)
+    if not x or not etat:
+        return jsonify({"error": "Requete invalide"}), 400
+    qui, quand = _qui(), S.maintenant()
+    d["vp_decisions"].update_one({"_id": did}, {"$set": {"etat": etat, "valide_par": qui, "valide_le": quand}})
+    if x["type"] == "sort_2025":
+        r = d["vp_rapprochement"].find_one({"ligne": x["ligne"]})
+        if r and action == "valider":
+            d["vp_rapprochement"].update_one({"_id": r["_id"]}, {"$set": {
+                "sort_2025": x["sort"], "sort_note": " ; ".join(t for t in (x.get("ref"), x.get("note")) if t)[:300],
+                "sort_par": qui, "sort_le": quand}})
+        elif r and r.get("sort_2025") == x["sort"] and r.get("sort_par") == x.get("valide_par"):
+            d["vp_rapprochement"].update_one({"_id": r["_id"]}, {"$set": {"sort_2025": None}})
+    S.synchroniser(d, qui)   # propositions recalculees (perimetre, masques)
+    if x["type"] == "exclusion" and action == "valider":
+        for f in d["vp_cameras"].find({"camera_id": x["camera_id"], "piste": {"$ne": True}}):
+            ch = dict(f.get("champs") or {})
+            if (ch.get("perimetre") or {}).get("etat") != "valide":
+                ch["perimetre"] = {"v": "hors_dossier", "etat": "valide", "src": "Exclusion : %s" % x.get("motif", ""),
+                                   "origine": "decision", "faible": False, "by": qui, "at": quand}
+                d["vp_cameras"].update_one({"_id": f["_id"]}, {"$set": {"champs": ch}})
+    S.audit(d, qui, "decision_" + action, cible=did, avant=x["etat"], apres=etat,
+            detail={"type": x["type"], "camera_id": x.get("camera_id"), "ligne": x.get("ligne")})
     return jsonify({"ok": True})
 
 
@@ -420,3 +460,7 @@ def reference_verifier(sid):
     if not doc:
         return jsonify({"error": "Inconnue"}), 404
     return jsonify({"integre": S.verifier_snapshot(doc), "sha256": doc.get("sha256")})
+
+
+# Saisie de la campagne, controles et Cerfa : memes blueprint et droits
+from . import routes_campagne  # noqa: E402,F401

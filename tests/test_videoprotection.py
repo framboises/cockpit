@@ -54,10 +54,12 @@ def test_propositions_par_indice_seulement():
     # "ouvert au public" deduit du site : FAIBLE (a confirmer)
     assert p["regime"][:1] == ("ouvert_public",) and p["regime"][2] == "site" and p["regime"][3] is True
     assert p["permanence"][0] == "permanente"
+    # Nom evoquant la voie publique : indice "a verifier", JAMAIS de regime
+    # (ni voie publique par le nom, ni ouvert au public par le site)
     q = M.propositions(_vue(nom="015 - Rue de Laigne", cellulaire=True))
-    assert q["regime"][:1] == ("voie_publique",) and q["regime"][2] == "nom" and not q["regime"][3]
-    assert q["voie_publique_champ"][0] == "a_verifier"
-    assert M.propositions(_vue(nom="010 - [F] - D139"))["regime"][0] == "voie_publique"
+    assert "regime" not in q
+    assert q["voie_publique_champ"][:1] == ("a_verifier",) and q["voie_publique_champ"][2] == "nom"
+    assert "regime" not in M.propositions(_vue(nom="010 - [F] - D139"))
     assert M.propositions(_vue(cellulaire=True))["permanence"][0] == "temporaire"
     p = M.propositions(_vue(site="Stock", hors_seetec=True))
     assert "regime" not in p and "entite" not in p and "en_service" not in p   # a qualifier
@@ -123,7 +125,7 @@ def test_inventaire_prime_sur_le_nom():
     faits = [{"ligne": 1, "type": "masque", "multi": False, "decision": None}]
     p = M.propositions(_vue(nom="Rue de Laigne"), faits)
     assert p["voie_publique_champ"][0] == "masquee" and p["voie_publique_champ"][2] == "inventaire_2025"
-    assert p["regime"][2] == "nom"          # le nom propose encore le regime, source affichee
+    assert "regime" not in p                # le nom ne propose plus de regime : a confirmer
 
 
 # ---------------------------------------------------------------- point 2 : perimetre
@@ -282,3 +284,120 @@ def test_cerfa_controle_bloquant_sur_manques():
 def test_cerfa_officiel_recale():
     for _, (_, _, ecart, n) in C.recaler(C.OFFICIEL).items():
         assert n >= 4 and ecart <= 2.5
+
+
+# ---------------------------------------------------------------- lot 2 : decisions
+def test_exclusion_proposee_met_hors_dossier_sans_rien_supprimer():
+    dec = {"exclusion": {"motif": "doublon de 025", "source": "Ludo, 19/12/2026"}}
+    p = M.propositions(_vue(), decisions=dec)
+    assert p["perimetre"][0] == "hors_dossier" and p["perimetre"][2] == "decision"
+    assert "doublon de 025" in p["perimetre"][1]
+    # proposition seulement : une valeur validee n'est jamais touchee
+    champs = {"perimetre": {"v": "circuit", "etat": "valide", "src": "Saisie", "by": "X", "at": NOW}}
+    out, _ = M.fusionner(champs, p, NOW)
+    assert out["perimetre"]["v"] == "circuit"
+
+
+def test_remplacement_termine_masques_a_refaire():
+    p = M.propositions(_vue(), decisions={"remplacement": {"travaux": "termine", "date": "2026-04-30", "source": "devis 02-17610"}})
+    assert p["masques"][0] == "a_refaire" and p["masques"][2] == "decision" and "capture masquee" in p["masques"][1]
+    assert "masques" not in M.propositions(_vue(), decisions={"remplacement": {"travaux": "prevu"}})
+
+
+def test_evolutions_par_statut():
+    vues = [_vue(cle="a:1", camera_id="a"), _vue(cle="a:2", camera_id="a"), _vue(cle="r:1", camera_id="r"),
+            _vue(cle="n:1", camera_id="n"), _vue(cle="p:1", camera_id="p"), _vue(cle="m:1", camera_id="m")]
+    champs = {k: {"perimetre": {"v": "circuit"}} for k in ("a:1", "a:2", "r:1", "n:1", "p:1")}
+    champs["m:1"] = {"perimetre": {"v": "musee"}}
+    rapp = [{"ligne": 1, "vue_cle": "a:1"}, {"ligne": 2, "vue_cle": "r:1"},
+            {"ligne": 3, "relation": "remplacee_par", "cible_app": "r", "relation_etat": "propose"},
+            {"ligne": 4, "vue_cle": "p:1"}, {"ligne": 5, "vue_cle": "m:1"},
+            {"ligne": 6, "sort_2025": "jamais_posee"}, {"ligne": 7, "sort_propose": {"v": "a_reposer"}},
+            {"ligne": 8}, {"ligne": 9, "vue_cle": "n:1", "decision": "rejete"}]
+    ev = M.evolutions(vues, champs, rapp, {"r": {"travaux": "termine"}, "p": {"travaux": "prevu"}})
+    l = ev["lignes"]
+    assert l["inchangee"] == {"lignes_2025": 2, "appareils": 2, "vues": 3}      # a (2 vues) + p (prevu)
+    assert l["remplacee"] == {"lignes_2025": 2, "appareils": 1, "vues": 1}      # deux lignes vers un appareil
+    assert l["ajoutee"] == {"lignes_2025": 0, "appareils": 1, "vues": 1}        # n : rapprochement rejete
+    assert l["retiree"]["lignes_2025"] == 1 and l["a_reposer"]["lignes_2025"] == 1
+    assert l["a_decider"]["lignes_2025"] == 2 and l["hors_campagne"]["lignes_2025"] == 1
+    assert ev["remplacement_prevu"] == {"appareils": 1, "vues": 1}
+
+
+def _val(**k):
+    return {c: {"v": v, "etat": "valide"} for c, v in k.items()}
+
+
+def test_nombres_cerfa_par_appareil_ou_par_vue():
+    vues = [_vue(cle="a:1", camera_id="a"), _vue(cle="a:2", camera_id="a"), _vue(cle="b:1", camera_id="b"),
+            _vue(cle="c:1", camera_id="c"), _vue(cle="h:1", camera_id="h"), _vue(cle="o:1", camera_id="o")]
+    champs = {"a:1": _val(perimetre="circuit", en_service=True, regime="voie_publique"),
+              "a:2": _val(perimetre="circuit", en_service=True, emplacement="interieure"),
+              "b:1": _val(perimetre="circuit", en_service=True, emplacement="exterieure"),
+              "c:1": _val(perimetre="circuit", en_service=True, emplacement="interieure"),
+              "h:1": _val(perimetre="musee"),
+              "o:1": _val(perimetre="circuit", en_service=False)}
+    n = M.nombres_cerfa(vues, champs, "appareil")
+    assert n["complet"] and n["nombres"] == {"interieures": 1, "exterieures": 1, "voie_publique": 1, "total": 3}
+    v = M.nombres_cerfa(vues, champs, "vue")
+    assert v["nombres"] == {"interieures": 2, "exterieures": 1, "voie_publique": 1, "total": 4}
+    # une proposition (non validee) ne compte jamais : nombres vides
+    champs["c:1"]["emplacement"]["etat"] = "propose"
+    i = M.nombres_cerfa(vues, champs, "appareil")
+    assert not i["complet"] and i["nombres"]["total"] is None and i["manques"]["categorie"] == 1
+    champs["b:1"]["perimetre"]["etat"] = "propose"
+    assert M.nombres_cerfa(vues, champs)["manques"]["perimetre"] == 1
+
+
+def test_rapprochements_decores_sans_reecrire():
+    db = FakeDb()
+    db["vp_rapprochement"].insert_one({"_id": "r1", "ligne": 221, "vue_cle": None})
+    db["vp_rapprochement"].insert_one({"_id": "r2", "ligne": 59, "vue_cle": None})
+    db["vp_decisions"].insert_one({"_id": "d1", "type": "remplacement", "camera_id": "app220", "lignes": [221],
+                                   "etat": "propose", "cree_le": "1"})
+    db["vp_decisions"].insert_one({"_id": "d2", "type": "sort_2025", "ligne": 59, "sort": "a_retrouver",
+                                   "etat": "propose", "cree_le": "2"})
+    db["vp_decisions"].insert_one({"_id": "d3", "type": "exclusion", "camera_id": "x", "motif": "test",
+                                   "etat": "rejete", "cree_le": "3"})
+    r = {x["ligne"]: x for x in S.rapprochements_decores(db)}
+    assert r[221]["relation"] == "remplacee_par" and r[221]["cible_app"] == "app220"
+    assert r[59]["sort_propose"]["v"] == "a_retrouver" and M.sort_de(r[59]) == "a_retrouver"
+    assert "relation" not in db["vp_rapprochement"].find_one({"_id": "r1"})     # rien de reecrit
+    assert S.decisions_par_app(db) == {"app220": {"remplacement": db["vp_decisions"].find_one({"_id": "d1"})}}
+
+
+# ---------------------------------------------------------------- lot 2 : saisie et Cerfa
+def test_rubriques_conversion_et_personnes():
+    from videoprotection import rubriques as R
+    assert R.convertir("conservation_jours", "15") == 15
+    with pytest.raises(R.Invalide):
+        R.convertir("conservation_jours", "45")
+    with pytest.raises(R.Invalide):
+        R.convertir("inconnu", "x")
+    assert R.convertir("installateur.certifie", "inconnu") is None
+    assert R.etat_de({}, "x", "") == "a_fournir" and R.etat_de({}, "x", "v") == "a_confirmer"
+    assert R.etat_de({"x": "confirme"}, "x", "v") == "confirme"
+    ok = {"nom": "Durand", "prenom": "Anne", "fonction": "Operatrice", "employeur": "ACO"}
+    assert R.verifier_personne(ok) == []
+    assert any("collective" in e for e in R.verifier_personne(dict(ok, nom="Agents", prenom="S3M")))
+    assert R.verifier_personne({"nom": "Durand"})
+
+
+def test_epreuves_controles_de_dates():
+    from videoprotection import rubriques as R
+    e = {"nom": "24 Heures", "debut": "2027-06-07", "fin": "2027-06-14",
+         "debut_demasquage": "2027-06-10", "fin_demasquage": "2027-06-15"}
+    err, av = R.verifier_epreuve(e, 2027)
+    assert err == [] and av == ["Demasquage en dehors des dates de l'epreuve"]
+    assert R.verifier_epreuve(dict(e, fin="2027-06-01"), 2027)[0] == ["Fin avant le debut"]
+    assert "hors periode" in R.verifier_epreuve(dict(e, debut="2025-06-07", fin="2025-06-14"), 2027)[0][0]
+    assert R.verifier_epreuve({"nom": "X"})[0] == ["Dates de l'epreuve absentes"]
+
+
+def test_gardes_du_cerfa_a_deposer():
+    from videoprotection import dossier as D
+    camp = {"donnees": {"installateur": {"certifie": None}, "declarant": {"mail": ""}}}
+    m = [t for t, _ in D.gardes_depot(camp, {"complet": False})]
+    assert len(m) == 3
+    camp = {"donnees": {"installateur": {"certifie": False}, "declarant": {"mail": "a@b.fr"}}}
+    assert D.gardes_depot(camp, {"complet": True}) == []        # "non" certifie tranche aussi

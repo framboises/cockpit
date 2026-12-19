@@ -7,10 +7,10 @@
     var S = { d: null, rapp: null, sel: {}, psel: {}, tab: "tri", byCle: {} };
     var ROLES = window.__vpRoles || [];
     var EDIT = ROLES.indexOf("saisie") >= 0;
-    var CHAMPS = ["perimetre", "en_service", "regime", "voie_publique_champ", "entite", "permanence", "enregistrement"];
+    var CHAMPS = ["perimetre", "en_service", "regime", "voie_publique_champ", "emplacement", "entite", "permanence", "enregistrement", "masques"];
     var CHAMP_LIB = { perimetre: "Perimetre", en_service: "En service", regime: "Regime", voie_publique_champ: "Voie publique dans le champ",
-        entite: "Entite", permanence: "Permanence", enregistrement: "Enregistrement" };
-    var ORIG_COURT = { inventaire_2025: "inv. 2025", nom: "nom", site: "site", cockpit: "Cockpit", saisie: "saisie" };
+        emplacement: "Emplacement", entite: "Entite", permanence: "Permanence", enregistrement: "Enregistrement", masques: "Masques" };
+    var ORIG_COURT = { inventaire_2025: "inv. 2025", nom: "nom", site: "site", cockpit: "Cockpit", decision: "decision", saisie: "saisie" };
 
     function $(id) { return document.getElementById(id); }
     function esc(s) {
@@ -98,7 +98,7 @@
         CHAMPS.forEach(function (c) {
             var el = $("vp-f-" + c), cur2 = el.value;
             el.innerHTML = '<option value="">' + esc(CHAMP_LIB[c]) + " : tout</option>" +
-                '<option value="_aq">A qualifier</option><option value="_prop">Propose (a valider)</option>' +
+                '<option value="_aq">A qualifier</option><option value="_prop">Propose (a valider)</option><option value="_nonval">Non valide</option>' +
                 (c === "regime" ? '<option value="_faible">A confirmer (deduit du site)</option>' : "") +
                 '<option value="_val">Valide</option>' +
                 valeurs(c).map(function (o) { return '<option value="v:' + esc(o[0]) + '">' + esc(o[1]) + "</option>"; }).join("");
@@ -140,6 +140,7 @@
             if (f === "_prop" && !(ch && ch.etat === "propose")) return false;
             if (f === "_faible" && !(ch && ch.etat === "propose" && ch.faible)) return false;
             if (f === "_val" && !(ch && ch.etat === "valide")) return false;
+            if (f === "_nonval" && ch && ch.etat === "valide") return false;
             if (f.indexOf("v:") === 0 && !(ch && String(ch.v) === f.slice(2))) return false;
         }
         var o = $("vp-f-origine").value;
@@ -154,6 +155,9 @@
 
     function cellChamp(v, c) {
         var ch = v.champs[c];
+        if (!ch && c === "regime" && v.champs.voie_publique_champ && v.champs.voie_publique_champ.v === "a_verifier") {
+            return '<td title="Voie publique a verifier : regime non propose"><span class="vp-badge is-weak">a confirmer</span></td>';
+        }
         if (!ch) return '<td><span class="vp-aq">a qualifier</span></td>';
         var val = ch.etat === "valide", faible = !val && ch.faible;
         var tip = (val ? "Valide" : faible ? "A confirmer" : "Propose") + (ch.src ? " : " + ch.src : "") + (ch.by ? " (" + ch.by + ")" : "");
@@ -268,6 +272,7 @@
 
     // ------------------------------------------------------------ synthese
     function renderSynth() {
+        renderEvol();
         var t = S.d.tableau, tb = $("vp-table-synth");
         tb.tBodies[0].innerHTML = t.map(function (r) {
             return '<tr class="vp-per-' + esc(r.perimetre) + '"><td>' + esc(r.perimetre_lib) + "</td><td>" + esc(r.site) + "</td><td>" + esc(r.type) + "</td><td>" + esc(r.cockpit) + "</td><td>" + esc(r.inventaire_2025) +
@@ -338,7 +343,7 @@
                 "<div>Champs du Cerfa : " + (et.a_confirmer || 0) + " a confirmer, " + (et.a_fournir || 0) + " a fournir, " + (et.calcule || 0) + " calcules</div>" +
                 '<label class="vp-unit">Unite de compte : <select id="vp-unite"' + (EDIT ? "" : " disabled") + ">" +
                 Object.keys(S.d.listes.unites).map(function (k) { return '<option value="' + k + '"' + (k === c.unite_compte ? " selected" : "") + ">" + esc(S.d.listes.unites[k]) + "</option>"; }).join("") +
-                "</select></label><div class=\"vp-sub2\">Les deux totaux restent toujours affiches.</div>" + renderInstallateur(c);
+                "</select></label><div class=\"vp-sub2\">Les deux totaux restent toujours affiches. Saisie : onglet Campagne ; controles et Cerfa : onglet Controles.</div>";
         } else $("vp-card-camp").innerHTML = "<b>Aucune campagne</b>";
         $("vp-table-refs").tBodies[0].innerHTML = S.d.references.map(function (r) {
             return "<tr><td><b>" + esc(r.libelle) + "</b>" + (r.courant ? ' <span class="vp-badge is-val">en vigueur</span>' : ' <span class="vp-muted">remplacee</span>') +
@@ -356,19 +361,63 @@
         $("vp-newref").hidden = !EDIT;
     }
 
-    function renderInstallateur(c) {
-        var i = c.installateur || {}, k = c.cerfa || {};
-        var cert = i.certifie === true ? "oui" : i.certifie === false ? "non" : "a confirmer";
-        var h = '<div class="vp-inst"><b>Installateur</b> : ' + esc(i.nom || "?") + " &middot; certifie : <span class=\"vp-badge " +
-            (i.certifie == null ? "is-weak" : "is-val") + '">' + cert + "</span> &middot; n. de certification : " + esc(i.numero || "a fournir") +
-            '<div class="vp-sub2">' + esc(i.adresse || "") + (i.siret ? " &middot; SIRET " + esc(i.siret) : "") + (i.telephone ? " &middot; " + esc(i.telephone) : "") + "</div>" +
-            (k.provenance_installateur ? '<div class="vp-sub2">' + esc(k.provenance_installateur) + "</div>" : "") + "</div>";
-        if (k.points && k.points.length) {
-            h += '<details class="vp-cerfa"><summary>Cerfa : ' + k.points.length + " point(s) a completer (n'empechent pas de generer le Cerfa)</summary><ul class=\"vp-list\">" +
-                k.points.map(function (p) { return "<li>" + esc(p) + "</li>"; }).join("") +
-                (k.avertissements || []).map(function (p) { return '<li class="vp-muted">' + esc(p) + "</li>"; }).join("") + "</ul></details>";
-        }
-        return h;
+    // ------------------------------------------------------------ evolutions (synthese)
+    function renderEvol() {
+        var ev = S.d.evolutions, a = S.d.autorisation || {}, t = a.totaux || {}, u = S.d.campagne ? S.d.campagne.unite_compte : "vue";
+        var ordre = ["inchangee", "remplacee", "ajoutee", "retiree", "a_reposer", "a_decider"], tot = { l: 0, a: 0, v: 0 };
+        var num = function (n) { return n ? String(n) : '<span class="vp-muted">-</span>'; };
+        $("vp-table-evol").tBodies[0].innerHTML = ordre.map(function (k) {
+            var x = ev.lignes[k];
+            tot.l += x.lignes_2025; tot.a += x.appareils; tot.v += x.vues;
+            return '<tr class="vp-ev-' + k + '"><td>' + esc(ev.libelles[k]) + '</td><td class="num"><span class="vp-muted">-</span></td><td class="num">' +
+                num(x.lignes_2025) + '</td><td class="num">' + num(x.appareils) + '</td><td class="num">' + num(x.vues) + "</td></tr>";
+        }).join("");
+        var h = ev.lignes.hors_campagne;
+        $("vp-table-evol").tFoot.innerHTML =
+            '<tr class="vp-tot-aco-row"><td>Total de la campagne circuit (unite retenue : ' + (u === "appareil" ? "l'appareil" : "la vue") + ')</td><td class="num">' +
+            (t.total != null ? t.total : "?") + '</td><td class="num">' + tot.l + '</td><td class="num' + (u === "appareil" ? " is-unit" : "") + '">' + tot.a +
+            '</td><td class="num' + (u === "vue" ? " is-unit" : "") + '">' + tot.v + "</td></tr>" +
+            (ev.remplacement_prevu.appareils ? '<tr class="vp-muted"><td>dont remplacement prevu, non termine (a confirmer, compte en inchange)</td><td></td><td></td><td class="num">' +
+                ev.remplacement_prevu.appareils + '</td><td class="num">' + ev.remplacement_prevu.vues + "</td></tr>" : "") +
+            '<tr class="vp-muted"><td>' + esc(ev.libelles.hors_campagne) + '</td><td></td><td class="num">' + h.lignes_2025 + "</td><td></td><td></td></tr>";
+        $("vp-evol-hint").innerHTML = "Autorise : " + (t.total != null ? t.total + " cameras (" + t.interieures + " interieures, " + t.exterieures + " exterieures, " +
+            t.voie_publique + " voie publique), arrete " + esc(a.numero || "") + ", a confirmer" : "inconnu") +
+            ". L'arrete fixe des nombres, pas une liste : il n'a pas de detail par statut. Les rapprochements et decisions <b>proposes</b> comptent tant qu'ils ne sont pas rejetes.";
+    }
+
+    // ------------------------------------------------------------ decisions (comptes)
+    function renderDecisions() {
+        var c = S.comptes, ft = $("vp-dec-type").value, fe = $("vp-dec-etat").value;
+        var rows = c.decisions.filter(function (x) { return (!ft || x.type === ft) && (!fe || x.etat === fe); });
+        var attente = c.decisions.filter(function (x) { return x.etat === "propose"; }).length;
+        $("vp-dec-count").textContent = rows.length + " affichee(s), " + attente + " a valider sur " + c.decisions.length;
+        var TYPE = { exclusion: "Exclusion", remplacement: "Remplacement", remplacement_libre: "Remplacement (devis)" };
+        $("vp-table-dec").tBodies[0].innerHTML = rows.map(function (x) {
+            var quoi = x.type === "exclusion" ? "Hors dossier : " + esc(x.motif)
+                : x.type === "remplacement" ? esc(x.travaux_lib) + (x.date ? " le " + esc(frDate(x.date)) : "") + " ; masques a refaire, capture masquee exigee"
+                    : "Non rapproche : " + esc(x.devis);
+            return '<tr data-id="' + esc(x.id) + '"><td>' + TYPE[x.type] + "</td><td>" + esc(x.appareil || x.devis || "-") + "</td><td>" + quoi +
+                (x.note ? '<div class="vp-sub2">' + esc(x.note) + "</div>" : "") + "</td><td>" +
+                (x.lignes.length ? x.lignes.map(function (l) { return "n. " + l.ligne + " " + esc(l.nom_2025); }).join("<br>") : '<span class="vp-muted">-</span>') +
+                '</td><td class="vp-sub2">' + esc(x.source) + "</td><td>" + etatDecision(x) + "</td></tr>";
+        }).join("") || '<tr><td colspan="6" class="vp-empty">Aucune decision</td></tr>';
+    }
+
+    function etatDecision(x) {
+        var b = x.etat === "valide" ? '<span class="vp-badge is-val" title="' + esc(x.par) + '">validee</span>'
+            : x.etat === "rejete" ? '<span class="vp-badge is-rej" title="' + esc(x.par) + '">rejetee</span>'
+                : '<span class="vp-badge is-prop">proposee</span>';
+        if (!EDIT) return b;
+        return b + " " + (x.etat === "propose"
+            ? '<button class="vp-mini is-ok" data-decision="valider" type="button">valider</button> <button class="vp-mini is-ko" data-decision="rejeter" type="button">rejeter</button>'
+            : '<button class="vp-mini" data-decision="annuler" type="button">annuler</button>');
+    }
+
+    function decider(id, action) {
+        return api("/api/videoprotection/decisions/" + encodeURIComponent(id), { action: action }).then(function () {
+            showToast("success", action === "valider" ? "Decision validee" : action === "rejeter" ? "Decision rejetee" : "Decision remise en proposition");
+            return Promise.all([loadComptes(), load()]);
+        }).catch(fail);
     }
 
     // ------------------------------------------------------------ comptes
@@ -392,11 +441,20 @@
                 return '<option value="' + k + '"' + (k === cur ? " selected" : "") + ">" + esc(c.sorts[k]) + "</option>";
             }).join("");
         };
+        renderDecisions();
         $("vp-table-sans").tBodies[0].innerHTML = c.sans_correspondance.map(function (l) {
+            var p = l.propose, prop = "";
+            if (p && !l.sort) {
+                prop = '<div class="vp-prop-sort" data-pid="' + esc(p.id) + '"><span class="vp-badge ' + (p.etat === "rejete" ? "is-rej" : "is-prop") + '">' +
+                    (p.etat === "rejete" ? "proposition rejetee" : "propose") + "</span> " + esc(c.sorts[p.v] || p.v) + (p.ref ? " : " + esc(p.ref) : "") +
+                    (p.note ? '<div class="vp-sub2">' + esc(p.note) + "</div>" : "") + '<div class="vp-sub2">' + esc(p.source) + "</div>" +
+                    (EDIT && p.etat === "propose" ? '<button class="vp-mini is-ok" data-decision="valider" type="button">valider</button> <button class="vp-mini is-ko" data-decision="rejeter" type="button">rejeter</button>' : "") + "</div>";
+            }
             return '<tr data-id="' + esc(l.id) + '"><td>' + l.ligne + "</td><td>" + esc(l.nom_2025) +
                 (l.rejete ? ' <span class="vp-badge is-rej">proposition rejetee</span>' : "") +
+                (l.remplacee_par ? '<div class="vp-sub2">Remplacee par ' + esc(l.remplacee_par) + "</div>" : "") +
                 (l.anomalie ? '<div class="vp-sub2 is-warn">' + esc(l.anomalie) + "</div>" : "") + "</td><td>" + esc(l.type_2025) +
-                "</td><td>" + esc(l.commentaire || "-") + '</td><td class="vp-sort">' +
+                "</td><td>" + esc(l.commentaire || "-") + '</td><td class="vp-sort">' + prop +
                 '<select' + (EDIT ? "" : " disabled") + ">" + opts(l.sort) + "</select> " +
                 '<input type="text" maxlength="300" placeholder="Note" value="' + esc(l.sort_note) + '"' + (EDIT ? "" : " disabled") + ">" +
                 (EDIT ? ' <button class="vp-mini" type="button" data-sort="1">enregistrer</button>' : "") +
@@ -411,6 +469,270 @@
             bloc("Meme appareil, vues differentes (a verifier : multi-capteurs ou doublon)", c.meme_appareil, "appareil");
     }
 
+    // ------------------------------------------------------------ campagne (17 rubriques)
+    var ETAT_CLS = { a_confirmer: "is-weak", confirme: "is-val", a_fournir: "is-rej", calcule: "is-val" };
+    var PENDING = "vp_pending_champs";
+
+    function loadCamp() {
+        return api("/api/videoprotection/campagne").then(function (c) {
+            S.camp = c;
+            if (!S.rub || !c.rubriques.some(function (r) { return r.id === S.rub; })) S.rub = c.rubriques[0].id;
+            renderCampNav();
+            renderRub();
+            rejouerAttente();
+        }).catch(fail);
+    }
+
+    function rubrique(id) { return S.camp.rubriques.filter(function (r) { return r.id === id; })[0]; }
+
+    function renderCampNav() {
+        var c = S.camp;
+        $("vp-prog-fill").style.width = c.pourcentage + "%";
+        $("vp-prog-txt").textContent = c.pourcentage + " % confirme";
+        $("vp-rub-list").innerHTML = c.rubriques.map(function (r) {
+            var a = c.avancement[r.id] || { total: 0, faits: 0 }, liste = r.liste ? " +" : "";
+            var fin = a.total && a.faits === a.total;
+            return '<li class="' + (r.id === S.rub ? "is-on" : "") + '" data-rub="' + r.id + '"><span>' + esc(r.titre) + "</span>" +
+                '<span class="vp-rub-n' + (fin ? " is-ok" : "") + '">' + (a.total ? a.faits + "/" + a.total : "") + liste + "</span></li>";
+        }).join("");
+    }
+
+    function champHtml(c) {
+        var id = "vp-c-" + c.chemin.replace(/\./g, "-"), v = c.valeur, dis = EDIT ? "" : " disabled", input;
+        if (c.type === "l") input = '<textarea id="' + id + '" rows="3"' + dis + ">" + esc(v || "") + "</textarea>";
+        else if (c.type === "e") input = '<input type="number" id="' + id + '" value="' + esc(v == null ? "" : v) + '"' +
+            (c.min != null ? ' min="' + c.min + '"' : "") + (c.max != null ? ' max="' + c.max + '"' : "") + dis + ">";
+        else if (c.type === "d") input = '<input type="date" id="' + id + '" value="' + esc(v || "") + '"' + dis + ">";
+        else if (c.type === "b") input = '<select id="' + id + '"' + dis + '><option value="inconnu"' + (v == null ? " selected" : "") + ">Non renseigne</option>" +
+            '<option value="oui"' + (v === true ? " selected" : "") + ">Oui</option><option value=\"non\"" + (v === false ? " selected" : "") + ">Non</option></select>";
+        else if (c.type === "c") input = '<select id="' + id + '"' + dis + '><option value="">-</option>' + Object.keys(c.options).map(function (k) {
+            return '<option value="' + esc(k) + '"' + (k === v ? " selected" : "") + ">" + esc(c.options[k]) + "</option>";
+        }).join("") + "</select>";
+        else if (c.type === "f") input = '<div class="vp-fin" id="' + id + '">' + Object.keys(S.camp.finalites).map(function (k) {
+            var f = S.camp.finalites[k];
+            return '<label class="' + (f.personne_privee ? "" : "is-off") + '"><input type="checkbox" value="' + esc(k) + '"' +
+                ((v || []).indexOf(k) >= 0 ? " checked" : "") + dis + "> " + esc(f.libelle) +
+                (f.personne_privee ? "" : ' <span class="vp-sub2">(non ouverte a une personne privee)</span>') + "</label>";
+        }).join("") + "</div>";
+        else input = '<input type="text" id="' + id + '" value="' + esc(v || "") + '"' + dis + ">";
+        return '<div class="vp-field' + (c.type === "l" || c.type === "f" ? " is-wide" : "") + '" data-chemin="' + esc(c.chemin) + '">' +
+            '<label for="' + id + '">' + esc(c.libelle) + ' <span class="vp-badge ' + ETAT_CLS[c.etat] + '">' + esc(S.camp.etats_lib[c.etat]) + "</span>" +
+            (EDIT && c.etat === "a_confirmer" ? ' <button class="vp-mini is-ok" type="button" data-confirmer="1">confirmer</button>' : "") + "</label>" + input +
+            (c.aide ? '<div class="vp-sub2">' + esc(c.aide) + "</div>" : "") +
+            (c.provenance ? '<div class="vp-prov" title="Provenance (jamais reprise dans les documents)">' + esc(c.provenance) + "</div>" : "") + "</div>";
+    }
+
+    function renderRub() {
+        var r = rubrique(S.rub);
+        $("vp-rub-titre").textContent = r.titre;
+        $("vp-rub-ref").textContent = [r.cerfa ? "Cerfa 13806*04, rubrique " + r.cerfa : "", r.ref ? "Fondement : " + r.ref : ""].filter(Boolean).join(" - ");
+        $("vp-rub-note").textContent = r.note || "";
+        $("vp-rub-note").hidden = !r.note;
+        $("vp-rub-ok").hidden = !EDIT;
+        $("vp-rub-form").innerHTML = r.champs.map(champHtml).join("");
+        var l = $("vp-rub-liste");
+        l.innerHTML = r.id === "localisation" ? nombresHtml() : r.liste === "personnes" ? personnesHtml()
+            : r.liste === "epreuves" ? epreuvesHtml() : r.liste === "documents" ? documentsHtml() : "";
+    }
+
+    function nombresHtml() {
+        var n = S.d && S.d.nombres;
+        if (!n) return "";
+        var p = n.provisoires, m = n.manques;
+        return '<div class="vp-card"><b>Rubrique 4-1, calculee (' + (n.unite === "appareil" ? "1 appareil = 1 camera" : "1 vue = 1 camera") + ")</b>" +
+            "<div>" + (n.complet ? "Nombres complets : " : "Valeurs validees a ce jour (incomplet) : ") + p.interieures + " interieures, " + p.exterieures +
+            " exterieures, " + p.voie_publique + " voie publique, total " + p.total + "</div>" +
+            (n.complet ? "" : '<div class="vp-sub2 is-warn">Manquent : perimetre valide pour ' + m.perimetre + " vue(s), en service pour " + m.en_service +
+                ", categorie pour " + m.categorie + ' (onglet Tri des vues). Le Cerfa a deposer reste bloque.</div>') + "</div>";
+    }
+
+    function dateFr(s) {
+        if (!s) return '<span class="vp-muted">-</span>';
+        var d = new Date(s + "T12:00:00");
+        return isNaN(d) ? esc(s) : d.toLocaleDateString("fr-FR", { weekday: "long", day: "2-digit", month: "2-digit", year: "numeric" });
+    }
+
+    function personnesHtml() {
+        var ps = S.camp.personnes, nom = ps.filter(function (p) { return p.type === "nominative"; });
+        var rappels = ps.filter(function (p) { return p.type === "a_nommer"; });
+        var droits = function (p) { return [p.direct ? "direct" : "", p.enregistrements ? "relecture" : "", p.export ? "export" : ""].filter(Boolean).join(", ") || "-"; };
+        return '<h3 class="vp-h3">Habilitations nominatives</h3>' +
+            (S.camp.personnes_provenance ? '<div class="vp-prov">' + esc(S.camp.personnes_provenance) + "</div>" : "") +
+            '<div class="vp-table-wrap vp-auto"><table class="vp-table" id="vp-t-pers"><thead><tr><th>#</th><th>Nom</th><th>Fonction</th><th>Employeur</th><th>Droits</th><th>Habilitation</th><th>Formation</th><th>Carte pro.</th><th>Etat</th><th></th></tr></thead><tbody>' +
+            nom.map(function (p, i) {
+                var ret = p.etat === "retiree";
+                return '<tr data-pid="' + esc(p.id) + '"' + (ret ? ' class="vp-muted"' : "") + "><td>" + (i + 1) + (i < 4 && !ret ? ' <span class="vp-sub2" title="Figure sur le Cerfa">Cerfa</span>' : "") +
+                    "</td><td><b>" + esc(p.nom) + "</b> " + esc(p.prenom) + "</td><td>" + esc(p.fonction) + (p.note ? '<div class="vp-sub2">' + esc(p.note) + "</div>" : "") +
+                    "</td><td>" + esc(p.employeur) + "</td><td>" + droits(p) + "</td><td>" + esc(frDate(p.date_habilitation)) + "</td><td>" + esc(frDate(p.date_formation)) +
+                    "</td><td>" + esc(p.carte_professionnelle || "-") + (p.carte_echeance ? '<div class="vp-sub2">echeance ' + esc(frDate(p.carte_echeance)) + "</div>" : "") +
+                    '</td><td><span class="vp-badge ' + (ret ? "is-rej" : ETAT_CLS[p.etat] || "is-prop") + '">' + esc(ret ? "retiree" : (S.camp.etats_lib[p.etat] || p.etat)) + "</span></td><td>" +
+                    (EDIT ? (ret ? '<button class="vp-mini" data-pact="retablir" type="button">retablir</button>'
+                        : '<button class="vp-mini" data-pedit="1" type="button">modifier</button> <button class="vp-mini" data-pact="monter" type="button" title="Monter">&#8593;</button>' +
+                        '<button class="vp-mini" data-pact="descendre" type="button" title="Descendre">&#8595;</button> <button class="vp-mini is-ko" data-pact="retirer" type="button">fin</button>') : "") + "</td></tr>";
+            }).join("") + "</tbody></table></div>" +
+            (EDIT ? '<button class="vp-btn" type="button" id="vp-pers-add"><span class="material-symbols-outlined">person_add</span>Ajouter une personne</button>' : "") +
+            (rappels.length ? '<h3 class="vp-h3">A nommer (rappels, pas des habilitations)</h3><ul class="vp-list">' + rappels.map(function (p) {
+                return '<li data-employeur="' + esc(p.employeur) + '" data-fonction="' + esc(p.fonction) + '"><b>' + esc(p.employeur) + "</b> : " + esc(p.fonction) +
+                    (p.note ? " (" + esc(p.note) + ")" : "") + (EDIT ? ' <button class="vp-mini" type="button" data-nommer="1">nommer une personne</button>' : "") + "</li>";
+            }).join("") + "</ul>" : "");
+    }
+
+    function epreuvesHtml() {
+        return '<h3 class="vp-h3">Epreuves de l\'annee et periodes de demasquage</h3><div class="vp-table-wrap vp-auto"><table class="vp-table" id="vp-t-epr"><thead><tr><th>Epreuve</th><th>Debut</th><th>Fin</th><th>Demasquage</th><th>Etat</th><th></th></tr></thead><tbody>' +
+            S.camp.epreuves.map(function (e) {
+                var ret = e.etat === "retiree";
+                return '<tr data-eid="' + esc(e.id) + '"' + (ret ? ' class="vp-muted"' : "") + "><td><b>" + esc(e.nom) + "</b>" +
+                    (e.provenance ? '<div class="vp-prov">' + esc(e.provenance) + "</div>" : "") +
+                    e.bloquants.concat(e.avertissements).map(function (x) { return '<div class="vp-sub2 is-warn">' + esc(x) + "</div>"; }).join("") +
+                    "</td><td>" + dateFr(e.debut) + "</td><td>" + dateFr(e.fin) + "</td><td>" +
+                    (e.debut_demasquage ? dateFr(e.debut_demasquage) + " au " + dateFr(e.fin_demasquage) : '<span class="vp-muted">aucun</span>') +
+                    '</td><td><span class="vp-badge ' + (ret ? "is-rej" : ETAT_CLS[e.etat] || "is-prop") + '">' + esc(ret ? "retiree" : (S.camp.etats_lib[e.etat] || e.etat)) + "</span></td><td>" +
+                    (EDIT ? (ret ? '<button class="vp-mini" data-eact="retablir" type="button">retablir</button>'
+                        : '<button class="vp-mini" data-eedit="1" type="button">modifier</button> <button class="vp-mini is-ko" data-eact="retirer" type="button">retirer</button>') : "") + "</td></tr>";
+            }).join("") + "</tbody></table></div>" +
+            (EDIT ? '<button class="vp-btn" type="button" id="vp-epr-add"><span class="material-symbols-outlined">event</span>Ajouter une epreuve</button>' : "");
+    }
+
+    function documentsHtml() {
+        var rubs = S.camp.rubriques;
+        return '<h3 class="vp-h3">Pieces jointes</h3><p class="vp-hint">PDF, PNG ou JPEG, 20 Mo au plus. Rangees hors du site public, chaque consultation est journalisee.</p>' +
+            (EDIT ? '<form class="vp-filters" id="vp-doc-form"><input type="file" id="vp-doc-file" accept=".pdf,.png,.jpg,.jpeg" required><select id="vp-doc-rub">' +
+                rubs.map(function (r) { return '<option value="' + r.id + '"' + (r.id === "pieces" ? " selected" : "") + ">" + esc(r.titre) + "</option>"; }).join("") +
+                '</select><button class="vp-btn vp-btn-primary" type="submit">Deposer</button></form>' : "") +
+            '<div class="vp-table-wrap vp-auto"><table class="vp-table" id="vp-t-doc"><thead><tr><th>Piece</th><th>Rubrique</th><th>Taille</th><th>Deposee</th><th></th></tr></thead><tbody>' +
+            S.camp.documents.map(function (x) {
+                var r = rubrique(x.rubrique);
+                return '<tr data-did="' + esc(x.id) + '"' + (x.etat === "retiree" ? ' class="vp-muted"' : "") + '><td><a href="/api/videoprotection/documents/' + encodeURIComponent(x.id) + '">' + esc(x.nom) + "</a></td><td>" +
+                    esc(r ? r.titre : x.rubrique) + '</td><td class="num">' + Math.ceil(x.taille / 1024) + " Ko</td><td>" + esc(frDate(x.le)) + '<div class="vp-sub2">' + esc(x.par) + "</div></td><td>" +
+                    (EDIT && x.etat !== "retiree" ? '<button class="vp-mini is-ko" data-dret="1" type="button">retirer</button>' : x.etat === "retiree" ? "retiree" : "") + "</td></tr>";
+            }).join("") + "</tbody></table></div>";
+    }
+
+    function valeurChamp(el, c) {
+        if (c.type === "f") return Array.prototype.map.call(el.querySelectorAll("input:checked"), function (x) { return x.value; });
+        return el.value;
+    }
+
+    function attente(map) {
+        try { if (map) localStorage.setItem(PENDING, JSON.stringify(map)); return JSON.parse(localStorage.getItem(PENDING) || "{}"); } catch (e) { return {}; }
+    }
+
+    function sauver(chemin, valeur) {
+        var box = document.querySelector('.vp-field[data-chemin="' + chemin + '"]');
+        $("vp-save").textContent = "Enregistrement...";
+        return api("/api/videoprotection/campagne/champ", { chemin: chemin, valeur: valeur }).then(function (r) {
+            var p = attente(); delete p[chemin]; attente(p);
+            var c = rubrique(S.rub).champs.filter(function (x) { return x.chemin === chemin; })[0];
+            if (c) { c.valeur = r.valeur; c.etat = r.etat; }
+            S.camp.avancement[S.rub] = { total: rubrique(S.rub).champs.length, faits: rubrique(S.rub).champs.filter(function (x) { return x.etat === "confirme" || x.etat === "calcule"; }).length };
+            if (box && c) box.outerHTML = champHtml(c);
+            renderCampNav();
+            $("vp-save").textContent = "Enregistre a " + new Date().toLocaleTimeString("fr-FR");
+        }).catch(function (e) {
+            if (/Session|Erreur 5|Failed/.test(e.message)) { var p = attente(); p[chemin] = valeur; attente(p); }
+            $("vp-save").textContent = "Non enregistre : " + e.message;
+            fail(e);
+        });
+    }
+
+    function rejouerAttente() {
+        var p = attente(), cles = Object.keys(p);
+        if (!cles.length || !EDIT) return;
+        showToast("info", cles.length + " saisie(s) non enregistree(s) renvoyee(s)");
+        cles.forEach(function (k) { sauver(k, p[k]); });
+    }
+
+    // Fenetre de saisie courte (personne, epreuve)
+    function modal(titre, champs, envoyer) {
+        $("vp-modal-titre").textContent = titre;
+        $("vp-modal-err").textContent = "";
+        $("vp-modal-body").innerHTML = champs.map(function (c) {
+            var id = "vp-m-" + c.k, v = c.v == null ? "" : c.v;
+            var input = c.t === "b" ? '<input type="checkbox" id="' + id + '"' + (v ? " checked" : "") + ">"
+                : c.t === "l" ? '<textarea id="' + id + '" rows="2">' + esc(v) + "</textarea>"
+                    : '<input type="' + (c.t === "d" ? "date" : "text") + '" id="' + id + '" value="' + esc(v) + '"' + (c.req ? " required" : "") + ">";
+            return '<div class="vp-field' + (c.t === "b" ? " is-check" : "") + '"><label for="' + id + '">' + esc(c.lib) + (c.req ? " *" : "") + "</label>" + input + "</div>";
+        }).join("");
+        $("vp-modal").hidden = false;
+        S.modal = function () {
+            var out = {};
+            champs.forEach(function (c) { var el = $("vp-m-" + c.k); out[c.k] = c.t === "b" ? el.checked : el.value; });
+            return envoyer(out).then(function () { $("vp-modal").hidden = true; return loadCamp(); })
+                .catch(function (e) { $("vp-modal-err").textContent = e.message; });
+        };
+    }
+
+    function modalPersonne(p) {
+        p = p || {};
+        modal(p.id ? "Modifier une habilitation" : "Nouvelle habilitation (une ligne par personne)", [
+            { k: "nom", lib: "Nom", v: p.nom, req: 1 }, { k: "prenom", lib: "Prenom", v: p.prenom, req: 1 },
+            { k: "fonction", lib: "Fonction", v: p.fonction, req: 1 }, { k: "employeur", lib: "Employeur", v: p.employeur, req: 1 },
+            { k: "direct", lib: "Visionnage en direct", v: p.id ? p.direct : true, t: "b" }, { k: "enregistrements", lib: "Relecture des enregistrements", v: p.enregistrements, t: "b" },
+            { k: "export", lib: "Export", v: p.export, t: "b" }, { k: "date_habilitation", lib: "Date d'habilitation", v: p.date_habilitation, t: "d" },
+            { k: "date_formation", lib: "Date de formation", v: p.date_formation, t: "d" },
+            { k: "carte_professionnelle", lib: "Carte professionnelle (prestataire)", v: p.carte_professionnelle },
+            { k: "carte_echeance", lib: "Echeance de la carte", v: p.carte_echeance, t: "d" }, { k: "note", lib: "Note", v: p.note, t: "l" }
+        ], function (o) { if (p.id) o.id = p.id; return api("/api/videoprotection/personnes", o); });
+    }
+
+    function modalEpreuve(e) {
+        e = e || {};
+        modal(e.id ? "Modifier une epreuve" : "Nouvelle epreuve", [
+            { k: "nom", lib: "Epreuve", v: e.nom, req: 1 }, { k: "debut", lib: "Debut", v: e.debut, t: "d" }, { k: "fin", lib: "Fin", v: e.fin, t: "d" },
+            { k: "debut_demasquage", lib: "Debut du demasquage", v: e.debut_demasquage, t: "d" }, { k: "fin_demasquage", lib: "Fin du demasquage", v: e.fin_demasquage, t: "d" },
+            { k: "note", lib: "Note", v: e.note, t: "l" }
+        ], function (o) { if (e.id) o.id = e.id; return api("/api/videoprotection/epreuves", o); });
+    }
+
+    // ------------------------------------------------------------ controles et Cerfa
+    function lienHtml(l) {
+        return l ? ' <button class="vp-mini" type="button" data-lien="' + esc(JSON.stringify(l)) + '">corriger</button>' : "";
+    }
+
+    function loadCtl() {
+        $("vp-ctl-bloq").innerHTML = '<li class="vp-muted">Calcul en cours...</li>';
+        return api("/api/videoprotection/controles").then(function (c) {
+            S.ctl = c;
+            $("vp-ctl-nb").textContent = c.bloquants.length;
+            $("vp-ctl-nav").textContent = c.avertissements.length;
+            var li = function (x) { return "<li>" + esc(x.texte) + lienHtml(x.lien) + "</li>"; };
+            $("vp-ctl-bloq").innerHTML = c.bloquants.map(li).join("") || '<li class="vp-ok">Aucun</li>';
+            $("vp-ctl-av").innerHTML = c.avertissements.map(li).join("") || '<li class="vp-ok">Aucun</li>';
+            var dep = c.depot;
+            $("vp-card-cerfa").innerHTML = "<b>Cerfa 13806*04</b>" +
+                '<div class="vp-cerfa-btns"><a class="vp-btn" href="/api/videoprotection/cerfa?version=projet"><span class="material-symbols-outlined">draft</span>Cerfa PROJET</a>' +
+                (dep.possible ? '<a class="vp-btn vp-btn-primary" href="/api/videoprotection/cerfa?version=depot"><span class="material-symbols-outlined">verified</span>Cerfa a deposer</a>'
+                    : '<button class="vp-btn" type="button" disabled title="Bloque"><span class="material-symbols-outlined">lock</span>Cerfa a deposer</button>') + "</div>" +
+                '<div class="vp-sub2">Le projet porte la mention PROJET sur chaque page et reste toujours possible. Signature et cachet : toujours a la main.</div>' +
+                (dep.possible ? "" : '<ul class="vp-list">' + dep.manques.map(function (m) { return "<li>" + esc(m.texte) + lienHtml(m.lien) + "</li>"; }).join("") +
+                    (dep.erreurs_cerfa ? "<li>" + dep.erreurs_cerfa + " point(s) bloquant(s) du Cerfa (liste ci-dessous)</li>" : "") + "</ul>");
+            var n = c.nombres, p = n.provisoires, m = n.manques;
+            $("vp-card-nombres").innerHTML = "<b>Nombres de cameras (rubrique 4-1)</b><div>Unite : " + (n.unite === "appareil" ? "1 appareil = 1 camera" : "1 vue = 1 camera") + "</div>" +
+                "<div>Valide a ce jour : " + p.interieures + " interieures, " + p.exterieures + " exterieures, " + p.voie_publique + " voie publique (total " + p.total + ")</div>" +
+                (n.complet ? '<div class="vp-ok">Complet : repris tel quel dans le Cerfa</div>' : '<div class="vp-sub2 is-warn">Incomplet : manquent perimetre (' + m.perimetre +
+                    " vues), en service (" + m.en_service + " vues), categorie (" + m.categorie + ")</div>");
+        }).catch(fail);
+    }
+
+    function allerA(l) {
+        if (!l) return;
+        var t = document.querySelector('.vp-tab[data-tab="' + l.onglet + '"]');
+        if (l.onglet === "tri" && l.filtre) {
+            document.querySelectorAll("#vp-filters select, #vp-filters input").forEach(function (e) { e.value = ""; });
+            Object.keys(l.filtre).forEach(function (k) { var el = $("vp-f-" + k); if (el) el.value = l.filtre[k]; });
+            renderTri();
+        }
+        if (l.onglet === "campagne" && l.rubrique) S.rub = l.rubrique;
+        if (t) t.click();
+        if (l.onglet === "campagne" && S.camp) {
+            renderCampNav(); renderRub();
+            if (l.chemin) setTimeout(function () {
+                var f = document.querySelector('.vp-field[data-chemin="' + l.chemin + '"]');
+                if (f) { f.scrollIntoView({ block: "center" }); f.classList.add("is-flash"); var i = f.querySelector("input,textarea,select"); if (i) i.focus(); }
+            }, 50);
+        }
+    }
+
     // ------------------------------------------------------------ evenements
     function bind() {
         document.querySelectorAll(".vp-tab").forEach(function (b) {
@@ -420,13 +742,90 @@
                 document.querySelectorAll(".vp-pane").forEach(function (p) { p.hidden = p.id !== "vp-pane-" + S.tab; });
                 if (S.tab === "rapp" && !S.rapp) loadRapp();
                 if (S.tab === "comptes") loadComptes();
+                if (S.tab === "campagne" && !S.camp) loadCamp();
+                if (S.tab === "controles") loadCtl();
                 if (history.replaceState) history.replaceState(null, "", "#" + S.tab);
             });
         });
         var h = (location.hash || "").slice(1);
         var t = h && document.querySelector('.vp-tab[data-tab="' + h.replace(/[^a-z]/g, "") + '"]');
         if (t) t.click();
+        // Decisions proposees (comptes)
+        ["vp-dec-type", "vp-dec-etat"].forEach(function (id) { $(id).addEventListener("change", renderDecisions); });
+        $("vp-table-dec").addEventListener("click", function (e) {
+            var b = e.target.closest("button[data-decision]");
+            if (b) decider(b.closest("tr").dataset.id, b.dataset.decision);
+        });
+        // Liens "corriger" des controles
+        $("vp-pane-controles").addEventListener("click", function (e) {
+            var b = e.target.closest("button[data-lien]");
+            if (b) allerA(JSON.parse(b.dataset.lien));
+        });
+        // Campagne : navigation, sauvegarde champ par champ, listes
+        $("vp-rub-list").addEventListener("click", function (e) {
+            var li = e.target.closest("li[data-rub]");
+            if (!li) return;
+            S.rub = li.dataset.rub;
+            renderCampNav(); renderRub();
+        });
+        $("vp-rub-form").addEventListener("change", function (e) {
+            var f = e.target.closest(".vp-field[data-chemin]");
+            if (!f || !EDIT) return;
+            var c = rubrique(S.rub).champs.filter(function (x) { return x.chemin === f.dataset.chemin; })[0];
+            sauver(c.chemin, valeurChamp(c.type === "f" ? f.querySelector(".vp-fin") : e.target, c));
+        });
+        $("vp-rub-form").addEventListener("click", function (e) {
+            var b = e.target.closest("button[data-confirmer]");
+            if (!b) return;
+            var ch = b.closest(".vp-field").dataset.chemin;
+            api("/api/videoprotection/campagne/champ", { chemin: ch, action: "confirmer" }).then(loadCamp).catch(fail);
+        });
+        $("vp-rub-ok").addEventListener("click", function () {
+            var r = rubrique(S.rub);
+            showConfirmToast("Tout est exact dans \"" + r.titre + "\" ? Les champs repris non vides passent a confirme ; les champs vides restent a fournir.",
+                { okLabel: "Confirmer", cancelLabel: "Annuler" }).then(function (ok) {
+                if (!ok) return;
+                return api("/api/videoprotection/campagne/rubrique/" + r.id + "/confirmer", {}).then(function (x) {
+                    showToast("success", x.confirmes + " element(s) confirme(s)" + (x.refuses ? ", " + x.refuses + " incomplet(s) laisse(s) a confirmer" : ""));
+                    return loadCamp();
+                });
+            }).catch(fail);
+        });
+        $("vp-rub-liste").addEventListener("click", function (e) {
+            var b = e.target.closest("button");
+            if (!b) return;
+            var tr = b.closest("tr");
+            if (b.id === "vp-pers-add") return modalPersonne();
+            if (b.id === "vp-epr-add") return modalEpreuve();
+            if (b.dataset.nommer) { var li = b.closest("li"); return modalPersonne({ employeur: li.dataset.employeur, fonction: li.dataset.fonction }); }
+            if (b.dataset.pedit) return modalPersonne(S.camp.personnes.filter(function (p) { return p.id === tr.dataset.pid; })[0]);
+            if (b.dataset.eedit) return modalEpreuve(S.camp.epreuves.filter(function (x) { return x.id === tr.dataset.eid; })[0]);
+            var url = b.dataset.pact ? "/api/videoprotection/personnes/" + encodeURIComponent(tr.dataset.pid) + "/" + b.dataset.pact
+                : b.dataset.eact ? "/api/videoprotection/epreuves/" + encodeURIComponent(tr.dataset.eid) + "/" + b.dataset.eact
+                    : b.dataset.dret ? "/api/videoprotection/documents/" + encodeURIComponent(tr.dataset.did) + "/retirer" : null;
+            if (!url) return;
+            var grave = /retirer$/.test(url);
+            (grave ? showConfirmToast(b.dataset.dret ? "Retirer cette piece ? Le fichier est conserve, marque retire." : "Retirer cette ligne ? Elle reste conservee, marquee retiree.",
+                { okLabel: "Retirer", cancelLabel: "Annuler" }) : Promise.resolve(true)).then(function (ok) {
+                if (ok) return api(url, {}).then(loadCamp);
+            }).catch(fail);
+        });
+        $("vp-rub-liste").addEventListener("submit", function (e) {
+            if (e.target.id !== "vp-doc-form") return;
+            e.preventDefault();
+            var fd = new FormData();
+            fd.append("fichier", $("vp-doc-file").files[0]);
+            fd.append("rubrique", $("vp-doc-rub").value);
+            fetch("/api/videoprotection/documents", { method: "POST", credentials: "same-origin", headers: { "X-CSRFToken": csrf() }, body: fd })
+                .then(function (r) { return r.json().then(function (j) { if (!r.ok) throw new Error(j.error || "Erreur"); return j; }); })
+                .then(function () { showToast("success", "Piece deposee"); return loadCamp(); }).catch(fail);
+        });
+        $("vp-modal-form").addEventListener("submit", function (e) { e.preventDefault(); if (S.modal) S.modal(); });
+        $("vp-modal-cancel").addEventListener("click", function () { $("vp-modal").hidden = true; });
+
         $("vp-table-sans").addEventListener("click", function (e) {
+            var pb = e.target.closest("button[data-decision]");
+            if (pb) { decider(pb.closest(".vp-prop-sort").dataset.pid, pb.dataset.decision); return; }
             var b = e.target.closest("button[data-sort]");
             if (!b) return;
             var tr = b.closest("tr");

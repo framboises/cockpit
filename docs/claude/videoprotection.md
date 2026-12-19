@@ -78,8 +78,53 @@ personnelles et de securite) : seul `videoprotection/cerfa_13806.py` en vient.
   `sort_2025` (retiree / renommee / deplacee / jamais posee) ; lignes 2025
   sur la meme vue ou le meme appareil (`doublons_2025`).
 - Installateur : `certifie` a confirmer (Cerfa 2025 : "oui" sans numero),
-  numero a fournir. Decision de Ludo (19/12/2026) : les controles du
-  remplisseur Cerfa sont AFFICHES, jamais bloquants.
+  numero a fournir.
+- Nom evoquant la voie publique (`VOIE_RE`) : SEULEMENT "voie publique dans
+  le champ : a verifier", jamais de regime (ni voie publique par le nom, ni
+  ouvert au public par le site) : le regime reste "a confirmer". Seules les
+  4G "posees pour les epreuves" de l'inventaire 2025 gardent la proposition
+  de regime voie publique (decision du 19/12/2026).
+- Champs de vue ajoutes au lot 2 : `emplacement` (interieure / exterieure,
+  sert a la rubrique 4-1) et `masques` (a refaire / a verifier / conforme /
+  sans objet). Origine `decision` = proposition venue de `vp_decisions`.
+- `vp_decisions` (propositions a valider, `etat` propose / valide / rejete,
+  jamais rien supprime dans Cockpit) :
+  - `exclusion {camera_id, motif}` -> perimetre "hors dossier" propose ;
+    validee, elle valide le perimetre hors dossier des vues de l'appareil ;
+  - `remplacement {camera_id, lignes[], travaux termine|prevu, date, devis}`
+    (plusieurs lignes 2025 vers un appareil) -> statut "remplacee" et
+    masques "a refaire, capture masquee exigee" si termine ; "prevu" reste
+    compte en inchange et signale a part ;
+  - `remplacement_libre {devis}` : ligne du devis non rapprochee ;
+  - `sort_2025 {ligne, sort, ref}` (remplacee, doublon, a_reposer,
+    a_retrouver, a_confirmer_terrain...) : validee, elle ecrit `sort_2025`.
+  `store.rapprochements_decores` les applique EN MEMOIRE (copie) :
+  `vp_rapprochement` n'est jamais reecrit par une proposition.
+- Evolutions (`modele.evolutions`, onglet Synthese) : perimetre circuit,
+  par statut inchangee / remplacee / ajoutee / retiree / a reposer / a
+  decider (+ hors campagne), en lignes 2025, appareils et vues, a cote de
+  l'autorise (l'arrete fixe des nombres, pas de detail par statut).
+- Unite de compte : `vp_campagnes.unite_compte` = `appareil` depuis le
+  19/12/2026 (les deux totaux restent affiches).
+- Nombres du Cerfa (`modele.nombres_cerfa`) : valeurs VALIDEES seulement
+  (perimetre circuit, en service, regime voie publique sinon emplacement).
+  Par appareil : voie publique si une vue l'est, sinon exterieure, sinon
+  interieure. Une valeur manquante = nombres vides et manques comptes.
+- Campagne (`rubriques.py`, onglet Campagne) : 17 rubriques, liste blanche
+  des chemins (`rubriques.CHAMPS`), sauvegarde champ par champ (vide = a
+  fournir, saisie = confirme), "Tout est exact" par rubrique, provenance
+  affichee jamais reprise dans les documents. Personnes : une ligne par
+  personne (ligne collective refusee, `verifier_personne`) ; epreuves
+  (`verifier_epreuve`, annee courante minimum) ; pieces jointes PDF / PNG /
+  JPEG <= 20 Mo, contenu verifie, sha256, dans
+  `uploads/videoprotection/<campagne>/` (gitignore), consultation journalisee.
+- Controles (`dossier.controles`, onglet Controles et Cerfa) : bloquants et
+  avertissements avec lien "corriger" (filtre du tri ou champ de campagne).
+- Cerfa (decision du 19/12/2026, remplace "jamais bloquant" du lot 1 bis) :
+  `/cerfa?version=projet` toujours possible, filigrane PROJET sur chaque
+  page ; `version=depot` en 409 tant que certification de l'installateur,
+  courriel du declarant et nombres de cameras ne sont pas renseignes
+  (`dossier.gardes_depot`) ou qu'une erreur du remplisseur subsiste.
 - `vp_snapshots` : references FIGEES, insertion seule, `sha256` du JSON
   canonique (`modele.empreinte`) verifie a chaque affichage. Une nouvelle
   reference remplace l'ancienne (`vp_autorisations.reference` +
@@ -112,6 +157,12 @@ personnelles et de securite) : seul `videoprotection/cerfa_13806.py` en vient.
 - `scripts/vp_campagne.py --set chemin=valeur --etat ETAT [--note] [--apply]` :
   renseigne un champ de la campagne (etats et provenance en cles plates
   `installateur.certifie`), a blanc sans `--apply`, trace dans `vp_audit`.
+- `scripts/vp_decisions.py <json> [--apply]` : enregistre des decisions
+  PROPOSEES (exclusions, remplacements, sorts de lignes 2025,
+  rapprochements, unite de compte) depuis un JSON hors depot (les noms
+  d'appareils sont resolus hors piste et doivent etre uniques, sinon refus
+  sans rien ecrire). Idempotent, a blanc sans `--apply`, audite. Le JSON du
+  19/12/2026 vit dans `uploads/videoprotection/imports/` (gitignore).
 - `scripts/vp_dev.py` : instance de recette 127.0.0.1:5019 sur
   `titan_vp_test`, sans aucune tache de fond (app importe sans `__main__`),
   toute connexion sortante hors machine refusee dans le processus.

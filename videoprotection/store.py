@@ -56,6 +56,9 @@ def _index(d):
     d["vp_rapprochement"].create_index("vue_cle")
     d["vp_audit"].create_index([("at", -1)])
     d["vp_roles"].create_index("email", unique=True)
+    d["vp_decisions"].create_index([("type", 1), ("camera_id", 1)])
+    d["vp_decisions"].create_index([("type", 1), ("ligne", 1)])
+    d["vp_documents"].create_index([("campagne_id", 1), ("rubrique", 1)])
 
 
 def maintenant():
@@ -111,13 +114,13 @@ def synchroniser(d, qui="Synchronisation"):
     supprimer. -> (vues Cockpit, fiches vp par cle)"""
     vues = lire_vues(d)
     fiches = {f["cle"]: f for f in d["vp_cameras"].find({})}
-    faits = M.faits_inventaire([v for v in vues if not v["piste"]], list(d["vp_rapprochement"].find({})),
-                               lignes_2025(d))
+    faits = M.faits_inventaire([v for v in vues if not v["piste"]], rapprochements_decores(d), lignes_2025(d))
+    dec = decisions_par_app(d)
     quand, ops, presentes = maintenant(), [], set()
     for v in vues:
         presentes.add(v["cle"])
         f = fiches.get(v["cle"])
-        props = {} if v["piste"] else M.propositions(v, faits.get(v["cle"], ()))
+        props = {} if v["piste"] else M.propositions(v, faits.get(v["cle"], ()), dec.get(v["camera_id"]))
         if f is None:
             champs, _ = M.fusionner({}, props, quand)
             doc = {"_id": str(uuid.uuid4()), "cle": v["cle"], "camera_id": v["camera_id"], "canal": v["canal"],
@@ -157,6 +160,46 @@ def vues_du_dossier(vues, fiches):
             continue
         out.append(v)
     return out
+
+
+# ---------------------------------------------------------------- decisions
+TYPES_DECISION = ("exclusion", "remplacement", "sort_2025")
+
+
+def decisions(d, types=TYPES_DECISION, actives=True):
+    q = {"type": {"$in": list(types)}}
+    if actives:
+        q["etat"] = {"$ne": "rejete"}
+    return sorted(d["vp_decisions"].find(q), key=lambda x: (x.get("type") or "", str(x.get("cree_le") or "")))
+
+
+def decisions_par_app(d):
+    """{camera_id: {"exclusion": {...}, "remplacement": {...}}} (non rejetees)."""
+    out = {}
+    for x in decisions(d, ("exclusion", "remplacement")):
+        out.setdefault(x["camera_id"], {})[x["type"]] = x
+    return out
+
+
+def rapprochements_decores(d):
+    """Rapprochements 2025, completes en memoire par les decisions : ligne
+    remplacee par un appareil (relation), sort propose d'une ligne orpheline.
+    Rien n'est reecrit dans vp_rapprochement."""
+    rapp = [dict(r) for r in d["vp_rapprochement"].find({})]
+    par_ligne = {r.get("ligne"): r for r in rapp if r.get("ligne") is not None}
+    for x in decisions(d, ("remplacement", "sort_2025")):
+        if x["type"] == "remplacement":
+            for ln in x.get("lignes") or []:
+                r = par_ligne.get(ln)
+                if r is not None and r.get("decision") != "rejete":
+                    r.update(relation="remplacee_par", cible_app=x["camera_id"], relation_etat=x["etat"],
+                             relation_id=x["_id"])
+        else:
+            r = par_ligne.get(x.get("ligne"))
+            if r is not None:
+                r["sort_propose"] = {"v": x["sort"], "ref": x.get("ref", ""), "note": x.get("note", ""),
+                                     "source": x.get("source", ""), "etat": x["etat"], "id": x["_id"]}
+    return rapp
 
 
 def snapshot_2025(d):

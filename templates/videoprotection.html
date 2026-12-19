@@ -50,7 +50,9 @@
       <button class="vp-tab" data-tab="angles" type="button">Angles a dessiner</button>
       <button class="vp-tab" data-tab="comptes" type="button">Comptes</button>
       <button class="vp-tab" data-tab="piste" type="button">Cameras de piste</button>
-      <button class="vp-tab" data-tab="ref" type="button">Reference et campagne</button>
+      <button class="vp-tab" data-tab="campagne" type="button">Campagne</button>
+      <button class="vp-tab" data-tab="controles" type="button">Controles et Cerfa</button>
+      <button class="vp-tab" data-tab="ref" type="button">Reference</button>
     </nav>
 
     <main class="vp-main">
@@ -65,9 +67,11 @@
           <select id="vp-f-en_service" data-champ="en_service"></select>
           <select id="vp-f-regime" data-champ="regime"></select>
           <select id="vp-f-voie_publique_champ" data-champ="voie_publique_champ"></select>
+          <select id="vp-f-emplacement" data-champ="emplacement"></select>
           <select id="vp-f-entite" data-champ="entite"></select>
           <select id="vp-f-permanence" data-champ="permanence"></select>
           <select id="vp-f-enregistrement" data-champ="enregistrement"></select>
+          <select id="vp-f-masques" data-champ="masques"></select>
           <select id="vp-f-origine"><option value="">Origine : toutes</option></select>
           <select id="vp-f-alerte"><option value="">Noms : tous</option><option value="oui">Nom evoquant un lieu non public</option></select>
           <select id="vp-f-presence"><option value="">Inventaire 2025 : tout</option><option value="validee">Rapprochement valide</option><option value="proposee">Rapprochement propose</option><option value="aucune">Sans correspondance proposee</option></select>
@@ -78,7 +82,7 @@
           <table class="vp-table" id="vp-table-tri">
             <thead><tr>
               <th class="vp-col-chk"><input type="checkbox" id="vp-chk-all" title="Tout selectionner (lignes affichees)"></th>
-              <th>Vue</th><th>Site</th><th>Type</th><th>Perimetre</th><th>En service</th><th>Regime</th><th>Voie publique dans le champ</th><th>Entite</th><th>Permanence</th><th>Enregistrement</th><th>2025</th><th>Angle</th>
+              <th>Vue</th><th>Site</th><th>Type</th><th>Perimetre</th><th>En service</th><th>Regime</th><th>Voie publique dans le champ</th><th>Emplacement</th><th>Entite</th><th>Permanence</th><th>Enregistrement</th><th>Masques</th><th>2025</th><th>Angle</th>
             </tr></thead>
             <tbody></tbody>
           </table>
@@ -117,6 +121,13 @@
 
       {# ---------------- Synthese (point 5) ---------------- #}
       <section class="vp-pane" id="vp-pane-synth" hidden>
+        <h3 class="vp-h3">Autorise, appareils et vues : evolutions depuis 2025 (perimetre circuit)</h3>
+        <p class="vp-hint" id="vp-evol-hint"></p>
+        <div class="vp-table-wrap vp-auto"><table class="vp-table vp-table-evol" id="vp-table-evol">
+          <thead><tr><th>Statut</th><th class="num">Autorise (arrete 2026)</th><th class="num">Lignes inventaire 2025</th><th class="num">Appareils</th><th class="num">Vues</th></tr></thead>
+          <tbody></tbody><tfoot></tfoot>
+        </table></div>
+        <h3 class="vp-h3">Detail par site</h3>
         <div class="vp-warn"><span class="material-symbols-outlined">info</span>
           Une vue « sans correspondance proposee » n'est PAS une vue non declaree : le rapprochement n'est qu'une proposition et la liste reellement instruite en 2025 n'est pas confirmee par la prefecture.</div>
         <div class="vp-table-wrap"><table class="vp-table vp-table-synth" id="vp-table-synth">
@@ -138,6 +149,13 @@
 
       {# ---------------- Comptes ---------------- #}
       <section class="vp-pane" id="vp-pane-comptes" hidden>
+        <h3 class="vp-h3">Decisions a valider</h3>
+        <p class="vp-hint">Exclusions et remplacements proposes (tes indications, suivi de l'installateur) : rien ne compte comme decide avant validation. Une exclusion ne supprime rien dans Cockpit.</p>
+        <div class="vp-filters"><select id="vp-dec-type"><option value="">Tous les types</option><option value="exclusion">Exclusions</option><option value="remplacement">Remplacements</option><option value="remplacement_libre">Remplacements du devis non rapproches</option></select>
+          <select id="vp-dec-etat"><option value="">Tous les etats</option><option value="propose">A valider</option><option value="valide">Validees</option><option value="rejete">Rejetees</option></select><span class="vp-count" id="vp-dec-count"></span></div>
+        <div class="vp-table-wrap vp-short"><table class="vp-table" id="vp-table-dec">
+          <thead><tr><th>Type</th><th>Appareil</th><th>Decision proposee</th><th>Lignes 2025</th><th>Source</th><th>Etat</th></tr></thead><tbody></tbody>
+        </table></div>
         <h3 class="vp-h3">Du dossier des cameras au tri du module</h3>
         <p class="vp-hint" id="vp-c-expl"></p>
         <div class="vp-table-wrap vp-short"><table class="vp-table" id="vp-table-ecarts">
@@ -169,7 +187,39 @@
         </table></div>
       </section>
 
-      {# ---------------- Reference et campagne ---------------- #}
+      {# ---------------- Campagne (17 rubriques) ---------------- #}
+      <section class="vp-pane" id="vp-pane-campagne" hidden>
+        <div class="vp-camp">
+          <aside class="vp-camp-nav">
+            <div class="vp-prog"><div class="vp-prog-bar"><span id="vp-prog-fill"></span></div><b id="vp-prog-txt"></b></div>
+            <ol id="vp-rub-list"></ol>
+          </aside>
+          <div class="vp-camp-body">
+            <div class="vp-rub-head">
+              <div><h2 id="vp-rub-titre"></h2><div class="vp-sub2" id="vp-rub-ref"></div></div>
+              <button class="vp-btn vp-btn-primary" id="vp-rub-ok" type="button" title="Confirme les champs repris non vides de la rubrique"><span class="material-symbols-outlined">done_all</span>Tout est exact</button>
+            </div>
+            <p class="vp-hint" id="vp-rub-note"></p>
+            <div class="vp-form" id="vp-rub-form"></div>
+            <div id="vp-rub-liste"></div>
+            <p class="vp-save" id="vp-save"></p>
+          </div>
+        </div>
+      </section>
+
+      {# ---------------- Controles et Cerfa ---------------- #}
+      <section class="vp-pane" id="vp-pane-controles" hidden>
+        <div class="vp-cards">
+          <div class="vp-card" id="vp-card-cerfa"></div>
+          <div class="vp-card" id="vp-card-nombres"></div>
+        </div>
+        <h3 class="vp-h3">Points bloquants <span class="vp-count" id="vp-ctl-nb"></span></h3>
+        <ul class="vp-ctl" id="vp-ctl-bloq"></ul>
+        <h3 class="vp-h3">Avertissements <span class="vp-count" id="vp-ctl-nav"></span></h3>
+        <ul class="vp-ctl" id="vp-ctl-av"></ul>
+      </section>
+
+      {# ---------------- Reference ---------------- #}
       <section class="vp-pane" id="vp-pane-ref" hidden>
         <div class="vp-cards">
           <div class="vp-card" id="vp-card-aut"></div>
@@ -193,6 +243,17 @@
   </div>
 </div>
 
+<div class="vp-modal" id="vp-modal" hidden>
+  <form class="vp-modal-box" id="vp-modal-form">
+    <h3 id="vp-modal-titre"></h3>
+    <div class="vp-form" id="vp-modal-body"></div>
+    <p class="vp-hint is-warn" id="vp-modal-err"></p>
+    <div class="vp-modal-actions">
+      <button class="vp-btn vp-btn-ghost" type="button" id="vp-modal-cancel">Annuler</button>
+      <button class="vp-btn vp-btn-primary" type="submit">Enregistrer</button>
+    </div>
+  </form>
+</div>
 <div id="toast-container"></div>
 <script>window.__vpRoles = {{ vp_roles | tojson }};</script>
 <script src="{{ url_for('static', filename='js/toast.js') }}"></script>
