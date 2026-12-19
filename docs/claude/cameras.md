@@ -299,16 +299,21 @@ boutons). Disposition :
   et menu "Outils" (capturer les cameras affichees, configurateur, dossier
   travaux, dossier cameras admins, modeles, identifiants, masques super
   admin). Les ids des anciens boutons sont gardes sur les entrees de menu.
-- Colonne de gauche (repliable, `cockpit-cameras-fold`) : filtres
+- Colonne de gauche (REPLIEE a l'ouverture, bouton en haut a gauche de la
+  carte pour la deplier) : filtres
   CUMULABLES en pastilles, ET entre familles, OU dans une famille
   (`FAMILIES` / `camFacets` de cameras.js) : etat (en ligne, hors ligne, 4G
   en veille, desactivee, sans identifiants), type de vue (PTZ / fixe : un
   canal actif suffit), liaison (filaire / 4G), angle de vue (dessine / a
   dessiner : un canal sans cone suffit), usage, site, marque. Effectif de
   chaque pastille = cameras qui passent les AUTRES familles. "Afficher" :
-  cameras installees, cameras en projet, angles de vue (couches). Filtres
-  memorises par poste (`cockpit-cameras-filters`) ; `?usage=anpr` impose ce
-  seul filtre. Memes filtres pour le tableau, la capture et le configurateur.
+  cameras installees, cameras en projet, angles de vue (couches). A
+  l'ouverture (demande de Ludo) : aucun filtre, cameras installees + angles
+  de vue, cameras en projet masquees (cochees a la demande, ou d'office en
+  posant une camera en projet) ; rien n'est memorise d'une visite a l'autre.
+  `?usage=anpr` impose ce seul filtre. Memes filtres pour le tableau, la
+  capture et le configurateur. La carte ne se recadre qu'a son ouverture et
+  quand la recherche change, JAMAIS quand on coche / decoche une pastille.
 - Sur la carte, seul un bandeau en haut au centre apparait quand il a quelque
   chose a dire (mode Positions + "Placer une camera sans position", mode
   Angles de vue, camera en projet a poser, progression de la capture).
