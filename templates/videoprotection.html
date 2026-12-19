@@ -51,9 +51,11 @@
       <button class="vp-tab" data-tab="comptes" type="button">Comptes</button>
       <button class="vp-tab" data-tab="piste" type="button">Cameras de piste</button>
       <button class="vp-tab" data-tab="campagne" type="button">Campagne</button>
+      <button class="vp-tab" data-tab="plans" type="button">Plans et pieces</button>
       <button class="vp-tab" data-tab="controles" type="button">Controles et Cerfa</button>
-      <button class="vp-tab" data-tab="ref" type="button">Reference</button>
+      <button class="vp-tab" data-tab="ref" type="button">Reference et versions</button>
     </nav>
+    <div class="vp-lock" id="vp-lock" hidden><span class="material-symbols-outlined">lock</span><span id="vp-lock-txt"></span></div>
 
     <main class="vp-main">
       {# ---------------- Tri des vues ---------------- #}
@@ -127,6 +129,16 @@
           <thead><tr><th>Statut</th><th class="num">Autorise (arrete 2026)</th><th class="num">Lignes inventaire 2025</th><th class="num">Appareils</th><th class="num">Vues</th></tr></thead>
           <tbody></tbody><tfoot></tfoot>
         </table></div>
+        <div class="vp-chips" id="vp-evol-motifs"></div>
+        <details class="vp-details" id="vp-evol-detail"><summary>Detail par camera et par ligne 2025</summary>
+          <div class="vp-filters"><select id="vp-ev-statut"></select><span class="vp-count" id="vp-ev-count"></span></div>
+          <div class="vp-table-wrap vp-short"><table class="vp-table" id="vp-table-evcam">
+            <thead><tr><th>Statut</th><th>Appareil / vue</th><th>Site</th><th>Cree dans Cockpit</th><th>Motifs</th><th>Lignes 2025</th></tr></thead><tbody></tbody>
+          </table></div>
+          <div class="vp-table-wrap vp-short"><table class="vp-table" id="vp-table-evlig">
+            <thead><tr><th>Ligne 2025</th><th>Nom 2025</th><th>Statut</th></tr></thead><tbody></tbody>
+          </table></div>
+        </details>
         <h3 class="vp-h3">Detail par site</h3>
         <div class="vp-warn"><span class="material-symbols-outlined">info</span>
           Une vue « sans correspondance proposee » n'est PAS une vue non declaree : le rapprochement n'est qu'une proposition et la liste reellement instruite en 2025 n'est pas confirmee par la prefecture.</div>
@@ -151,10 +163,10 @@
       <section class="vp-pane" id="vp-pane-comptes" hidden>
         <h3 class="vp-h3">Decisions a valider</h3>
         <p class="vp-hint">Exclusions et remplacements proposes (tes indications, suivi de l'installateur) : rien ne compte comme decide avant validation. Une exclusion ne supprime rien dans Cockpit.</p>
-        <div class="vp-filters"><select id="vp-dec-type"><option value="">Tous les types</option><option value="exclusion">Exclusions</option><option value="remplacement">Remplacements</option><option value="remplacement_libre">Remplacements du devis non rapproches</option></select>
+        <div class="vp-filters"><select id="vp-dec-type"><option value="">Tous les types</option><option value="exclusion">Exclusions</option><option value="remplacement">Remplacements</option><option value="remplacement_libre">Remplacements du devis non rapproches</option><option value="unitaire">Exclusions a confirmer une par une</option></select>
           <select id="vp-dec-etat"><option value="">Tous les etats</option><option value="propose">A valider</option><option value="valide">Validees</option><option value="rejete">Rejetees</option></select><span class="vp-count" id="vp-dec-count"></span></div>
         <div class="vp-table-wrap vp-short"><table class="vp-table" id="vp-table-dec">
-          <thead><tr><th>Type</th><th>Appareil</th><th>Decision proposee</th><th>Lignes 2025</th><th>Source</th><th>Etat</th></tr></thead><tbody></tbody>
+          <thead><tr><th>Type</th><th>Appareil</th><th>Decision proposee</th><th>Lignes 2025</th><th>Dernier etat en base</th><th>Source</th><th>Etat</th></tr></thead><tbody></tbody>
         </table></div>
         <h3 class="vp-h3">Du dossier des cameras au tri du module</h3>
         <p class="vp-hint" id="vp-c-expl"></p>
@@ -207,6 +219,31 @@
         </div>
       </section>
 
+      {# ---------------- Plans et pieces (lot 3) ---------------- #}
+      <section class="vp-pane" id="vp-pane-plans" hidden>
+        <h3 class="vp-h3">Secteurs des plans</h3>
+        <p class="vp-hint">Proposition automatique par regroupement des positions : a renommer puis valider un par un. Un secteur valide n'est jamais recalcule. Les plans portent la mention PROJET tant que la campagne n'est pas verrouillee. Fond : Plan IGN en cache local (scripts/vp_fonds.py), aucune position de camera envoyee.</p>
+        <div class="vp-filters" id="vp-sect-actions"></div>
+        <div class="vp-table-wrap vp-short"><table class="vp-table" id="vp-table-sect">
+          <thead><tr><th>Secteur</th><th class="num">Cameras</th><th>Etat</th><th></th></tr></thead><tbody></tbody>
+        </table></div>
+        <p class="vp-hint" id="vp-sect-info"></p>
+        <div class="vp-cards">
+          <div class="vp-card"><b>Plans (PDF A3)</b><div class="vp-cerfa-btns" id="vp-plans-btns"></div></div>
+        </div>
+        <h3 class="vp-h3">Affiche et droit d'acces</h3>
+        <p class="vp-hint">Textes generes depuis les rubriques de la campagne. Ce sont des projets : une relecture ne vaut que pour la version du texte relue, et un champ manquant laisse la mention PROJET.</p>
+        <div class="vp-cards" id="vp-textes"></div>
+        <h3 class="vp-h3">Faits constates (facultatif)</h3>
+        <p class="vp-hint">Import d'un tableau agrege seulement, 4 colonnes exactement : <b>mois</b> (AAAA-MM), <b>secteur</b>, <b>type de fait</b>, <b>nombre</b>. Aucun nom, aucun texte libre : toute autre colonne refuse le fichier. La main courante n'est jamais copiee. Absent : simple avertissement.</p>
+        <form class="vp-filters" id="vp-faits-form"><input type="file" id="vp-faits-file" accept=".csv,.xlsx" required>
+          <button class="vp-btn vp-btn-primary" type="submit"><span class="material-symbols-outlined">upload</span>Importer</button></form>
+        <div class="vp-table-wrap vp-short"><table class="vp-table" id="vp-table-faits">
+          <thead><tr><th>Fichier</th><th>Importe</th><th>Periode</th><th class="num">Lignes</th><th class="num">Total</th><th>Libelles a relire</th><th>Etat</th></tr></thead><tbody></tbody>
+        </table></div>
+        <div id="vp-faits-synth"></div>
+      </section>
+
       {# ---------------- Controles et Cerfa ---------------- #}
       <section class="vp-pane" id="vp-pane-controles" hidden>
         <div class="vp-cards">
@@ -225,6 +262,12 @@
           <div class="vp-card" id="vp-card-aut"></div>
           <div class="vp-card" id="vp-card-camp"></div>
         </div>
+        <h3 class="vp-h3">Versions de la campagne et verrouillage</h3>
+        <p class="vp-hint">Une version fige tout le contenu de la campagne (empreinte SHA-256, jamais modifiee). Verrouiller cree la version deposee et bloque toute ecriture ; deverrouiller exige un motif. « Preparer la campagne suivante » part de la version deposee : les champs repris sont a confirmer, les dates des epreuves a saisir.</p>
+        <div class="vp-filters" id="vp-ver-actions"></div>
+        <div class="vp-table-wrap vp-short"><table class="vp-table" id="vp-table-ver">
+          <thead><tr><th>N</th><th>Libelle</th><th>Nature</th><th>Creee</th><th>Resume</th><th>Ecarts avec la precedente</th><th>Empreinte</th></tr></thead><tbody></tbody>
+        </table></div>
         <h3 class="vp-h3">References figees</h3>
         <p class="vp-hint">Une reference n'est jamais modifiee : une nouvelle la remplace (empreinte SHA-256 verifiee a chaque affichage).</p>
         <div class="vp-table-wrap"><table class="vp-table" id="vp-table-refs">

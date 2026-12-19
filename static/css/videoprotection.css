@@ -153,3 +153,15 @@ a.vp-btn { text-decoration: none; }
 .vp-modal-actions { display: flex; justify-content: flex-end; gap: 8px; }
 .vp-hint.is-warn, .vp-sub2.is-warn { color: #b45309; }
 .vp-ok { color: #15803d; }
+
+/* ---------------- Lot 3 : verrou, versions, plans et pieces ---------------- */
+.vp-lock { display: flex; gap: 8px; align-items: center; margin: 0 16px; padding: 8px 12px; border-radius: 8px;
+  background: #fef3c7; border: 1px solid #f59e0b; color: #78350f; font-size: 13px; font-weight: 600; }
+.vp-details { margin: 10px 0 18px; }
+.vp-details > summary { cursor: pointer; font-weight: 600; color: #1e3a8a; padding: 4px 0; }
+.vp-texte { flex: 1 1 420px; }
+.vp-texte-blocs { margin: 8px 0; font-size: 12.5px; }
+.vp-texte-blocs dt { font-weight: 700; color: #13203f; margin-top: 6px; }
+.vp-texte-blocs dd { margin: 2px 0 0; color: #334155; }
+.vp-texte-blocs .is-warn { color: #b91c1c; font-weight: 600; }
+#vp-table-sect input[type="text"] { width: 100%; max-width: 360px; }#vp-table-dec .vp-badge { white-space: nowrap; }

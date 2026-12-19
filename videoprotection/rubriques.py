@@ -48,8 +48,11 @@ RUBRIQUES = [
         _c("site.voie", "Adresse du site"), _c("site.code_postal", "Code postal"), _c("site.commune", "Commune"),
         _c("rapport_presentation.activite", "Activite et frequentation", "l"),
         _c("risques", "Risques (texte du Cerfa)", "l"),
+        _c("rapport_presentation.risques", "Risques (rapport de presentation)", "l",
+           aide="Obligatoire : description des risques auxquels le systeme repond"),
         _c("rapport_presentation.faits_constates", "Faits constates par annee", "l",
-           aide="Chiffres agreges et anonymes ; la proposition depuis la main courante viendra avec une validation humaine"),
+           aide="Facultatif. Chiffres agreges et anonymes : importez un tableau (mois, secteur, type de fait, nombre) "
+                "plus bas"),
     ]},
     {"id": "finalites", "titre": "Finalites", "cerfa": "3", "ref": "R. 252-3 1°", "champs": [
         _c("finalites", "Finalites cochees", "f"),

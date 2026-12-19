@@ -10,6 +10,7 @@ from . import cerfa_13806 as C
 from . import modele as M
 from . import rubriques as R
 from . import store as S
+from . import textes as T
 
 
 def personnes_nominatives(d, camp):
@@ -132,6 +133,21 @@ def controles(d):
     if not R.lire(don, "conservation_justification"):
         out.append(_item("bloquant", "Justification de la duree de conservation absente",
                          {"onglet": "campagne", "rubrique": "conservation", "chemin": "conservation_justification"}))
+    if R.vide(R.lire(don, "rapport_presentation.risques")):
+        out.append(_item("bloquant", "Rapport de presentation : description des risques absente (obligatoire)",
+                         {"onglet": "campagne", "rubrique": "site", "chemin": "rapport_presentation.risques"}))
+    # Faits constates : facultatifs (decision du 20/12/2026), jamais bloquants
+    faits_ok = d["vp_faits_imports"].find_one({"campagne_id": camp["_id"], "etat": "valide"})
+    if not faits_ok and R.vide(R.lire(don, "rapport_presentation.faits_constates")):
+        out.append(_item("avertissement", "Faits constates absents (facultatif) : importez un tableau agrege ou "
+                                          "saisissez le texte", {"onglet": "plans"}))
+    elif d["vp_faits_imports"].find_one({"campagne_id": camp["_id"], "etat": "a_valider"}):
+        out.append(_item("avertissement", "Import de faits constates a valider", {"onglet": "plans"}))
+    for cle, (titre, _) in T.MODELES.items():
+        if not d["vp_textes"].find_one({"cle": cle, "empreinte": T.empreinte_modele(cle)}):
+            out.append(_item("avertissement", "%s : texte a relire (projet)" % titre, {"onglet": "plans"}))
+    if not d["vp_secteurs"].find_one({"etat": "valide"}):
+        out.append(_item("avertissement", "Secteurs des plans proposes, non valides", {"onglet": "plans"}))
     if not R.lire(don, "aipd.date"):
         out.append(_item("bloquant", "AIPD absente (date)", {"onglet": "campagne", "rubrique": "aipd", "chemin": "aipd.date"}))
     if not R.lire(don, "cse.date_consultation"):

@@ -200,3 +200,40 @@ def import_rapprochement(d, chemin, qui):
     S.synchroniser(d, qui)
     S.audit(d, qui, "import_rapprochement", detail={"fichier_sha256": sha_fichier, "rapport": rapport})
     return rapport
+
+
+def reparer_doublons_2025(d, qui, appliquer=False):
+    """Lignes 2025 a ID en double (700 x 4) : la reference figee garde ses
+    lignes, mais une seule proposition de rapprochement existait (cle
+    "2025:700"). Les lignes suivantes (cles 70002, 70003...) recoivent leur
+    proposition automatique ; celle de la premiere est recalculee si elle
+    n'a jamais ete decidee par une personne. -> rapport (liste de textes)"""
+    lignes = S.lignes_2025(d)
+    groupes = {}
+    for ln in lignes:
+        groupes.setdefault(ln["id_2025"], []).append(ln)
+    groupes = {k: v for k, v in groupes.items() if len(v) > 1}
+    if not groupes:
+        return ["aucune ligne a ID en double"]
+    vues = [v for v in S.lire_vues(d) if not v["piste"]]
+    rapport = []
+    for id25, grp in groupes.items():
+        premier = d["vp_rapprochement"].find_one({"_id": "2025:%d" % id25}) or {}
+        recalcul = not premier or (premier.get("decision") is None and str(premier.get("source", "")).startswith("automatique"))
+        a_faire = [ln for ln in grp if (ln["id"] == id25 and recalcul)
+                   or (ln["id"] != id25 and not d["vp_rapprochement"].find_one({"_id": "2025:%d" % ln["id"]}))]
+        deja = {r["vue_cle"] for r in d["vp_rapprochement"].find({"vue_cle": {"$ne": None}})
+                if r["_id"] not in {"2025:%d" % ln["id"] for ln in a_faire}}
+        props = M.rapprocher(a_faire, vues, deja)
+        for ln in a_faire:
+            p = props.get(ln["id"])
+            doc = {"_id": "2025:%d" % ln["id"], "ligne": ln["id"], "vue_cle": p["cle"] if p else None,
+                   "statut": p["statut"] if p else "Sans correspondance", "ecart_m": p["ecart_m"] if p else None,
+                   "score": p["score"] if p else None, "observation": ln["anomalie"] or "",
+                   "source": "automatique (nom et distance)", "decision": None, "cree_le": S.maintenant()}
+            rapport.append("ligne %s %s -> %s" % (ln["numero"], ln["nom"], p["statut"] if p else "sans correspondance"))
+            if appliquer:
+                d["vp_rapprochement"].replace_one({"_id": doc["_id"]}, doc, upsert=True)
+    if appliquer:
+        S.audit(d, qui, "reparer_doublons_2025", detail={"rapport": rapport})
+    return rapport

@@ -41,6 +41,10 @@
         var m = /^(\d{4})-(\d{2})-(\d{2})/.exec(s || "");
         return m ? m[3] + "/" + m[2] + "/" + m[1] : (s || "");
     }
+    function quand(s) {
+        var m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/.exec(s || "");
+        return m ? m[3] + "/" + m[2] + "/" + m[1] + " " + m[4] + ":" + m[5] : (s || "");
+    }
     function nat(a, b) { return String(a).localeCompare(String(b), "fr", { numeric: true, sensitivity: "base" }); }
 
     function valLib(champ, v) {
@@ -61,6 +65,7 @@
             Object.keys(S.sel).forEach(function (k) { if (!S.byCle[k]) delete S.sel[k]; });
             fillFilters();
             renderHead();
+            renderLock();
             renderTri();
             renderSynth();
             renderAngles();
@@ -263,7 +268,7 @@
                     '<button class="vp-mini is-ko" data-dec="rejete" type="button" title="Rejeter">rejeter</button> ' : "") +
                     '<span class="vp-relier"><input list="vp-choix" placeholder="Relier a..."><button class="vp-mini" data-dec="relier" type="button">relier</button></span>';
             } else d = '<span class="vp-muted">a decider</span>';
-            return '<tr data-id="' + esc(l.id) + '"><td>' + l.ligne + "</td><td>" + esc(l.nom_2025) +
+            return '<tr data-id="' + esc(l.id) + '"><td>' + esc(l.numero || l.ligne) + "</td><td>" + esc(l.nom_2025) +
                 (l.anomalie ? '<div class="vp-sub2 is-warn">' + esc(l.anomalie) + "</div>" : "") + "</td><td>" + esc(l.type_2025) +
                 "</td><td>" + vue + "</td><td>" + esc(l.statut) + "</td><td>" + (l.ecart_m != null ? Math.round(l.ecart_m) + " m" : "-") +
                 "</td><td>" + esc(l.source) + (l.repere_2026 ? " (" + esc(l.repere_2026) + ")" : "") + "</td><td>" + d + "</td></tr>";
@@ -364,7 +369,7 @@
     // ------------------------------------------------------------ evolutions (synthese)
     function renderEvol() {
         var ev = S.d.evolutions, a = S.d.autorisation || {}, t = a.totaux || {}, u = S.d.campagne ? S.d.campagne.unite_compte : "vue";
-        var ordre = ["inchangee", "remplacee", "ajoutee", "retiree", "a_reposer", "a_decider"], tot = { l: 0, a: 0, v: 0 };
+        var ordre = ["inchangee", "modifiee", "remplacee", "ajoutee", "retiree", "a_reposer", "a_decider"], tot = { l: 0, a: 0, v: 0 };
         var num = function (n) { return n ? String(n) : '<span class="vp-muted">-</span>'; };
         $("vp-table-evol").tBodies[0].innerHTML = ordre.map(function (k) {
             var x = ev.lignes[k];
@@ -382,13 +387,41 @@
             '<tr class="vp-muted"><td>' + esc(ev.libelles.hors_campagne) + '</td><td></td><td class="num">' + h.lignes_2025 + "</td><td></td><td></td></tr>";
         $("vp-evol-hint").innerHTML = "Autorise : " + (t.total != null ? t.total + " cameras (" + t.interieures + " interieures, " + t.exterieures + " exterieures, " +
             t.voie_publique + " voie publique), arrete " + esc(a.numero || "") + ", a confirmer" : "inconnu") +
-            ". L'arrete fixe des nombres, pas une liste : il n'a pas de detail par statut. Les rapprochements et decisions <b>proposes</b> comptent tant qu'ils ne sont pas rejetes.";
+            ". L'arrete fixe des nombres, pas une liste : il n'a pas de detail par statut. Les rapprochements et decisions <b>proposes</b> comptent tant qu'ils ne sont pas rejetes." +
+            " <b>Inchangee</b> : une ligne 2025 pour un appareil, meme type, meme position a 20 m pres, meme regime ; sinon <b>modifiee</b> avec son motif. " +
+            "Chaque ligne 2025 a un statut et un seul : " + ev.total_lignes + " lignes (doublons d'identifiant numerotes a part).";
+        $("vp-evol-motifs").innerHTML = "<span class=\"vp-sub2\">Motifs des modifiees :</span> " + Object.keys(ev.motifs_lib).map(function (k) {
+            return '<span class="vp-chip">' + esc(ev.motifs_lib[k]) + " <b>" + (ev.motifs[k] || 0) + "</b></span>";
+        }).join(" ");
+        var sel = $("vp-ev-statut"), cur = sel.value;
+        sel.innerHTML = '<option value="">Tous les statuts</option>' + ordre.map(function (k) {
+            return '<option value="' + k + '"' + (k === cur ? " selected" : "") + ">" + esc(ev.libelles[k]) + "</option>";
+        }).join("");
+        renderEvolDetail();
+    }
+
+    function renderEvolDetail() {
+        var ev = S.d.evolutions, f = $("vp-ev-statut").value;
+        var cams = ev.cameras.filter(function (c) { return !f || c.statut === f; });
+        var lig = ev.detail_lignes.filter(function (l) { return !f || l.statut === f; });
+        $("vp-ev-count").textContent = cams.length + " camera(s), " + lig.length + " ligne(s) 2025";
+        $("vp-table-evcam").tBodies[0].innerHTML = cams.map(function (c) {
+            return "<tr><td>" + esc(ev.libelles[c.statut] || c.statut) + "</td><td>" + esc(c.appareil) + (c.nom && c.nom !== c.appareil ? '<div class="vp-sub2">' + esc(c.nom) + "</div>" : "") +
+                "</td><td>" + esc(c.site || "-") + "</td><td>" + esc(quand(c.cree_le) || "-") + "</td><td>" +
+                (c.motifs || []).map(function (m) { return esc(ev.motifs_lib[m] || m); }).join(", ") + "</td><td>" +
+                (c.lignes.length ? c.lignes.map(function (l) { return "n. " + esc(l.numero) + " " + esc(l.nom_2025); }).join("<br>") : '<span class="vp-muted">-</span>') + "</td></tr>";
+        }).join("") || '<tr><td colspan="6" class="vp-empty">Aucune</td></tr>';
+        $("vp-table-evlig").tBodies[0].innerHTML = lig.map(function (l) {
+            return "<tr><td>" + esc(l.numero) + "</td><td>" + esc(l.nom_2025) + "</td><td>" + esc(ev.libelles[l.statut] || l.statut) + "</td></tr>";
+        }).join("") || '<tr><td colspan="3" class="vp-empty">Aucune</td></tr>';
     }
 
     // ------------------------------------------------------------ decisions (comptes)
     function renderDecisions() {
         var c = S.comptes, ft = $("vp-dec-type").value, fe = $("vp-dec-etat").value;
-        var rows = c.decisions.filter(function (x) { return (!ft || x.type === ft) && (!fe || x.etat === fe); });
+        var rows = c.decisions.filter(function (x) {
+            return (!ft || x.type === ft || (ft === "unitaire" && x.unitaire)) && (!fe || x.etat === fe);
+        });
         var attente = c.decisions.filter(function (x) { return x.etat === "propose"; }).length;
         $("vp-dec-count").textContent = rows.length + " affichee(s), " + attente + " a valider sur " + c.decisions.length;
         var TYPE = { exclusion: "Exclusion", remplacement: "Remplacement", remplacement_libre: "Remplacement (devis)" };
@@ -396,11 +429,20 @@
             var quoi = x.type === "exclusion" ? "Hors dossier : " + esc(x.motif)
                 : x.type === "remplacement" ? esc(x.travaux_lib) + (x.date ? " le " + esc(frDate(x.date)) : "") + " ; masques a refaire, capture masquee exigee"
                     : "Non rapproche : " + esc(x.devis);
-            return '<tr data-id="' + esc(x.id) + '"><td>' + TYPE[x.type] + "</td><td>" + esc(x.appareil || x.devis || "-") + "</td><td>" + quoi +
-                (x.note ? '<div class="vp-sub2">' + esc(x.note) + "</div>" : "") + "</td><td>" +
-                (x.lignes.length ? x.lignes.map(function (l) { return "n. " + l.ligne + " " + esc(l.nom_2025); }).join("<br>") : '<span class="vp-muted">-</span>') +
-                '</td><td class="vp-sub2">' + esc(x.source) + "</td><td>" + etatDecision(x) + "</td></tr>";
-        }).join("") || '<tr><td colspan="6" class="vp-empty">Aucune decision</td></tr>';
+            var k = x.cockpit;
+            var base = !k ? '<span class="vp-muted">absent de la base</span>'
+                : (k.actif ? '<span class="vp-badge is-weak">actif</span>' : '<span class="vp-badge">inactif</span>') +
+                " " + k.canaux_actifs + "/" + k.canaux + " canal(aux) actif(s)" + '<div class="vp-sub2">' + esc(k.modele || "") + (k.site ? " &middot; " + esc(k.site) : "") +
+                (k.maj_le ? "<br>modifie le " + esc(quand(k.maj_le)) : "") + "</div>";
+            return '<tr data-id="' + esc(x.id) + '"' + (x.motif_requis ? ' data-motif="1"' : "") + "><td>" + TYPE[x.type] +
+                (x.unitaire ? '<div><span class="vp-badge is-weak">a confirmer une par une</span></div>' : "") + "</td><td>" + esc(x.appareil || x.devis || "-") + "</td><td>" + quoi +
+                (x.note ? '<div class="vp-sub2">' + esc(x.note) + "</div>" : "") +
+                (x.motif_saisi ? '<div class="vp-sub2">Motif saisi : ' + esc(x.motif_saisi) + "</div>" : "") +
+                (x.rejet_motif ? '<div class="vp-sub2 is-warn">Retiree : ' + esc(x.rejet_motif) + "</div>" : "") +
+                (x.motif_requis && x.etat === "propose" ? '<div class="vp-sub2 is-warn">Appareil actif en base : motif a saisir pour valider</div>' : "") + "</td><td>" +
+                (x.lignes.length ? x.lignes.map(function (l) { return "n. " + esc(l.numero || l.ligne) + " " + esc(l.nom_2025); }).join("<br>") : '<span class="vp-muted">-</span>') +
+                "</td><td>" + base + '</td><td class="vp-sub2">' + esc(x.source) + "</td><td>" + etatDecision(x) + "</td></tr>";
+        }).join("") || '<tr><td colspan="7" class="vp-empty">Aucune decision</td></tr>';
     }
 
     function etatDecision(x) {
@@ -413,8 +455,21 @@
             : '<button class="vp-mini" data-decision="annuler" type="button">annuler</button>');
     }
 
-    function decider(id, action) {
-        return api("/api/videoprotection/decisions/" + encodeURIComponent(id), { action: action }).then(function () {
+    function decider(id, action, motifRequis) {
+        if (action === "valider" && motifRequis) {
+            return showPromptToast("Appareil actif en base : motif de l'exclusion (8 caracteres au moins)", { okLabel: "Valider", cancelLabel: "Annuler" }).then(function (m) {
+                if (m == null) return;
+                if (String(m).trim().length < 8) { showToast("error", "Motif trop court"); return; }
+                return deciderEnvoi(id, action, String(m).trim());
+            });
+        }
+        return deciderEnvoi(id, action);
+    }
+
+    function deciderEnvoi(id, action, motif) {
+        var body = { action: action };
+        if (motif) body.motif = motif;
+        return api("/api/videoprotection/decisions/" + encodeURIComponent(id), body).then(function () {
             showToast("success", action === "valider" ? "Decision validee" : action === "rejeter" ? "Decision rejetee" : "Decision remise en proposition");
             return Promise.all([loadComptes(), load()]);
         }).catch(fail);
@@ -450,7 +505,8 @@
                     (p.note ? '<div class="vp-sub2">' + esc(p.note) + "</div>" : "") + '<div class="vp-sub2">' + esc(p.source) + "</div>" +
                     (EDIT && p.etat === "propose" ? '<button class="vp-mini is-ok" data-decision="valider" type="button">valider</button> <button class="vp-mini is-ko" data-decision="rejeter" type="button">rejeter</button>' : "") + "</div>";
             }
-            return '<tr data-id="' + esc(l.id) + '"><td>' + l.ligne + "</td><td>" + esc(l.nom_2025) +
+            return '<tr data-id="' + esc(l.id) + '"><td>' + esc(l.numero || l.ligne) + "</td><td>" + esc(l.nom_2025) +
+                (l.a_decider_note ? '<div class="vp-sub2 is-warn">' + esc(l.a_decider_note) + "</div>" : "") +
                 (l.rejete ? ' <span class="vp-badge is-rej">proposition rejetee</span>' : "") +
                 (l.remplacee_par ? '<div class="vp-sub2">Remplacee par ' + esc(l.remplacee_par) + "</div>" : "") +
                 (l.anomalie ? '<div class="vp-sub2 is-warn">' + esc(l.anomalie) + "</div>" : "") + "</td><td>" + esc(l.type_2025) +
@@ -733,8 +789,189 @@
         }
     }
 
+    // ------------------------------------------------------------ verrouillage et versions
+    var SIGN = ROLES.indexOf("signataire") >= 0;
+
+    function renderLock() {
+        var c = S.d.campagne;
+        var on = !!(c && c.verrouillee);
+        $("vp-lock").hidden = !on;
+        if (on) $("vp-lock-txt").textContent = "Campagne " + (c.nom || "") + " : " + (c.statut_lib || "verrouillee") +
+            ". Lecture seule : deverrouiller avec un motif (signataire) ou preparer la campagne suivante (onglet Reference et versions).";
+    }
+
+    function demanderMotif(msg) {
+        return showPromptToast(msg, { okLabel: "Confirmer", cancelLabel: "Annuler" }).then(function (m) {
+            if (m == null) return null;
+            m = String(m).trim();
+            if (m.length < 8) { showToast("error", "Motif trop court (8 caracteres au moins)"); return null; }
+            return m;
+        });
+    }
+
+    function loadVersions() {
+        return api("/api/videoprotection/versions").then(function (r) {
+            S.ver = r;
+            var c = r.campagne, act = [];
+            act.push('<span class="vp-count">Campagne : <b>' + esc(c.nom || "-") + "</b> &middot; " + esc(c.statut_lib || "") +
+                (c.verrou ? " (version " + c.verrou.numero + (c.verrou.incomplet ? ", deposee incomplete : " + esc(c.verrou.motif) : "") + ")" : "") + "</span>");
+            if (EDIT && !c.verrouillee) act.push('<button class="vp-btn" type="button" data-ver="figer"><span class="material-symbols-outlined">photo_camera</span>Figer une version</button>');
+            if (SIGN && !c.verrouillee) act.push('<button class="vp-btn vp-btn-primary" type="button" data-ver="verrouiller"><span class="material-symbols-outlined">lock</span>Verrouiller (depot)</button>');
+            if (SIGN && c.statut === "verrouillee") {
+                act.push('<button class="vp-btn" type="button" data-ver="deverrouiller"><span class="material-symbols-outlined">lock_open</span>Deverrouiller</button>');
+                act.push('<button class="vp-btn vp-btn-primary" type="button" data-ver="suivante"><span class="material-symbols-outlined">forward</span>Preparer la campagne suivante</button>');
+            }
+            $("vp-ver-actions").innerHTML = act.join(" ");
+            var NAT = { figee: "Figee", deposee: "Deposee" };
+            $("vp-table-ver").tBodies[0].innerHTML = r.versions.map(function (v) {
+                var rs = v.resume || {}, p = rs.provisoires || {}, e = v.ecarts;
+                var ec = !e ? '<span class="vp-muted">premiere version</span>'
+                    : [e.champs_campagne.length ? e.champs_campagne.length + " champ(s) de campagne" : "",
+                        e.vues.ajoutees ? e.vues.ajoutees + " vue(s) ajoutee(s)" : "",
+                        e.vues.retirees ? e.vues.retirees + " vue(s) retiree(s)" : "",
+                        e.vues.modifiees ? e.vues.modifiees + " vue(s) modifiee(s)" : "",
+                        e.decisions.nouvelles + e.decisions.changees ? (e.decisions.nouvelles + e.decisions.changees) + " decision(s)" : ""]
+                        .filter(Boolean).join(", ") || "aucun ecart";
+                return "<tr><td>" + v.numero + (v.courante ? "" : '<div class="vp-sub2">' + esc(v.campagne) + "</div>") + "</td><td>" + esc(v.libelle) +
+                    "</td><td>" + (NAT[v.nature] || esc(v.nature)) + "</td><td>" + esc(quand(v.cree_le)) + '<div class="vp-sub2">' + esc(v.cree_par) + "</div></td><td>" +
+                    rs.vues + " vues ; valide : " + (p.total != null ? p.total : "?") + " ; " + rs.personnes + " personne(s)</td><td>" + ec + "</td><td>" +
+                    (v.integre ? '<span class="vp-badge is-val" title="' + esc(v.sha256) + '">intacte</span>' : '<span class="vp-badge is-rej">ALTEREE</span>') + "</td></tr>";
+            }).join("") || '<tr><td colspan="7" class="vp-empty">Aucune version</td></tr>';
+        }).catch(fail);
+    }
+
+    function actionVersion(a) {
+        var p;
+        if (a === "figer") {
+            p = showPromptToast("Libelle de la version", { okLabel: "Figer", cancelLabel: "Annuler" }).then(function (lib) {
+                if (!lib) return;
+                return api("/api/videoprotection/versions", { libelle: lib }).then(function (r) { showToast("success", "Version " + r.numero + " figee"); });
+            });
+        } else if (a === "verrouiller") {
+            p = api("/api/videoprotection/controles").then(function (ctl) {
+                var inc = !ctl.depot.possible;
+                var msg = inc ? "Dossier INCOMPLET (" + ctl.depot.manques.length + " manque(s), " + ctl.depot.erreurs_cerfa + " erreur(s) Cerfa). Motif du verrouillage :"
+                    : "Verrouiller la campagne ? Une version deposee est figee et plus rien n'est modifiable sans deverrouillage motive.";
+                var q = inc ? demanderMotif(msg) : showConfirmToast(msg, { okLabel: "Verrouiller", cancelLabel: "Annuler" }).then(function (ok) { return ok ? "" : null; });
+                return q.then(function (motif) {
+                    if (motif == null) return;
+                    return api("/api/videoprotection/campagne/verrouiller", { motif: motif, libelle: "Dossier depose" }).then(function (r) {
+                        showToast("success", "Campagne verrouillee (version " + r.version + ")");
+                    });
+                });
+            });
+        } else if (a === "deverrouiller") {
+            p = demanderMotif("Motif du deverrouillage").then(function (m) {
+                if (m == null) return;
+                return api("/api/videoprotection/campagne/deverrouiller", { motif: m }).then(function () { showToast("success", "Campagne deverrouillee"); });
+            });
+        } else if (a === "suivante") {
+            p = showPromptToast("Nom de la nouvelle campagne", { okLabel: "Preparer", cancelLabel: "Annuler" }).then(function (nom) {
+                if (!nom) return;
+                return api("/api/videoprotection/campagne/suivante", { nom: nom }).then(function (r) {
+                    showToast("success", "Campagne preparee : " + r.personnes + " personne(s) et " + r.epreuves + " epreuve(s) reprises, a confirmer");
+                    S.camp = null;
+                });
+            });
+        }
+        return p.then(function () { return Promise.all([loadVersions(), load()]); }).catch(fail);
+    }
+
+    // ------------------------------------------------------------ plans, textes, faits
+    function loadPlans() {
+        return Promise.all([api("/api/videoprotection/secteurs"), api("/api/videoprotection/textes"), api("/api/videoprotection/faits")]).then(function (r) {
+            var s = r[0], t = r[1].textes, f = r[2];
+            var valides = s.secteurs.filter(function (x) { return x.etat === "valide"; }).length;
+            $("vp-sect-actions").innerHTML = EDIT && !valides ? '<button class="vp-btn" type="button" data-sect="proposer"><span class="material-symbols-outlined">auto_awesome</span>' +
+                (s.secteurs.length ? "Refaire la proposition" : "Proposer des secteurs") + "</button>" : "";
+            $("vp-table-sect").tBodies[0].innerHTML = s.secteurs.map(function (x) {
+                return '<tr data-sid="' + esc(x.id) + '"><td>' + (EDIT ? '<input type="text" maxlength="80" value="' + esc(x.nom) + '">' : esc(x.nom)) +
+                    '<div class="vp-sub2">' + esc(x.cameras.slice(0, 12).join(", ")) + (x.cameras.length > 12 ? "..." : "") + '</div></td><td class="num">' + x.cameras.length +
+                    "</td><td>" + (x.etat === "valide" ? '<span class="vp-badge is-val">valide</span>' : '<span class="vp-badge is-prop">propose</span>') + "</td><td>" +
+                    (EDIT ? '<button class="vp-mini" type="button" data-sect="nom">renommer</button>' + (x.etat !== "valide" ? ' <button class="vp-mini is-ok" type="button" data-sect="valider">valider</button>' : "") : "") +
+                    "</td></tr>";
+            }).join("") || '<tr><td colspan="4" class="vp-empty">Aucun secteur : lancez la proposition</td></tr>';
+            var fonds = Object.keys(s.fonds).map(function (z) { return "zoom " + z + " : " + s.fonds[z] + " tuile(s)"; }).join(", ");
+            $("vp-sect-info").innerHTML = s.total + " cameras (appareils) du perimetre circuit en service. Angles dessines : " + s.angles.dessines + " vue(s) sur " + s.angles.total +
+                ". Fond en cache : " + esc(fonds || "aucun (plans sur fond blanc)") + "." +
+                (s.sans_position.length ? "<br>Sans position sur le plan (" + s.sans_position.length + ") : " + esc(s.sans_position.join(", ")) : "") +
+                (s.rattachees.length ? "<br>" + s.rattachees.length + " camera(s) hors des secteurs enregistres, rattachee(s) au plus proche : " + esc(s.rattachees.join(", ")) : "");
+            $("vp-plans-btns").innerHTML = Object.keys(s.types).map(function (k) {
+                var off = k !== "masse" && !s.secteurs.length;
+                return off ? '<button class="vp-btn" type="button" disabled title="Secteurs a proposer">' + esc(s.types[k]) + "</button>"
+                    : '<a class="vp-btn" href="/api/videoprotection/plans/' + k + '"><span class="material-symbols-outlined">map</span>' + esc(s.types[k]) + "</a>";
+            }).join("");
+            $("vp-textes").innerHTML = Object.keys(t).map(function (k) {
+                var x = t[k];
+                return '<div class="vp-card vp-texte" data-texte="' + k + '"><b>' + esc(x.titre) + "</b> " +
+                    (x.relu ? '<span class="vp-badge is-val">relu par ' + esc(x.relu_par) + " le " + esc(quand(x.relu_le)) + "</span>"
+                        : '<span class="vp-badge is-prop">projet a relire</span>' + (x.ancienne_relecture ? ' <span class="vp-sub2 is-warn">le modele a change depuis la derniere relecture</span>' : "")) +
+                    '<div class="vp-sub2">' + esc(x.fondements) + "</div>" +
+                    (x.manques.length ? '<div class="vp-sub2 is-warn">A completer : ' + esc(x.manques.join(", ")) + "</div>" : "") +
+                    '<dl class="vp-texte-blocs">' + x.blocs.map(function (b) {
+                        return "<dt>" + esc(b.titre) + "</dt><dd>" + esc(b.texte).replace(/\[(a|\u00e0) compl[^\]]+\]/g, function (m) { return '<span class="is-warn">' + m + "</span>"; }) + "</dd>";
+                    }).join("") + "</dl>" +
+                    '<div class="vp-cerfa-btns"><a class="vp-btn" href="/api/videoprotection/textes/' + k + '.pdf"><span class="material-symbols-outlined">picture_as_pdf</span>PDF</a>' +
+                    (EDIT && !x.relu ? '<button class="vp-btn" type="button" data-relu="' + k + '"><span class="material-symbols-outlined">task_alt</span>Marquer comme relu</button>' : "") + "</div></div>";
+            }).join("");
+            $("vp-faits-form").hidden = !EDIT;
+            var ETAT = { a_valider: '<span class="vp-badge is-prop">a valider</span>', valide: '<span class="vp-badge is-val">valide</span>', retire: '<span class="vp-badge is-rej">retire</span>' };
+            $("vp-table-faits").tBodies[0].innerHTML = f.imports.map(function (i) {
+                return '<tr data-fid="' + esc(i.id) + '"><td>' + esc(i.fichier) + "</td><td>" + esc(quand(i.le)) + '<div class="vp-sub2">' + esc(i.par) + "</div></td><td>" +
+                    esc(i.periode.join(" a ")) + '</td><td class="num">' + i.lignes + (i.refus.length ? '<div class="vp-sub2 is-warn">' + i.refus.length + " refusee(s)</div>" : "") +
+                    '</td><td class="num">' + i.total + '</td><td class="vp-sub2">Secteurs : ' + esc(i.secteurs.join(", ")) + "<br>Types : " + esc(i.types.join(", ")) +
+                    (i.refus.length ? "<br>Refus : " + esc(i.refus.slice(0, 5).map(function (x) { return "ligne " + x.ligne + " (" + x.motif + ")"; }).join(", ")) : "") + "</td><td>" + (ETAT[i.etat] || esc(i.etat)) +
+                    (EDIT && i.etat === "a_valider" ? ' <button class="vp-mini is-ok" type="button" data-fait="valider">libelles relus, valider</button>' : "") +
+                    (EDIT && i.etat !== "retire" ? ' <button class="vp-mini is-ko" type="button" data-fait="retirer">retirer</button>' : "") + "</td></tr>";
+            }).join("") || '<tr><td colspan="7" class="vp-empty">Aucun import (facultatif)</td></tr>';
+            $("vp-faits-synth").innerHTML = f.synthese.length ? '<p class="vp-hint"><b>Imports valides, par annee :</b></p><ul class="vp-list">' + f.synthese.map(function (a) {
+                return "<li>" + a.annee + " : " + a.total + " fait(s) (" + a.types.map(function (x) { return esc(x.type) + " " + x.nombre; }).join(", ") + ")</li>";
+            }).join("") + "</ul>" : "";
+        }).catch(fail);
+    }
+
+    function bindPlans() {
+        $("vp-pane-plans").addEventListener("click", function (e) {
+            var b = e.target.closest("button");
+            if (!b) return;
+            var p = null;
+            if (b.dataset.sect === "proposer") {
+                p = api("/api/videoprotection/secteurs/proposer", {}).then(function (r) { showToast("success", r.nombre + " secteurs proposes"); });
+            } else if (b.dataset.sect) {
+                var tr = b.closest("tr"), body = b.dataset.sect === "valider" ? { action: "valider", nom: tr.querySelector("input").value } : { nom: tr.querySelector("input").value };
+                p = api("/api/videoprotection/secteurs/" + encodeURIComponent(tr.dataset.sid), body).then(function () { showToast("success", "Secteur enregistre"); });
+            } else if (b.dataset.relu) {
+                p = showConfirmToast("Confirmer la relecture de ce texte (cette version du modele seulement) ?", { okLabel: "Relu", cancelLabel: "Annuler" }).then(function (ok) {
+                    if (ok) return api("/api/videoprotection/textes/" + b.dataset.relu + "/relu", {}).then(function () { showToast("success", "Relecture enregistree"); });
+                });
+            } else if (b.dataset.fait) {
+                p = api("/api/videoprotection/faits/" + encodeURIComponent(b.closest("tr").dataset.fid) + "/" + b.dataset.fait, {}).then(function () { showToast("success", "Import mis a jour"); });
+            }
+            if (p) p.then(loadPlans).catch(fail);
+        });
+        $("vp-faits-form").addEventListener("submit", function (e) {
+            e.preventDefault();
+            var f = $("vp-faits-file").files[0];
+            if (!f) return;
+            var fd = new FormData();
+            fd.append("fichier", f);
+            fetch("/api/videoprotection/faits", { method: "POST", credentials: "same-origin", headers: { "X-CSRFToken": csrf() }, body: fd }).then(function (r) {
+                return r.json().then(function (j) { if (!r.ok) throw new Error(j.error || ("Erreur " + r.status)); return j; });
+            }).then(function (j) {
+                showToast("success", j.lignes + " ligne(s) importee(s)" + (j.refus ? ", " + j.refus + " refusee(s)" : "") + " : libelles a relire puis valider");
+                $("vp-faits-form").reset();
+                return loadPlans();
+            }).catch(fail);
+        });
+        $("vp-ver-actions").addEventListener("click", function (e) {
+            var b = e.target.closest("button[data-ver]");
+            if (b) actionVersion(b.dataset.ver);
+        });
+    }
+
     // ------------------------------------------------------------ evenements
     function bind() {
+        bindPlans();
         document.querySelectorAll(".vp-tab").forEach(function (b) {
             b.addEventListener("click", function () {
                 S.tab = b.dataset.tab;
@@ -744,6 +981,8 @@
                 if (S.tab === "comptes") loadComptes();
                 if (S.tab === "campagne" && !S.camp) loadCamp();
                 if (S.tab === "controles") loadCtl();
+                if (S.tab === "plans") loadPlans();
+                if (S.tab === "ref") loadVersions();
                 if (history.replaceState) history.replaceState(null, "", "#" + S.tab);
             });
         });
@@ -754,8 +993,9 @@
         ["vp-dec-type", "vp-dec-etat"].forEach(function (id) { $(id).addEventListener("change", renderDecisions); });
         $("vp-table-dec").addEventListener("click", function (e) {
             var b = e.target.closest("button[data-decision]");
-            if (b) decider(b.closest("tr").dataset.id, b.dataset.decision);
+            if (b) decider(b.closest("tr").dataset.id, b.dataset.decision, b.closest("tr").dataset.motif === "1");
         });
+        $("vp-ev-statut").addEventListener("change", renderEvolDetail);
         // Liens "corriger" des controles
         $("vp-pane-controles").addEventListener("click", function (e) {
             var b = e.target.closest("button[data-lien]");

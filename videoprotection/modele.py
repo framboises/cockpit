@@ -69,6 +69,7 @@ SORTS_RETIREES = {"retiree", "jamais_posee", "doublon"}
 STATUT_REFERENCE = {
     "provisoire_non_confirme": "Provisoire, non confirmee par la prefecture",
     "confirme_prefecture": "Confirmee par la prefecture",
+    "depose_non_confirme": "Dossier depose (version figee), non confirme par la prefecture",
 }
 
 
@@ -171,6 +172,9 @@ def vues_cockpit(appareils, geo, est_piste, est_cellulaire):
                 "actif": d.get("enabled") is not False and c.get("enabled") is not False,
                 "alerte_nom": alerte_non_public(c.get("name") or d.get("name") or ""),
                 "angle": isinstance(v, dict) and v.get("az") is not None,
+                # Angle dessine (plans) : azimut, ouverture, portee ; jamais l'auteur
+                "cone": {k: float(v[k]) for k in ("az", "fov", "range") if v.get(k) is not None}
+                if isinstance(v, dict) and v.get("az") is not None else None,
                 "lat": pos[0] if pos else None, "lng": pos[1] if pos else None,
             })
     out.sort(key=lambda x: (naturel(x["appareil"]), x["canal"]))
@@ -182,6 +186,25 @@ def alerte_non_public(nom):
     zone reservee au personnel (signalement seulement), sinon ""."""
     m = NON_PUBLIC_RE.search(sans_accent(nom))
     return m.group(0) if m else ""
+
+
+def numeroter_lignes(lignes):
+    """Lignes de l'inventaire 2025 avec une cle UNIQUE. L'inventaire porte
+    des ID en double (700 x 4, lignes "CMP-...") : la premiere garde son ID,
+    les suivantes recoivent ID x 100 + rang (70002, 70003...), l'ID d'origine
+    reste dans `id_2025` et `numero` affiche "700 (2/4)". La reference figee
+    n'est jamais modifiee : la numerotation est calculee a la lecture."""
+    total = {}
+    for ln in lignes:
+        total[ln["id"]] = total.get(ln["id"], 0) + 1
+    vus, out = {}, []
+    for ln in lignes:
+        i = ln["id"]
+        vus[i] = vus.get(i, 0) + 1
+        k, n = vus[i], total[i]
+        out.append(dict(ln, id=i if k == 1 else i * 100 + k, id_2025=i,
+                        numero=str(i) if n == 1 else "%s (%d/%d)" % (i, k, n)))
+    return out
 
 
 def faits_inventaire(vues, rapprochements, lignes_2025):
@@ -499,10 +522,19 @@ def doublons_2025(rapprochements, vues):
 
 
 # ---------------------------------------------------------------- evolutions depuis 2025
-EVOLUTIONS = {"inchangee": "Inchangees (deja declarees)", "remplacee": "Remplacees",
-              "ajoutee": "Ajoutees (aucune ligne 2025)", "retiree": "Retirees (ou doublons 2025)",
+EVOLUTIONS = {"inchangee": "Inchangees (une ligne, meme type, meme position, meme regime)",
+              "modifiee": "Modifiees (deplacee, type change, lignes fusionnees...)",
+              "remplacee": "Remplacees", "ajoutee": "Ajoutees (aucune ligne 2025)",
+              "retiree": "Retirees (ou doublons 2025)",
               "a_reposer": "4G reposees aux epreuves (absentes de Cockpit)", "a_decider": "Lignes 2025 a decider",
               "hors_campagne": "Hors campagne circuit (musee, Technoparc, hors dossier)"}
+# Motifs d'une camera "modifiee" (une camera peut en cumuler plusieurs)
+MOTIFS_EVOLUTION = {"deplacee": "Deplacee (plus de 20 m)", "position_inconnue": "Position non comparable",
+                    "type": "Type change", "fusion": "Plusieurs lignes 2025 fusionnees",
+                    "regime": "Regime change"}
+SEUIL_DEPLACEMENT_M = 20
+# Type de l'inventaire 2025 -> (objectif mobile ?, 4G ?)
+TYPES_2025 = {"FIXE": (False, False), "DOME": (True, False), "DOME 4G": (True, True), "DOME 360": (False, False)}
 
 
 def sort_de(r):
@@ -510,52 +542,141 @@ def sort_de(r):
     return r.get("sort_2025") or ((r.get("sort_propose") or {}).get("v"))
 
 
-def evolutions(vues, champs_par_cle, rapprochements, remplacements):
-    """Autorise / inventaire 2025 / appareils / vues, par statut, pour le
-    perimetre circuit. Les rapprochements et decisions PROPOSES comptent (le
-    tableau le dit) ; un rapprochement rejete ne compte pas.
-    remplacements : {camera_id: {"travaux": "termine" | "prevu", ...}}
-    -> {"lignes": {statut: {lignes_2025, appareils, vues}}, "remplacement_prevu": {appareils, vues}}"""
+def _motifs_ligne(ln, r, vue, champs):
+    """Ecarts entre une ligne 2025 et la vue qu'elle designe."""
+    m = set()
+    st = sans_accent((r or {}).get("statut"))
+    t = TYPES_2025.get(str(ln.get("type") or "").strip().upper())
+    if vue is not None:
+        if t is not None and (t[0] != bool(vue["ptz"]) or t[1] != bool(vue.get("cellulaire"))):
+            m.add("type")
+        d = distance_m((ln.get("lat"), ln.get("lng")) if ln.get("lat") is not None else None,
+                       (vue["lat"], vue["lng"]) if vue.get("lat") is not None else None)
+        if d is None:
+            m.add("position_inconnue")
+        elif d > SEUIL_DEPLACEMENT_M:
+            m.add("deplacee")
+        reg = ((champs or {}).get("regime") or {})
+        epreuves = COMMENTAIRE_EPREUVES in sans_accent(ln.get("commentaire"))
+        if epreuves and reg.get("v") and reg["v"] != "voie_publique":
+            m.add("regime")
+        if not epreuves and reg.get("v") == "voie_publique" and reg.get("etat") == "valide":
+            m.add("regime")
+    # Constats du fichier de rapprochement (fait par une personne)
+    if "position diff" in st:
+        m.add("deplacee")
+    if "declaree en fixe, ptz" in st:
+        m.add("type")
+    return m
+
+
+def evolutions(vues, champs_par_cle, rapprochements, remplacements, lignes=None, unite="appareil"):
+    """Chaque ligne de l'inventaire 2025 recoit UN sort et un seul ; chaque
+    appareil (ou vue, selon l'unite) du perimetre circuit un statut :
+    remplacee (travaux termines), ajoutee (aucune ligne), modifiee (motifs),
+    inchangee (une ligne pour une camera, meme type, position a 20 m pres,
+    meme regime). Les rapprochements et decisions PROPOSES comptent ; un
+    rapprochement rejete ne compte pas.
+    lignes : lignes 2025 numerotees (numeroter_lignes) ; sans elles, seules
+    les lignes des rapprochements comptent.
+    -> {"lignes": {statut: {lignes_2025, appareils, vues}}, "motifs": {motif: n},
+        "remplacement_prevu": {appareils, vues}, "par_ligne": {ligne: statut},
+        "cameras": [{camera_id, cle?, statut, motifs, lignes, vues}], "total_lignes"}"""
+    vue_de = {v["cle"]: v for v in vues}
     app_de = {v["cle"]: v["camera_id"] for v in vues}
-    per_app = {}
+    rapp = {r["ligne"]: r for r in rapprochements if r.get("ligne") is not None}
+    if lignes is None:
+        lignes = [{"id": k} for k in rapp]
+    par_ln = {ln["id"]: ln for ln in lignes}
+    circuit = {}
     for v in vues:
         if perimetre_de(champs_par_cle.get(v["cle"])) == "circuit":
-            per_app.setdefault(v["camera_id"], []).append(v["cle"])
-    hors = {v["camera_id"] for v in vues} - set(per_app)
-    lignes_app = {}
+            circuit.setdefault(v["camera_id"], []).append(v["cle"])
+    groupe_de = (lambda cle: app_de[cle]) if unite == "appareil" else (lambda cle: cle)
+    # 1. Ligne -> camera (vue ou appareil remplacant) ou orpheline
+    vers = {}            # ligne -> (camera_id, cle vue | None)
     orphelines = []
-    for r in rapprochements:
-        if r.get("ligne") is None:
-            continue
-        app = None
+    for i in par_ln:
+        r = rapp.get(i) or {}
         if r.get("relation") == "remplacee_par" and r.get("cible_app") and r.get("relation_etat") != "rejete":
-            app = r["cible_app"]
+            vers[i] = (r["cible_app"], None)
+        elif r.get("vue_cle") and r.get("decision") != "rejete" and r["vue_cle"] in app_de:
+            vers[i] = (app_de[r["vue_cle"]], r["vue_cle"])
         elif r.get("vue_cle") and r.get("decision") != "rejete":
-            app = app_de.get(r["vue_cle"])
-        if app:
-            lignes_app.setdefault(app, []).append(r["ligne"])
+            vers[i] = (None, None)           # vue absente du tri (piste, disparue)
         else:
-            orphelines.append(r)
+            orphelines.append(i)
+    # 2. Statut de chaque camera du circuit
+    groupes = {}
+    for app, cles in circuit.items():
+        for cle in cles:
+            groupes.setdefault(groupe_de(cle), {"camera_id": app, "cles": []})["cles"].append(cle)
+    lignes_de = {}
+    for i, (app, cle) in vers.items():
+        if app is None:
+            continue
+        g = groupe_de(cle) if (cle and unite == "vue") else app
+        if unite == "vue" and cle is None:
+            g = (circuit.get(app) or [None])[0]       # remplacement : premiere vue de l'appareil
+        lignes_de.setdefault(g, []).append(i)
     out = {k: {"lignes_2025": 0, "appareils": 0, "vues": 0} for k in EVOLUTIONS}
+    motifs_n = {k: 0 for k in MOTIFS_EVOLUTION}
     prevu = {"appareils": 0, "vues": 0}
-    for app, cles in per_app.items():
+    cameras, statut_groupe = [], {}
+    for g, info in groupes.items():
+        app = info["camera_id"]
         rp = (remplacements.get(app) or {}).get("travaux")
-        st = "remplacee" if rp == "termine" else "inchangee" if app in lignes_app else "ajoutee"
-        out[st]["appareils"] += 1
-        out[st]["vues"] += len(cles)
-        out[st]["lignes_2025"] += len(lignes_app.get(app, []))
+        lg = sorted(lignes_de.get(g, []))
+        motifs = set()
+        if rp == "termine":
+            st = "remplacee"
+        elif not lg:
+            st = "ajoutee"
+        else:
+            if len(lg) > 1:
+                motifs.add("fusion")
+            for i in lg:
+                cle = vers[i][1]
+                motifs |= _motifs_ligne(par_ln.get(i) or {}, rapp.get(i), vue_de.get(cle) if cle else None,
+                                        champs_par_cle.get(cle) if cle else None)
+            st = "modifiee" if motifs else "inchangee"
+        statut_groupe[g] = st
+        n_vues = len(info["cles"])
+        cameras.append({"camera_id": app, "cle": g if unite == "vue" else None, "statut": st,
+                        "motifs": sorted(motifs), "lignes": lg, "vues": n_vues, "travaux": rp})
+        if st == "modifiee":
+            for k in motifs:
+                motifs_n[k] += 1
         if rp == "prevu":
             prevu["appareils"] += 1
-            prevu["vues"] += len(cles)
-    for app in hors:
-        out["hors_campagne"]["lignes_2025"] += len(lignes_app.get(app, []))
-    for app in set(lignes_app) - set(app_de.values()):     # cible absente des vues
-        out["a_decider"]["lignes_2025"] += len(lignes_app[app])
-    for r in orphelines:
-        s = sort_de(r)
-        st = "retiree" if s in SORTS_RETIREES else "a_reposer" if s == "a_reposer" else "a_decider"
+            prevu["vues"] += n_vues
+    # Compte des cameras : appareils ET vues par statut (un appareil a cheval
+    # sur deux statuts en unite "vue" compte dans chacun)
+    vu_app = {}
+    for c in cameras:
+        e = out[c["statut"]]
+        e["vues"] += c["vues"]
+        vu_app.setdefault(c["statut"], set()).add(c["camera_id"])
+    for st, s in vu_app.items():
+        out[st]["appareils"] = len(s)
+    # 3. Sort de chaque ligne (un et un seul)
+    par_ligne = {}
+    for i, (app, cle) in vers.items():
+        if app is None or app not in app_de.values():
+            par_ligne[i] = "a_decider"
+        elif app not in circuit:
+            par_ligne[i] = "hors_campagne"
+        else:
+            g = groupe_de(cle) if (cle and unite == "vue") else (app if unite == "appareil" else (circuit[app] or [None])[0])
+            par_ligne[i] = statut_groupe.get(g, "a_decider")
+    for i in orphelines:
+        s = sort_de(rapp.get(i) or {})
+        par_ligne[i] = ("retiree" if s in SORTS_RETIREES else "a_reposer" if s == "a_reposer"
+                        else "remplacee" if s == "remplacee" else "a_decider")
+    for st in par_ligne.values():
         out[st]["lignes_2025"] += 1
-    return {"lignes": out, "remplacement_prevu": prevu}
+    return {"lignes": out, "motifs": motifs_n, "remplacement_prevu": prevu, "par_ligne": par_ligne,
+            "cameras": cameras, "total_lignes": len(par_ln), "unite": unite}
 
 
 # ---------------------------------------------------------------- nombres du Cerfa (rubrique 4-1)
@@ -607,3 +728,34 @@ def nombres_cerfa(vues, champs_par_cle, unite="appareil"):
                                                          "voie_publique": None, "total": None}
     return {"nombres": res, "provisoires": dict(n, total=sum(n.values())), "manques": manques,
             "unite": unite, "complet": complet}
+
+
+# ---------------------------------------------------------------- versions
+def _aplatir(d, prefixe=""):
+    out = {}
+    for k, v in (d or {}).items():
+        cle = "%s.%s" % (prefixe, k) if prefixe else str(k)
+        if isinstance(v, dict):
+            out.update(_aplatir(v, cle))
+        else:
+            out[cle] = v
+    return out
+
+
+def ecarts_versions(a, b):
+    """Ecarts entre deux versions figees (contenus de store.contenu_version) :
+    champs de la campagne modifies, vues ajoutees / retirees / modifiees,
+    decisions nouvelles ou changees d'etat, nombres avant / apres."""
+    da, db_ = _aplatir((a.get("campagne") or {}).get("donnees")), _aplatir((b.get("campagne") or {}).get("donnees"))
+    champs = sorted(k for k in set(da) | set(db_) if canonique(da.get(k)) != canonique(db_.get(k)))
+    va = {v["uuid"]: v for v in a.get("vues") or []}
+    vb = {v["uuid"]: v for v in b.get("vues") or []}
+    modifiees = sum(1 for u in set(va) & set(vb) if canonique(va[u].get("champs")) != canonique(vb[u].get("champs")))
+    xa = {x["_id"]: x.get("etat") for x in a.get("decisions") or []}
+    xb = {x["_id"]: x.get("etat") for x in b.get("decisions") or []}
+    return {"champs_campagne": champs,
+            "vues": {"ajoutees": len(set(vb) - set(va)), "retirees": len(set(va) - set(vb)), "modifiees": modifiees},
+            "decisions": {"nouvelles": len(set(xb) - set(xa)),
+                          "changees": sum(1 for k in set(xa) & set(xb) if xa[k] != xb[k])},
+            "nombres": {"avant": (a.get("nombres") or {}).get("provisoires"),
+                        "apres": (b.get("nombres") or {}).get("provisoires")}}

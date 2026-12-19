@@ -100,10 +100,29 @@ def _listes():
             for c, vals in M.CHAMPS.items()}
 
 
-def _evolutions(dossier, champs_par_cle, rapp, d):
+def _evolutions(dossier, champs_par_cle, rapp, d, unite):
+    """Evolutions depuis 2025 + detail par camera (nom, site, date de
+    creation de la fiche dans Cockpit, lignes 2025 avec leur nom)."""
     remp = {k: v["remplacement"] for k, v in S.decisions_par_app(d).items() if "remplacement" in v}
-    ev = M.evolutions(dossier, champs_par_cle, rapp, remp)
+    lignes = S.lignes_2025(d)
+    ev = M.evolutions(dossier, champs_par_cle, rapp, remp, lignes, unite)
+    par_ln = {ln["id"]: ln for ln in lignes}
+    etat = S.etat_appareils(d)
+    noms = {v["cle"]: v["nom"] for v in dossier}
+    for c in ev["cameras"]:
+        e = etat.get(c["camera_id"]) or {}
+        c.update(appareil=e.get("nom", ""), nom=noms.get(c["cle"], "") if c["cle"] else "", site=e.get("site", ""),
+                 cree_le=_paris(e.get("cree_le")),
+                 lignes=[{"ligne": i, "numero": (par_ln.get(i) or {}).get("numero", str(i)),
+                          "nom_2025": (par_ln.get(i) or {}).get("nom", "")} for i in c["lignes"]])
+        c.pop("camera_id", None)
+        c.pop("cle", None)
+    ev["cameras"].sort(key=lambda c: (list(M.EVOLUTIONS).index(c["statut"]), M.naturel(c["appareil"])))
+    ev["detail_lignes"] = [{"ligne": i, "numero": (par_ln.get(i) or {}).get("numero", str(i)),
+                            "nom_2025": (par_ln.get(i) or {}).get("nom", ""), "statut": st}
+                           for i, st in sorted(ev.pop("par_ligne").items())]
     ev["libelles"] = M.EVOLUTIONS
+    ev["motifs_lib"] = M.MOTIFS_EVOLUTION
     return ev
 
 
@@ -159,8 +178,10 @@ def etat():
                          "etat": aut.get("etat"), "reference": courant} if aut else None,
         "references": refs,
         "campagne": {"id": camp.get("_id"), "nom": camp.get("nom"), "statut": camp.get("statut"),
+                     "statut_lib": S.STATUTS_CAMPAGNE.get(camp.get("statut"), camp.get("statut")),
+                     "verrouillee": S.verrouillee(camp),
                      "unite_compte": camp.get("unite_compte", "vue"), "etats": etats} if camp else None,
-        "evolutions": _evolutions(dossier, champs_par_cle, rapp, d),
+        "evolutions": _evolutions(dossier, champs_par_cle, rapp, d, camp.get("unite_compte", "vue")),
         "nombres": M.nombres_cerfa(dossier, champs_par_cle, camp.get("unite_compte", "vue")),
         "listes": dict(_listes(), unites=M.UNITES, statuts_reference=M.STATUT_REFERENCE, origines=M.ORIGINES,
                        sorts_2025=M.SORTS_2025),
@@ -185,7 +206,9 @@ def comptes():
             continue
         ln = lignes.get(r["ligne"]) or {}
         sp = r.get("sort_propose") or {}
-        sans.append({"id": r["_id"], "ligne": r["ligne"], "nom_2025": ln.get("nom", ""), "type_2025": ln.get("type", ""),
+        sans.append({"id": r["_id"], "ligne": r["ligne"], "numero": ln.get("numero", str(r["ligne"])),
+                     "nom_2025": ln.get("nom", ""), "type_2025": ln.get("type", ""),
+                     "a_decider_note": r.get("note", "") if str(r.get("statut", "")).startswith("A decider") else "",
                      "commentaire": ln.get("commentaire", ""), "anomalie": ln.get("anomalie", ""),
                      "rejete": r.get("decision") == "rejete", "sort": r.get("sort_2025"),
                      "sort_note": r.get("sort_note", ""), "sort_par": r.get("sort_par", ""),
@@ -193,14 +216,25 @@ def comptes():
                                  "source": sp.get("source", ""), "etat": sp.get("etat"), "id": sp.get("id")} if sp else None,
                      "remplacee_par": app_nom.get(r.get("cible_app")) if r.get("relation") == "remplacee_par" else None})
     meme_vue, meme_app = M.doublons_2025(rapp, vues)
-    dbl = lambda ids: [{"ligne": i, "nom_2025": (lignes.get(i) or {}).get("nom", "")} for i in ids]
+    lg = lambda i: {"ligne": i, "numero": (lignes.get(i) or {}).get("numero", str(i)),
+                    "nom_2025": (lignes.get(i) or {}).get("nom", "")}
+    dbl = lambda ids: [lg(i) for i in ids]
+    etat_app = S.etat_appareils(d)
     dec = []
     for x in S.decisions(d, ("exclusion", "remplacement", "remplacement_libre"), actives=False):
+        e = etat_app.get(x.get("camera_id")) or {}
         dec.append({"id": x["_id"], "type": x["type"], "appareil": app_nom.get(x.get("camera_id"), x.get("appareil", "")),
                     "motif": x.get("motif", ""), "travaux": x.get("travaux"), "travaux_lib": M.TRAVAUX.get(x.get("travaux"), ""),
                     "date": x.get("date"), "devis": x.get("devis", ""),
-                    "lignes": [{"ligne": i, "nom_2025": (lignes.get(i) or {}).get("nom", "")} for i in x.get("lignes") or []],
+                    "lignes": [lg(i) for i in x.get("lignes") or []],
                     "source": x.get("source", ""), "note": x.get("note", ""), "etat": x["etat"],
+                    "rejet_motif": x.get("rejet_motif", ""), "motif_saisi": x.get("motif_saisi", ""),
+                    "unitaire": bool(x.get("unitaire")),
+                    # Dernier etat connu en base (cockpit_cameras, lecture seule)
+                    "cockpit": {"actif": e.get("actif"), "canaux": e.get("canaux"), "canaux_actifs": e.get("canaux_actifs"),
+                                "site": e.get("site", ""), "modele": e.get("modele", ""),
+                                "maj_le": _paris(e.get("maj_le")), "cree_le": _paris(e.get("cree_le"))} if e else None,
+                    "motif_requis": _motif_requis(x, e),
                     "par": x.get("valide_par", ""), "le": _paris(x.get("valide_le"))})
     return jsonify({
         "explication": M.explication_comptes(vues),
@@ -229,20 +263,40 @@ def rapprochement_sort(rid):
     return jsonify({"ok": True})
 
 
+MOTIF_SAISI_MIN = 8
+
+
+def _motif_requis(x, etat_app):
+    """Une exclusion "a confirmer une par une" (anciennes cameras du musee)
+    d'un appareil ACTIF en base ne se valide qu'avec un motif saisi."""
+    return bool(x.get("type") == "exclusion" and x.get("unitaire") and (etat_app or {}).get("actif")
+                and (etat_app or {}).get("canaux_actifs", 1) > 0)
+
+
 @vp_bp.route("/api/videoprotection/decisions/<did>", methods=["POST"])
 @_acces("saisie")
 def decision(did):
-    """Valider, rejeter ou remettre en proposition une decision. Valider une
-    exclusion valide aussi le perimetre "hors dossier" de ses vues ; valider
-    le sort propose d'une ligne 2025 l'enregistre comme decision saisie."""
+    """Valider, rejeter ou remettre en proposition UNE decision (jamais en
+    lot). Valider une exclusion valide aussi le perimetre "hors dossier" de
+    ses vues ; valider le sort propose d'une ligne 2025 l'enregistre comme
+    decision saisie. Exclusion "ancienne camera" d'un appareil actif : motif
+    saisi obligatoire."""
     d = S.db()
     x = d["vp_decisions"].find_one({"_id": did})
-    action = (request.get_json(silent=True) or {}).get("action")
+    b = request.get_json(silent=True) or {}
+    action = b.get("action")
     etat = {"valider": "valide", "rejeter": "rejete", "annuler": "propose"}.get(action)
     if not x or not etat:
         return jsonify({"error": "Requete invalide"}), 400
     qui, quand = _qui(), S.maintenant()
-    d["vp_decisions"].update_one({"_id": did}, {"$set": {"etat": etat, "valide_par": qui, "valide_le": quand}})
+    maj = {"etat": etat, "valide_par": qui, "valide_le": quand}
+    if action == "valider" and _motif_requis(x, S.etat_appareils(d).get(x.get("camera_id"))):
+        motif = str(b.get("motif") or "").strip()[:300]
+        if len(motif) < MOTIF_SAISI_MIN:
+            return jsonify({"error": "Appareil actif en base : saisir le motif de l'exclusion (%d caracteres au moins)"
+                            % MOTIF_SAISI_MIN, "motif_requis": True}), 400
+        maj["motif_saisi"] = motif
+    d["vp_decisions"].update_one({"_id": did}, {"$set": maj})
     if x["type"] == "sort_2025":
         r = d["vp_rapprochement"].find_one({"ligne": x["ligne"]})
         if r and action == "valider":
@@ -256,7 +310,8 @@ def decision(did):
         for f in d["vp_cameras"].find({"camera_id": x["camera_id"], "piste": {"$ne": True}}):
             ch = dict(f.get("champs") or {})
             if (ch.get("perimetre") or {}).get("etat") != "valide":
-                ch["perimetre"] = {"v": "hors_dossier", "etat": "valide", "src": "Exclusion : %s" % x.get("motif", ""),
+                ch["perimetre"] = {"v": "hors_dossier", "etat": "valide", "src": "Exclusion : %s" % (
+                    maj.get("motif_saisi") or x.get("motif", "")),
                                    "origine": "decision", "faible": False, "by": qui, "at": quand}
                 d["vp_cameras"].update_one({"_id": f["_id"]}, {"$set": {"champs": ch}})
     S.audit(d, qui, "decision_" + action, cible=did, avant=x["etat"], apres=etat,
@@ -290,7 +345,7 @@ def vues_lot():
         return jsonify({"error": "Requete invalide"}), 400
     fiches = list(d["vp_cameras"].find({"_id": {"$in": uuids}, "piste": {"$ne": True}}))
     fiches += list(d["vp_cameras"].find({"_id": {"$in": uuids}, "piste": True, "exclusion.inclure": True}))
-    quand, qui, n, ignores = S.maintenant(), _qui(), 0, 0
+    quand, qui, n, ignores, par_decision = S.maintenant(), _qui(), 0, 0, 0
     valeur = None
     if action == "definir":
         if len(champs) != 1:
@@ -312,6 +367,10 @@ def vues_lot():
                 if c == "regime" and ch[c].get("faible") and len(fiches) > 1 and not site_ok:
                     ignores += 1
                     continue
+                if c == "perimetre" and ch[c].get("origine") == "decision":
+                    # Exclusion proposee : se valide par la decision, une par une
+                    par_decision += 1
+                    continue
                 ch[c] = dict(ch[c], etat="valide", by=qui, at=quand)
             elif action == "effacer":
                 ch.pop(c, None)
@@ -320,10 +379,10 @@ def vues_lot():
             n += 1
     S.audit(d, qui, "vues_lot", detail={"action": action, "champs": champs, "valeur": valeur, "site": b.get("site"),
                                         "demandees": len(uuids), "modifiees": n, "regimes_ignores": ignores,
-                                        "uuids": uuids})
+                                        "exclusions_par_decision": par_decision, "uuids": uuids})
     if action == "effacer":
         S.synchroniser(d, qui)  # la proposition revient
-    return jsonify({"ok": True, "modifiees": n, "regimes_ignores": ignores})
+    return jsonify({"ok": True, "modifiees": n, "regimes_ignores": ignores, "exclusions_par_decision": par_decision})
 
 
 # ---------------------------------------------------------------- piste
@@ -359,10 +418,11 @@ def rapprochement():
                           "uuid": (fiches.get(v["cle"]) or {}).get("_id"), "piste": v["piste"]}
     rapp = {r["_id"]: r for r in d["vp_rapprochement"].find({})}
     out = []
-    for ln in (snap or {}).get("contenu", {}).get("lignes", []):
+    for ln in M.numeroter_lignes((snap or {}).get("contenu", {}).get("lignes", [])):
         r = rapp.get("2025:%d" % ln["id"]) or {}
         vue = noms.get(r.get("vue_cle")) or {}
-        out.append({"id": "2025:%d" % ln["id"], "ligne": ln["id"], "nom_2025": ln["nom"], "type_2025": ln["type"],
+        out.append({"id": "2025:%d" % ln["id"], "ligne": ln["id"], "numero": ln["numero"],
+                    "nom_2025": ln["nom"], "type_2025": ln["type"],
                     "commentaire": ln.get("commentaire", ""), "anomalie": ln.get("anomalie", ""),
                     "vue": vue.get("nom"), "appareil": vue.get("appareil"), "canal": vue.get("canal"),
                     "vue_uuid": vue.get("uuid"), "statut": r.get("statut", "Sans correspondance"),
@@ -464,3 +524,5 @@ def reference_verifier(sid):
 
 # Saisie de la campagne, controles et Cerfa : memes blueprint et droits
 from . import routes_campagne  # noqa: E402,F401
+from . import routes_versions  # noqa: E402,F401
+from . import routes_documents  # noqa: E402,F401

@@ -314,9 +314,12 @@ def test_evolutions_par_statut():
             {"ligne": 4, "vue_cle": "p:1"}, {"ligne": 5, "vue_cle": "m:1"},
             {"ligne": 6, "sort_2025": "jamais_posee"}, {"ligne": 7, "sort_propose": {"v": "a_reposer"}},
             {"ligne": 8}, {"ligne": 9, "vue_cle": "n:1", "decision": "rejete"}]
-    ev = M.evolutions(vues, champs, rapp, {"r": {"travaux": "termine"}, "p": {"travaux": "prevu"}})
+    lignes = [{"id": i, "type": "FIXE", "lat": 47.95, "lng": 0.21, "commentaire": ""} for i in range(1, 10)]
+    ev = M.evolutions(vues, champs, rapp, {"r": {"travaux": "termine"}, "p": {"travaux": "prevu"}}, lignes)
     l = ev["lignes"]
     assert l["inchangee"] == {"lignes_2025": 2, "appareils": 2, "vues": 3}      # a (2 vues) + p (prevu)
+    assert l["modifiee"]["appareils"] == 0
+    assert sum(x["lignes_2025"] for x in l.values()) == ev["total_lignes"] == 9
     assert l["remplacee"] == {"lignes_2025": 2, "appareils": 1, "vues": 1}      # deux lignes vers un appareil
     assert l["ajoutee"] == {"lignes_2025": 0, "appareils": 1, "vues": 1}        # n : rapprochement rejete
     assert l["retiree"]["lignes_2025"] == 1 and l["a_reposer"]["lignes_2025"] == 1

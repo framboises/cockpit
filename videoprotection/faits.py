@@ -1,0 +1,130 @@
+"""Faits constates (lot 3, point 4) : import d'un tableau AGREGE seulement.
+
+Colonnes admises, et seulement elles : mois (AAAA-MM), secteur, type de fait,
+nombre. Aucun nom, aucun texte libre : toute autre colonne refuse le
+fichier ; un libelle de secteur ou de type trop long, contenant un courriel,
+un numero (5 chiffres ou plus) ou plus de 8 mots refuse la ligne. pcorg
+n'est jamais lu ni copie par le module.
+
+Un import est "a valider" : une personne relit les libelles distincts avant
+qu'il compte. Facultatif (decision du 20/12/2026) : un dossier sans faits
+constates recoit un avertissement, jamais un blocage.
+"""
+import csv
+import io
+import re
+from datetime import date, datetime
+
+from . import modele as M
+
+COLONNES = {"mois": "mois", "secteur": "secteur", "type": "type", "type de fait": "type", "type_fait": "type",
+            "nombre": "nombre"}
+LIB_MAX = 60
+INTERDIT_RE = re.compile(r"@|\d{5,}|https?://")
+
+
+class Refus(ValueError):
+    pass
+
+
+def _norm(s):
+    return re.sub(r"\s+", " ", M.sans_accent(str(s or "")).strip())
+
+
+def lire_tableau(nom, contenu):
+    """Fichier CSV (; ou ,) ou XLSX -> lignes brutes (listes de cellules)."""
+    n = nom.lower()
+    if n.endswith(".xlsx"):
+        from openpyxl import load_workbook
+        wb = load_workbook(io.BytesIO(contenu), read_only=True, data_only=True)
+        ws = wb.worksheets[0]
+        return [list(r) for r in ws.iter_rows(values_only=True)]
+    if n.endswith(".csv"):
+        for enc in ("utf-8-sig", "cp1252"):
+            try:
+                texte = contenu.decode(enc)
+                break
+            except UnicodeDecodeError:
+                continue
+        else:
+            raise Refus("Encodage du fichier illisible")
+        sep = ";" if texte.split("\n", 1)[0].count(";") >= texte.split("\n", 1)[0].count(",") else ","
+        return [r for r in csv.reader(io.StringIO(texte), delimiter=sep)]
+    raise Refus("Format refuse : CSV ou XLSX")
+
+
+def _mois(x):
+    if isinstance(x, (datetime, date)):
+        return "%04d-%02d" % (x.year, x.month)
+    s = str(x or "").strip()
+    m = re.fullmatch(r"(\d{4})-(\d{1,2})(?:-\d{1,2})?", s) or re.fullmatch(r"(\d{1,2})/(\d{4})", s)
+    if not m:
+        return None
+    a, b = m.groups()
+    an, mo = (int(a), int(b)) if len(a) == 4 else (int(b), int(a))
+    return "%04d-%02d" % (an, mo) if 1 <= mo <= 12 and 2000 <= an <= 2100 else None
+
+
+def _libelle(x):
+    s = re.sub(r"\s+", " ", str(x or "").strip())
+    if not s or len(s) > LIB_MAX or INTERDIT_RE.search(s) or len(s.split()) > 8:
+        return None
+    return s
+
+
+def analyser(lignes):
+    """-> {"lignes": [{mois, secteur, type, nombre}], "refus": [(n ligne, motif)],
+    "secteurs": [...], "types": [...], "periode": (min, max), "total": n}"""
+    lignes = [r for r in lignes if any(c not in (None, "") for c in r)]
+    if not lignes:
+        raise Refus("Fichier vide")
+    entete = [_norm(c) for c in lignes[0]]
+    while entete and entete[-1] == "":
+        entete.pop()
+    inconnues = [c for c in entete if c not in COLONNES]
+    if inconnues:
+        raise Refus("Colonne(s) non admise(s) : %s. Seules mois, secteur, type de fait, nombre sont acceptees "
+                    "(aucun nom, aucun texte libre)." % ", ".join(inconnues))
+    pos = {COLONNES[c]: i for i, c in enumerate(entete)}
+    if set(pos) != {"mois", "secteur", "type", "nombre"} or len(entete) != 4:
+        raise Refus("Il faut exactement les 4 colonnes : mois, secteur, type de fait, nombre")
+    out, refus, vus = [], [], set()
+    for n, r in enumerate(lignes[1:], start=2):
+        r = list(r) + [None] * 4
+        mois, sect, typ = _mois(r[pos["mois"]]), _libelle(r[pos["secteur"]]), _libelle(r[pos["type"]])
+        try:
+            nb = int(float(str(r[pos["nombre"]]).replace(",", ".")))
+            if nb < 0 or nb != float(str(r[pos["nombre"]]).replace(",", ".")):
+                raise ValueError
+        except (TypeError, ValueError):
+            nb = None
+        if mois is None:
+            refus.append((n, "mois invalide (AAAA-MM attendu)"))
+        elif sect is None:
+            refus.append((n, "secteur refuse (vide, trop long, courriel ou numero)"))
+        elif typ is None:
+            refus.append((n, "type de fait refuse (vide, trop long, courriel ou numero)"))
+        elif nb is None:
+            refus.append((n, "nombre entier positif attendu"))
+        elif (mois, sect, typ) in vus:
+            refus.append((n, "ligne en double (meme mois, secteur et type)"))
+        else:
+            vus.add((mois, sect, typ))
+            out.append({"mois": mois, "secteur": sect, "type": typ, "nombre": nb})
+    if not out:
+        raise Refus("Aucune ligne valable")
+    mois = sorted(x["mois"] for x in out)
+    return {"lignes": out, "refus": refus, "secteurs": sorted({x["secteur"] for x in out}),
+            "types": sorted({x["type"] for x in out}), "periode": (mois[0], mois[-1]),
+            "total": sum(x["nombre"] for x in out)}
+
+
+def synthese(lignes):
+    """Totaux par annee et type (pour le rapport de presentation)."""
+    par = {}
+    for x in lignes:
+        an = x["mois"][:4]
+        par.setdefault(an, {}).setdefault(x["type"], 0)
+        par[an][x["type"]] += x["nombre"]
+    return [{"annee": an, "types": [{"type": t, "nombre": n} for t, n in sorted(v.items(), key=lambda kv: -kv[1])],
+             "total": sum(v.values())} for an, v in sorted(par.items())]

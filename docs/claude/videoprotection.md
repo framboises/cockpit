@@ -144,6 +144,52 @@ personnelles et de securite) : seul `videoprotection/cerfa_13806.py` en vient.
 - Roles : admins de Cockpit = tous ; sinon `vp_roles {email, roles}`
   (lecture, saisie, dpo, signataire), refus par defaut. Ecriture = `saisie`.
 
+## Lot 3 : versions, plans, affiche, faits constates
+
+- Evolutions depuis 2025 (`modele.evolutions`) : chaque ligne 2025 recoit
+  UN statut et un seul (total = nombre de lignes, doublons d'ID compris :
+  `numeroter_lignes` donne 70002, 70003, 70004 aux 3 lignes CMP qui
+  repetent l'ID 700, affichees "700 (2/4)"). Inchangee seulement si une
+  ligne pour une camera, meme type (FIXE / DOME / DOME 4G), position a 20 m
+  pres, meme regime ; sinon modifiee avec ses motifs (deplacee,
+  position_inconnue, type, fusion, regime). Les constats du fichier de
+  rapprochement ("position differente", "declaree en fixe, PTZ") priment.
+- Exclusions "a confirmer une par une" (`unitaire`) : jamais en lot ; un
+  appareil ACTIF en base (canaux actifs) ne se valide qu'avec un motif saisi
+  (8 car.), sinon 400 `motif_requis`.
+- Versions (`vp_versions`, insertion seule, SHA-256) : `store.contenu_version`
+  photographie toute la campagne. Verrouiller (signataire) cree une version
+  "deposee" ; dossier incomplet = motif obligatoire. Campagne verrouillee :
+  tout POST du module refuse en 423 (`routes_versions._refus_si_verrouillee`)
+  sauf deverrouiller (motif) et campagne suivante. Campagne suivante :
+  l'ancienne est archivee (jamais supprimee), donnees et personnes reprises
+  "a confirmer", epreuves sans dates, la version deposee devient la
+  reference `depose_non_confirme`.
+- Plans (`plans.py`, PDF A3 reportlab) : masse (points numerotes par
+  categorie, creux = non validee, enveloppes des secteurs), detail par
+  secteur (carte + tableau), zones couvertes (angles fixes fusionnes par
+  categorie avec shapely, PTZ en cercle de portee). PROJET tant que la
+  campagne n'est pas verrouillee. Secteurs `vp_secteurs` : proposition
+  k-moyennes deterministe (points a plus de 12 km de la mediane ecartes),
+  a renommer et valider ; un secteur valide n'est jamais recalcule.
+  Fond : tuiles Plan IGN en CACHE LOCAL `uploads/videoprotection/fonds`
+  (gitignore), remplies par `scripts/vp_fonds.py --telecharger` sur un seul
+  grand rectangle autour du circuit ; le serveur ne fait aucun appel reseau.
+- Affiche et droit d'acces (`textes.py`) : modeles en code, remplis depuis
+  la campagne ; donnee absente = "[a completer : ...]" en rouge, jamais
+  inventee. Relecture `vp_textes` liee a l'empreinte du modele : changer le
+  texte annule la relecture. Fondements verifies sur Legifrance le
+  20/12/2026 : CSI R. 253-6 (information par affiche avec pictogramme,
+  droits, refus, pas d'opposition), L. 252-5 (un mois au plus), L. 253-5
+  (commission departementale). ATTENTION : depuis 2023, L. 251-3 et L. 253-5
+  ne portent plus l'information du public ni le droit d'acces.
+- Faits constates (`faits.py`) : FACULTATIFS (avertissement si absents,
+  jamais bloquant). Import CSV / XLSX de 4 colonnes exactement (mois,
+  secteur, type de fait, nombre) ; toute autre colonne refuse le fichier,
+  libelle long / courriel / numero refuse la ligne. Import "a valider" par
+  une personne. pcorg n'est jamais lu. Le texte des risques du rapport de
+  presentation (`rapport_presentation.risques`) est, lui, BLOQUANT.
+
 ## Scripts
 
 - `scripts/vp_copie_test.py` : base de test `titan_vp_*` (jamais `titan` /
@@ -163,6 +209,8 @@ personnelles et de securite) : seul `videoprotection/cerfa_13806.py` en vient.
   d'appareils sont resolus hors piste et doivent etre uniques, sinon refus
   sans rien ecrire). Idempotent, a blanc sans `--apply`, audite. Le JSON du
   19/12/2026 vit dans `uploads/videoprotection/imports/` (gitignore).
+- `scripts/vp_fonds.py [--telecharger]` : cache du fond de plan (compte
+  les tuiles sans rien telecharger par defaut).
 - `scripts/vp_dev.py` : instance de recette 127.0.0.1:5019 sur
   `titan_vp_test`, sans aucune tache de fond (app importe sans `__main__`),
   toute connexion sortante hors machine refusee dans le processus.

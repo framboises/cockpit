@@ -11,6 +11,10 @@ Collections :
   vp_snapshots       references figees : insertion seule, SHA-256 verifie
   vp_rapprochement   propositions ligne 2025 <-> vue Cockpit
   vp_personnes, vp_evenements, vp_roles, vp_audit
+  vp_decisions       propositions a valider (exclusions, remplacements, sorts)
+  vp_versions        versions figees d'une campagne (SHA-256, insertion seule)
+  vp_secteurs        secteurs des plans ; vp_textes (relecture des textes) ;
+  vp_faits_imports, vp_faits : faits constates agreges (mois, secteur, type, nombre)
 
 Retour arriere : apres un premier depot, les collections vp_* ne sont
 JAMAIS supprimees (decision de Ludo, 19/12/2026).
@@ -59,6 +63,11 @@ def _index(d):
     d["vp_decisions"].create_index([("type", 1), ("camera_id", 1)])
     d["vp_decisions"].create_index([("type", 1), ("ligne", 1)])
     d["vp_documents"].create_index([("campagne_id", 1), ("rubrique", 1)])
+    d["vp_versions"].create_index([("campagne_id", 1), ("numero", 1)], unique=True)
+    d["vp_faits"].create_index([("campagne_id", 1), ("import_id", 1)])
+    d["vp_faits_imports"].create_index([("campagne_id", 1), ("le", -1)])
+    d["vp_textes"].create_index([("cle", 1), ("empreinte", 1)])
+    d["vp_secteurs"].create_index([("etat", 1), ("ordre", 1)])
 
 
 def maintenant():
@@ -208,7 +217,77 @@ def snapshot_2025(d):
 
 
 def lignes_2025(d):
-    return ((snapshot_2025(d) or {}).get("contenu") or {}).get("lignes") or []
+    """Lignes de la reference 2025, numerotees (ID en double rendus uniques,
+    modele.numeroter_lignes) : la reference elle-meme n'est jamais modifiee."""
+    return M.numeroter_lignes(((snapshot_2025(d) or {}).get("contenu") or {}).get("lignes") or [])
+
+
+def etat_appareils(d):
+    """Dernier etat connu en base de chaque appareil (lecture seule, sans IP
+    ni identifiants) : actif, canaux actifs, fiche creee / mise a jour."""
+    out = {}
+    for c in d["cockpit_cameras"].find({}, {"enabled": 1, "channels.enabled": 1, "createdAt": 1, "updatedAt": 1,
+                                            "site": 1, "model": 1, "name": 1}):
+        ch = c.get("channels") or []
+        out[str(c["_id"])] = {"actif": c.get("enabled") is not False,
+                              "canaux": len(ch), "canaux_actifs": sum(1 for x in ch if x.get("enabled") is not False),
+                              "cree_le": c.get("createdAt"), "maj_le": c.get("updatedAt"),
+                              "site": c.get("site") or "", "modele": c.get("model") or "", "nom": c.get("name") or ""}
+    return out
+
+
+# ---------------------------------------------------------------- verrou et versions
+STATUTS_CAMPAGNE = {"brouillon": "En preparation", "verrouillee": "Verrouillee (deposee)",
+                    "archivee": "Archivee (campagne suivante preparee)"}
+
+
+def verrouillee(camp):
+    return bool(camp) and camp.get("statut") in ("verrouillee", "archivee")
+
+
+def contenu_version(d, camp):
+    """Tout ce qui fait le dossier a un instant donne (pour une version
+    figee) : campagne, personnes, epreuves, pieces (empreintes), champs des
+    vues, decisions, rapprochements, nombres et evolutions. Pas d'IP."""
+    from . import dossier as DOS
+    vues, fiches = synchroniser(d, "Version")
+    dossier = vues_du_dossier(vues, fiches)
+    champs = {c: (f.get("champs") or {}) for c, f in fiches.items()}
+    rapp = rapprochements_decores(d)
+    remp = {k: v["remplacement"] for k, v in decisions_par_app(d).items() if "remplacement" in v}
+    unite = camp.get("unite_compte", "vue")
+    ev = M.evolutions(dossier, champs, rapp, remp, lignes_2025(d), unite)
+    _, nb = DOS.donnees_cerfa(d, camp, dossier, champs)
+    sans = lambda x, *k: {a: b for a, b in x.items() if a not in k}
+    return {
+        "campagne": {"id": camp["_id"], "nom": camp.get("nom"), "unite_compte": unite,
+                     "donnees": camp.get("donnees") or {}, "etats": camp.get("etats") or {}},
+        "personnes": [sans(p, "campagne_id") for p in d["vp_personnes"].find({"campagne_id": camp["_id"]}, sort=[("ordre", 1)])],
+        "epreuves": [sans(e, "campagne_id") for e in d["vp_evenements"].find({"campagne_id": camp["_id"]}, sort=[("ordre", 1)])],
+        "pieces": [{k: x.get(k) for k in ("_id", "rubrique", "nom_original", "sha256", "taille", "etat")}
+                   for x in d["vp_documents"].find({"campagne_id": camp["_id"]}, sort=[("depose_le", 1)])],
+        "vues": sorted(({"uuid": fiches[v["cle"]]["_id"], "appareil": v["appareil"], "nom": v["nom"], "canal": v["canal"],
+                         "site": v["site"], "ptz": v["ptz"],
+                         "champs": {k: {"v": c.get("v"), "etat": c.get("etat")} for k, c in champs.get(v["cle"], {}).items()}}
+                        for v in dossier), key=lambda x: (M.naturel(x["appareil"]), x["canal"])),
+        "decisions": [{k: x.get(k) for k in ("_id", "type", "camera_id", "ligne", "devis", "motif", "sort", "travaux",
+                                             "lignes", "etat", "motif_saisi")} for x in decisions(
+            d, ("exclusion", "remplacement", "remplacement_libre", "sort_2025"), actives=False)],
+        "rapprochements": sorted(({k: r.get(k) for k in ("ligne", "vue_cle", "decision", "sort_2025")}
+                                  for r in rapp if r.get("ligne") is not None), key=lambda r: r["ligne"]),
+        "nombres": nb, "evolutions": {"lignes": ev["lignes"], "motifs": ev["motifs"]},
+    }
+
+
+def creer_version(d, camp, libelle, qui, nature="figee"):
+    contenu = contenu_version(d, camp)
+    n = d["vp_versions"].count_documents({"campagne_id": camp["_id"]}) + 1
+    doc = {"_id": str(uuid.uuid4()), "campagne_id": camp["_id"], "numero": n, "libelle": libelle, "nature": nature,
+           "cree_le": maintenant(), "cree_par": qui, "contenu": contenu, "sha256": M.empreinte(contenu)}
+    d["vp_versions"].insert_one(doc)
+    audit(d, qui, "version_creee", cible=doc["_id"], detail={"numero": n, "libelle": libelle, "nature": nature,
+                                                              "sha256": doc["sha256"]})
+    return doc
 
 
 # ---------------------------------------------------------------- snapshots
