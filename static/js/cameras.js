@@ -107,9 +107,20 @@
             td.colSpan = 9; tr.appendChild(td); $("cm-tbody").appendChild(tr);
         });
     }
-    function loadReach() {
+    // Le serveur n'attend pas une vague de tests deja en cours (un autre poste) :
+    // il rend ce qu'il a. Appareils actifs encore sans resultat : on redemande
+    // un peu plus tard, quelques fois seulement.
+    var REACH_RETRY_MS = 4000, REACH_RETRY_MAX = 5;
+    function loadReach(retry) {
         if (document.hidden) return;
-        getJSON(API.reach).then(function (r) { S.reach = r; render(); }).catch(function () {});
+        clearTimeout(S.reachRetry);
+        getJSON(API.reach).then(function (r) {
+            S.reach = r;
+            render();
+            var n = retry || 0;
+            var missing = S.cams.some(function (c) { return c.enabled && !r[c._id]; });
+            if (missing && n < REACH_RETRY_MAX) S.reachRetry = setTimeout(function () { loadReach(n + 1); }, REACH_RETRY_MS);
+        }).catch(function () {});
     }
 
     function fillSelect(sel, items, keepFirst) {
@@ -1834,6 +1845,11 @@
             channels: [{ no: 1, name: "", enabled: true, roles: [] }],
         }));
         var d = S.draft;
+        // Optique de chaque canal a l'ouverture : seule une optique CHANGEE dans
+        // la fiche est envoyee (sinon celle du configurateur, enregistree
+        // pendant que la fiche est ouverte, serait ecrasee)
+        S.draftOptics = {};
+        (d.channels || []).forEach(function (ch) { S.draftOptics[ch.no] = ch.optics || ""; });
         $("cm-drawer").hidden = false;
         $("cm-drawer-title").textContent = c ? c.name : "Nouvelle camera";
         $("cm-drawer-delete").hidden = !c;
@@ -2389,7 +2405,13 @@
             name: d.name, ip: d.ip, port: d.port, protocol: d.protocol, brand: d.brand, model: d.model,
             firmware: d.firmware, site: d.site, location: d.location, notes: d.notes, enabled: d.enabled !== false,
             camera_path: d.camera_path || "", credential_profile_id: d.credential_profile_id || "",
-            channels: d.channels,
+            channels: d.channels.map(function (ch) {
+                var out = {};
+                Object.keys(ch).forEach(function (k) { if (k !== "view" && k !== "optics_src") out[k] = ch[k]; });
+                var orig = S.draftOptics || {};
+                if (orig.hasOwnProperty(ch.no) && (ch.optics || "") === orig[ch.no]) delete out.optics;
+                return out;
+            }),
         };
         // Source "consultation" (Axis LPV) : Cockpit va chercher les lectures, pas de chemin d'envoi
         var needsPath = d.channels.some(function (ch) {
@@ -2733,7 +2755,7 @@
             try { v = localStorage.getItem("cockpit-cameras-view"); } catch (e) {}
             if (v === "map" || new URLSearchParams(location.search).get("view") === "map") setView("map");
         });
-        setInterval(loadReach, REACH_MS);
+        setInterval(function () { loadReach(); }, REACH_MS);
     }
 
     if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init); else init();

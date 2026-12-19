@@ -10513,5 +10513,9 @@ if __name__ == "__main__":
         # request.remote_addr = vraie IP du client. Connexion directe au port
         # 4008 : en-tete supprime, adresse de la connexion. Utiliser
         # request.remote_addr, jamais l'en-tete (10/10/2026).
+        # threads : 4 par defaut, trop peu. Plusieurs routes attendent un
+        # appareil dans le thread de la requete (capture d'une camera 4G :
+        # jusqu'a ~1 min 40) ; 4 attentes simultanees figeaient tout Cockpit.
         serve(app, host="0.0.0.0", port=PORT, trusted_proxy="127.0.0.1",
-              trusted_proxy_headers={"x-forwarded-for"}, trusted_proxy_count=1)
+              trusted_proxy_headers={"x-forwarded-for"}, trusted_proxy_count=1,
+              threads=16)

@@ -126,6 +126,12 @@ generiques sont geres (inventaire, identifiants, usages) mais pas pilotes.
   CIK. 10.34.2.180 (Technoparc Formation) est hors piste : exception du seul
   critere IP (`PISTE_IP_EXCEPTIONS`, valide par l'exploitation). Ne jamais
   assouplir sans demande explicite, ni sonder ces appareils "en lecture".
+  Depuis le 19/12/2026 (decision de Ludo) la page ne les AFFICHE plus non
+  plus : absentes de `GET /api/cameras`, de la carte, des sites des filtres,
+  du test reseau (plus aucune connexion TCP) ; `_get_cam_doc` repond 404
+  (fiche, journal, angles de vue, geo, suppression) et l'edition de masse les
+  ecarte. Ce 404 empeche aussi de les rendre pilotables en changeant leur
+  modele dans la fiche. Les modifier = base ou import SeeTec.
 - **Pas de deplacement libre** (fleches, zoom) : decision de l'exploitation,
   la vue ne change QUE par rappel d'un preset deja enregistre sur la camera.
   Le serveur refuse un preset absent de la liste de la camera.
@@ -531,10 +537,28 @@ mode carte) ; la carte prend toute la hauteur.
 ## Etat reseau
 
 `GET /api/cameras/reachability` : connexion TCP au port de chaque appareil
-actif, sans identifiant, 48 en parallele, resultat garde 60 s par IP. Meme
-principe que les voies de la page LAPI (`anpr._reachability`). Une seule
-vague de tests a la fois (`_probe_lock`) : une rafale de pages ouvertes
-attend la vague en cours et relit son cache au lieu d'en relancer une.
+actif HORS PISTE, sans identifiant, 48 en parallele, resultat garde 60 s par
+IP. Meme principe que les voies de la page LAPI (`anpr._reachability`). Une
+seule vague de tests a la fois (`_probe_lock`, pris SANS attendre) : une page
+qui arrive pendant une vague rend tout de suite le cache, eventuellement
+incomplet, au lieu de bloquer un thread Waitress ; `loadReach` de cameras.js
+redemande alors les appareils actifs sans resultat (4 s, 5 fois au plus).
+
+Threads Waitress : `threads=16` (app.py, 4 par defaut avant le 19/12/2026).
+Capture, presets, test et masques attendent la camera dans le thread de la
+requete (4G : jusqu'a ~1 min 40) ; 4 attentes figeaient tout Cockpit.
+
+Ecritures sur les canaux : `_update_channel` (optique, angle de vue) ne
+modifie que les champs du canal vise (`channels.$[c]`, filtre sur `no`) ;
+le test de connexion n'ajoute que les canaux detectes (`$push`, filtre
+`channels.no $nin` contre les doublons). Avant, le tableau entier lu au
+debut etait reecrit : deux ecritures proches (F puis Entree dans le
+configurateur, test 4G d'une minute) s'effacaient. L'enregistrement de la
+fiche (`PUT /api/cameras/<id>`) reecrit tous les canaux, mais SOUS CONDITION
+que `channels` soit encore celui lu (sinon relecture et nouvelle fusion, 5
+essais, puis 409) ; la fiche n'envoie l'optique d'un canal que si elle a ete
+changee dans la fiche (`S.draftOptics`), sinon celle enregistree (par le
+configurateur pendant que la fiche etait ouverte) est gardee.
 
 ## Etat des cameras (releve historisee, alerte hors ligne)
 
@@ -542,8 +566,8 @@ attend la vague en cours et relit son cache au lieu d'en relancer une.
 Etat cameras" (`scripts/cameras_health.bat`, installee par
 `scripts/install_cameras_health_task.ps1`), JAMAIS dans le process Flask.
 Connexion TCP au port web de chaque appareil ACTIF, sans identifiant ni
-requete ; cameras de PISTE exclues (pas meme une connexion ; l'etat reseau
-live de la page, lui, les teste encore en TCP). Aucun mot de passe lu : la
+requete ; cameras de PISTE exclues (pas meme une connexion, comme l'etat
+reseau live de la page depuis le 19/12/2026). Aucun mot de passe lu : la
 tache n'a pas besoin de COCKPIT_CAMERA_KEY. Verrou `logs/cameras_health.lock`,
 journal `logs/cameras_health-AAAAMMJJ.log`, `--dry-run`.
 

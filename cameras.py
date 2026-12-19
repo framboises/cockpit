@@ -132,6 +132,10 @@ def is_piste_device(doc):
             or str(doc.get("model") or "").upper().startswith(("DH-XVR", "DS-72", "DS-73", "DS-77", "DS-96"))
             or (str(doc.get("ip") or "").startswith("10.34.2.")
                 and doc.get("ip") not in PISTE_IP_EXCEPTIONS))
+
+
+# Projection suffisante pour is_piste_device
+_PISTE_FIELDS = ["group_path", "model", "ip"]
 VALID_PROTOCOLS = {"http", "https"}
 IP_RE = re.compile(r"^\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}$")
 PATH_RE = re.compile(r"^/[A-Za-z0-9_\-]{1,60}$")
@@ -457,7 +461,10 @@ def _get_cam_doc(cam_id):
     if not oid:
         return None, (jsonify({"error": "Identifiant invalide"}), 400)
     doc = _col_cameras.find_one({"_id": oid})
-    if not doc:
+    # Cameras de piste : ni affichees ni modifiables depuis la page (decision
+    # de l'exploitation, 19/12/2026) ; aussi ce qui empeche de les rendre
+    # pilotables en changeant leur modele dans la fiche
+    if not doc or is_piste_device(doc):
         return None, (jsonify({"error": "Camera introuvable"}), 404)
     return doc, None
 
@@ -928,12 +935,12 @@ def looker_actualiser(cam_id):
 
 @cameras_bp.route("/api/cameras", methods=["GET"])
 def list_cameras():
-    """Tous les appareils (toutes marques). Tableau : format attendu aussi par
-    le selecteur de camera de la main courante (pcorg.js)."""
+    """Tous les appareils (toutes marques) de la page Cameras, SAUF ceux de
+    piste (jamais affiches, cf. _get_cam_doc)."""
     _ensure_db()
     profiles = _profiles_by_id()
     docs = _col_cameras.find().sort([("site", 1), ("name", 1)])
-    return jsonify([_pub_device(d, profiles) for d in docs])
+    return jsonify([_pub_device(d, profiles) for d in docs if not is_piste_device(d)])
 
 
 @cameras_bp.route("/api/cameras/meta", methods=["GET"])
@@ -951,7 +958,8 @@ def cameras_meta():
         "roles": ROLE_TYPES,
         "brands": BRANDS,
         "controllable": sorted(CONTROLLABLE_BRANDS),
-        "sites": sorted(s for s in _col_cameras.distinct("site") if s),
+        "sites": sorted({d["site"] for d in _col_cameras.find({}, _PISTE_FIELDS + ["site"])
+                         if d.get("site") and not is_piste_device(d)}),
         "lieux": list(VISION_LIEUX),
         "key_ok": camera_secrets.available(),
         "super_admin": _is_super_admin(),
@@ -992,19 +1000,35 @@ def update_camera(cam_id):
     if err:
         return err
     data = request.get_json(silent=True) or {}
-    fields, msg = _device_fields(data, partial=True, old_channels=doc.get("channels"), old_brand=doc.get("brand"))
-    if msg:
-        return jsonify({"error": msg}), 400
-    conflict = _check_path_conflict(fields.get("camera_path"), doc["_id"])
-    if conflict:
-        return jsonify({"error": conflict}), 409
-    fields["updatedAt"] = datetime.now(timezone.utc)
-    try:
-        _col_cameras.update_one({"_id": doc["_id"]}, {"$set": fields, "$unset": {"password": ""}})
-    except Exception as e:
-        if "duplicate key" in str(e).lower():
-            return jsonify({"error": "Une camera avec cette IP et ce port existe deja"}), 409
-        return jsonify({"error": str(e)}), 500
+    # Les canaux reprennent du document enregistre ce que le formulaire ne
+    # porte pas (angle de vue, optique non modifiee dans la fiche). Ecriture
+    # conditionnee aux canaux lus : si le configurateur ou un test de connexion
+    # les a modifies entre-temps, on relit et on refait la fusion au lieu
+    # d'effacer leur ecriture.
+    for attempt in range(5):
+        fields, msg = _device_fields(data, partial=True, old_channels=doc.get("channels"), old_brand=doc.get("brand"))
+        if msg:
+            return jsonify({"error": msg}), 400
+        conflict = _check_path_conflict(fields.get("camera_path"), doc["_id"])
+        if conflict:
+            return jsonify({"error": conflict}), 409
+        fields["updatedAt"] = datetime.now(timezone.utc)
+        query = {"_id": doc["_id"]}
+        if "channels" in fields:
+            query["channels"] = doc["channels"] if "channels" in doc else {"$exists": False}
+        try:
+            res = _col_cameras.update_one(query, {"$set": fields, "$unset": {"password": ""}})
+        except Exception as e:
+            if "duplicate key" in str(e).lower():
+                return jsonify({"error": "Une camera avec cette IP et ce port existe deja"}), 409
+            return jsonify({"error": str(e)}), 500
+        if res.matched_count:
+            break
+        doc, err = _get_cam_doc(cam_id)
+        if err:
+            return err
+    else:
+        return jsonify({"error": "Camera modifiee en meme temps par ailleurs : reessayez"}), 409
     _sync_anpr_config()
     after = _col_cameras.find_one({"_id": doc["_id"]})
     changes = _diff(doc, after, fields.keys())
@@ -1038,6 +1062,8 @@ def bulk_update():
     _ensure_db()
     data = request.get_json(silent=True) or {}
     ids = [o for o in (_oid(i) for i in data.get("ids") or []) if o]
+    # Cameras de piste : jamais modifiees ni supprimees depuis la page
+    ids = [d["_id"] for d in _col_cameras.find({"_id": {"$in": ids}}, _PISTE_FIELDS) if not is_piste_device(d)]
     if not ids:
         return jsonify({"error": "Aucune camera selectionnee"}), 400
     if data.get("delete"):
@@ -1063,21 +1089,35 @@ def bulk_update():
 
 @cameras_bp.route("/api/cameras/reachability", methods=["GET"])
 def reachability():
-    """{id: {ok, at}} pour les appareils actifs ; resultat garde 1 min par IP."""
+    """{id: {ok, at}} pour les appareils actifs ; resultat garde 1 min par IP.
+    Cameras de piste : jamais sondees (pas meme une connexion TCP).
+
+    Une seule vague de tests a la fois. Une requete qui arrive pendant une
+    vague n'attend PAS (elle occuperait un thread Waitress pour rien) : elle
+    rend le cache tel quel, eventuellement incomplet ; la page redemande alors
+    les appareils sans resultat quelques secondes plus tard (cameras.js)."""
     _ensure_db()
-    docs = list(_col_cameras.find({"enabled": {"$ne": False}}, {"ip": 1, "port": 1}))
-    with _probe_lock:
-        # Calcule sous le verrou : une page qui attendait trouve le cache frais
+    docs = [d for d in _col_cameras.find({"enabled": {"$ne": False}}, ["port"] + _PISTE_FIELDS)
+            if not is_piste_device(d)]
+
+    def _stale():
         now_m = time.monotonic()
-        stale = list({(d["ip"], d.get("port", 80)) for d in docs
-                      if (d["ip"], d.get("port", 80)) not in _probe_cache
-                      or now_m - _probe_cache[(d["ip"], d.get("port", 80))][0] >= PROBE_TTL_S})
-        if stale:
-            with ThreadPoolExecutor(max_workers=48) as pool:
-                results = list(pool.map(lambda t: _probe(*t), stale))
-            at = datetime.now(timezone.utc)
-            for key, ok in zip(stale, results):
-                _probe_cache[key] = (time.monotonic(), ok, at)
+        return list({(d["ip"], d.get("port", 80)) for d in docs
+                     if (d["ip"], d.get("port", 80)) not in _probe_cache
+                     or now_m - _probe_cache[(d["ip"], d.get("port", 80))][0] >= PROBE_TTL_S})
+
+    if _stale() and _probe_lock.acquire(blocking=False):
+        try:
+            # Recalcule sous le verrou : une vague a pu finir entre-temps
+            stale = _stale()
+            if stale:
+                with ThreadPoolExecutor(max_workers=48) as pool:
+                    results = list(pool.map(lambda t: _probe(*t), stale))
+                at = datetime.now(timezone.utc)
+                for key, ok in zip(stale, results):
+                    _probe_cache[key] = (time.monotonic(), ok, at)
+        finally:
+            _probe_lock.release()
     # Etat confirme par la releve planifiee (cameras_health.py) : depuis quand
     health = {h["_id"]: h for h in _db["cameras_health"].find({}, {"ok": 1, "since": 1})}
     out = {}
@@ -1125,6 +1165,8 @@ def cameras_map():
     profiles = _profiles_by_id()
     out, unplaced = [], 0
     for d in _col_cameras.find():
+        if is_piste_device(d):
+            continue  # jamais affichees sur la page (cf. _get_cam_doc)
         pos, source, geo = detection._device_position(_db, d)
         if not pos:
             unplaced += 1
@@ -1295,6 +1337,31 @@ def _channel_of(cam_id, no):
     return doc, chans, idx, None
 
 
+def _update_channel(doc, chans, idx, set_fields=None, unset_fields=()):
+    """Ecrit QUELQUES champs d'UN canal, sans reecrire le tableau `channels` :
+    deux ecritures simultanees sur le meme appareil (optique puis angle de vue
+    dans le configurateur, test de connexion lent sur une 4G) ne s'effacent
+    plus l'une l'autre. Canal cible par son numero ; repli sur l'ancien
+    comportement pour un appareil sans canaux enregistres (canal 1 implicite)
+    ou un canal sans numero."""
+    ch = chans[idx]
+    for k, v in (set_fields or {}).items():
+        ch[k] = v
+    for k in unset_fields:
+        ch.pop(k, None)
+    stored = doc.get("channels") or []
+    if idx < len(stored) and "no" in stored[idx]:
+        upd = {}
+        if set_fields:
+            upd["$set"] = {"channels.$[c].%s" % k: v for k, v in set_fields.items()}
+        if unset_fields:
+            upd["$unset"] = {"channels.$[c].%s" % k: "" for k in unset_fields}
+        if upd:
+            _col_cameras.update_one({"_id": doc["_id"]}, upd, array_filters=[{"c.no": stored[idx]["no"]}])
+        return
+    _col_cameras.update_one({"_id": doc["_id"]}, {"$set": {"channels": chans}})
+
+
 @cameras_bp.route("/api/cameras/<cam_id>/channels/<int:no>/optics", methods=["PUT"])
 def set_channel_optics(cam_id, no):
     """Optique d'un canal choisie dans le parcours des angles de vue :
@@ -1305,9 +1372,7 @@ def set_channel_optics(cam_id, no):
     optics = (request.get_json(silent=True) or {}).get("optics")
     if optics not in OPTICS:
         return jsonify({"error": "Optique invalide (mobile ou fixe)"}), 400
-    chans[idx]["optics"] = optics
-    chans[idx]["optics_src"] = "manuel"
-    _col_cameras.update_one({"_id": doc["_id"]}, {"$set": {"channels": chans}})
+    _update_channel(doc, chans, idx, {"optics": optics, "optics_src": "manuel"})
     return jsonify({"ok": True, "no": no, "optics": optics, "optics_src": "manuel"})
 
 
@@ -1322,7 +1387,7 @@ def set_channel_view(cam_id, no):
         return err
     data = request.get_json(silent=True) or {}
     if data.get("clear"):
-        chans[idx].pop("view", None)
+        _update_channel(doc, chans, idx, unset_fields=("view",))
     else:
         try:
             az, fov, rng = float(data["az"]) % 360, float(data["fov"]), float(data["range"])
@@ -1332,9 +1397,8 @@ def set_channel_view(cam_id, no):
             return jsonify({"error": "Ouverture (1 a 360 degres) ou portee (1 a 5000 m) invalide"}), 400
         p = getattr(request, "user_payload", {}) or {}
         who = ("%s %s" % (p.get("firstname", ""), p.get("lastname", ""))).strip() or p.get("email", "")
-        chans[idx]["view"] = {"az": round(az, 1), "fov": round(fov, 1), "range": round(rng),
-                              "by": who, "at": datetime.now(timezone.utc)}
-    _col_cameras.update_one({"_id": doc["_id"]}, {"$set": {"channels": chans}})
+        _update_channel(doc, chans, idx, {"view": {"az": round(az, 1), "fov": round(fov, 1), "range": round(rng),
+                                                   "by": who, "at": datetime.now(timezone.utc)}})
     return jsonify({"ok": True, "no": no, "view": _pub_view(chans[idx].get("view"))})
 
 
@@ -2540,12 +2604,25 @@ def test_connection(cam_id):
         return jsonify({"ok": False, "error": info["_error"]})
     # Modele et firmware remontes par l'appareil : mis a jour au passage
     patch = {k: v for k, v in (("model", info.get("model")), ("firmware", info.get("firmwareVersion"))) if v}
+    had_channels = bool(doc.get("channels"))
     added = _detect_channels(doc, cam)
     if added:
-        patch["channels"] = doc["channels"]
         patch["updatedAt"] = datetime.now(timezone.utc)
     if patch:
         _col_cameras.update_one({"_id": doc["_id"]}, {"$set": patch})
+    # Canaux : le test peut durer ~1 min (4G). On n'AJOUTE que les canaux
+    # detectes, sans reecrire le tableau lu au debut (une fiche, une optique
+    # ou un angle de vue enregistres entre-temps seraient effaces) ; le filtre
+    # evite un doublon si un autre test les a deja ajoutes.
+    if added and had_channels:
+        new = [c for c in doc["channels"] if int(c.get("no", 0)) in added]
+        _col_cameras.update_one({"_id": doc["_id"], "channels.no": {"$nin": added}},
+                                {"$push": {"channels": {"$each": new, "$sort": {"no": 1}}}})
+    elif added:
+        # Aucun canal enregistre (canal 1 implicite) : tableau complet, seulement s'il est toujours vide
+        _col_cameras.update_one({"_id": doc["_id"], "$or": [{"channels": {"$exists": False}}, {"channels": []},
+                                                            {"channels": None}]},
+                                {"$set": {"channels": doc["channels"]}})
     return jsonify({"ok": True, "info": info, "channels_added": added})
 
 
