@@ -194,6 +194,59 @@ def proposer_secteurs(cams, nombre=None, iterations=60, maxi=MAX_PAR_SECTEUR):
             for i, g in enumerate(groupes)]
 
 
+MARGE_SITE_M = 300        # emprise du site : enveloppe de toutes les cameras elargie de 300 m
+
+
+def limites_secteurs(cams, secteurs, marge_m=MARGE_SITE_M):
+    """Limites geographiques des secteurs, independantes de la densite de
+    cameras : partition de Voronoi autour du centre de chaque secteur,
+    decoupee sur l'emprise du site. Tout point de l'emprise appartient a un
+    et un seul secteur (un fait se rattache a sa zone, pas a la camera la
+    plus proche). -> ({secteur_id: [(lat, lng), ...]}, emprise [(lat, lng)])"""
+    from shapely.geometry import MultiPoint, Point
+    from shapely.ops import voronoi_diagram
+    pts, _ = filtrer_eloignes(cams)
+    secs = [s for s in secteurs if s.get("centre")]
+    if not pts or not secs:
+        return {}, []
+    lat0 = sum(c["lat"] for c in pts) / len(pts)
+    kx = 111320.0 * math.cos(math.radians(lat0))
+
+    def xy(lat, lng):
+        return (lng * kx, lat * 111320.0)
+
+    def ll(x, y):
+        return (y / 111320.0, x / kx)
+    emprise = MultiPoint([xy(c["lat"], c["lng"]) for c in pts]).convex_hull.buffer(marge_m)
+    germes = [Point(*xy(*s["centre"])) for s in secs]
+    if len(germes) == 1:
+        cellules = {secs[0]["id"]: emprise}
+    else:
+        vd = voronoi_diagram(MultiPoint(germes), envelope=emprise.buffer(5000))
+        cellules = {}
+        for cel in vd.geoms:
+            for s, g in zip(secs, germes):
+                if cel.contains(g):
+                    cellules[s["id"]] = cel.intersection(emprise)
+    out = {}
+    for sid, poly in cellules.items():
+        if poly.is_empty:
+            continue
+        poly = max(getattr(poly, "geoms", [poly]), key=lambda p: p.area)
+        out[sid] = [ll(x, y) for x, y in poly.exterior.coords]
+    return out, [ll(x, y) for x, y in emprise.exterior.coords]
+
+
+def secteur_du_point(limites, lat, lng):
+    """Secteur dont la limite contient le point, sinon None (hors emprise)."""
+    from shapely.geometry import Point, Polygon
+    p = Point(lng, lat)
+    for sid, contour in limites.items():
+        if Polygon([(b, a) for a, b in contour]).covers(p):
+            return sid
+    return None
+
+
 def repartir(cams, secteurs):
     """Camera -> secteur : appartenance enregistree, sinon le secteur au
     centre le plus proche (rattachement signale). -> {secteur_id: [cams]}, rattachees"""
@@ -409,12 +462,12 @@ def _points(c, carte, cams, taille=2.6, police=4.8, etiquettes=True):
             c.drawString(x + taille + 1.2, y - police * 0.2, a["numero"])
 
 
-def _enveloppe(c, carte, cams, nom, police=8):
-    from shapely.geometry import MultiPoint
-    pts = [carte.p(a["lat"], a["lng"]) for a in cams if a.get("lat") is not None]
-    if not pts:
+def _enveloppe(c, carte, contour, nom, police=8):
+    """Limite d'un secteur (limites_secteurs), contour en (lat, lng)."""
+    from shapely.geometry import Polygon
+    if not contour:
         return
-    h = MultiPoint(pts).convex_hull.buffer(9)
+    h = Polygon([carte.p(a, b) for a, b in contour])
     xy = list(h.exterior.coords)
     c.setStrokeColorRGB(0.35, 0.2, 0.55)
     c.setLineWidth(0.9)
@@ -516,6 +569,7 @@ def rendre(type_plan, cams, secteurs, rep_fonds, entete, sortie, projet=True):
     gard, ecartes = filtrer_eloignes(cams)
     sans_pos = [a for a in cams if a.get("lat") is None] + ecartes
     par_sect, rattachees = repartir(gard, secteurs)
+    limites, _ = limites_secteurs(cams, secteurs) if secteurs else ({}, [])
     dessines = sum(1 for a in cams for v in a["vues"] if v.get("cone"))
     total_vues = sum(len(a["vues"]) for a in cams)
     quand = datetime.now().strftime("%d/%m/%Y %H:%M")
@@ -540,7 +594,7 @@ def rendre(type_plan, cams, secteurs, rep_fonds, entete, sortie, projet=True):
             _cones(c, carte, cams_page)
         if enveloppes:
             for s in secteurs:
-                _enveloppe(c, carte, par_sect.get(s["id"], []), s["nom"])
+                _enveloppe(c, carte, limites.get(s["id"]), s["nom"])
         _points(c, carte, cams_page, taille=2.2 if not cones else 2.8, police=4.4 if not cones else 6,
                 etiquettes=etiquettes)
         c.restoreState()

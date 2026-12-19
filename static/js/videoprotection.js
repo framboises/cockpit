@@ -951,11 +951,11 @@
                 if (!items.length) return "";
                 return '<details class="vp-card"><summary><b>' + esc(titre) + "</b> (" + items.length + ")</summary><ul class=\"vp-list\">" + items.map(rendu).join("") + "</ul></details>";
             }
-            var CAT = { voie_publique: "voie publique", exterieure: "exterieure", interieure: "interieure", a_classer: "a classer" };
+            var CAT = { voie_publique: "voie publique", exterieure: "exterieure", interieure: "interieure", a_classer: "a classer, voie publique : inconnu" };
             $("vp-a-traiter").innerHTML =
                 '<p class="vp-hint">Vues de la campagne (perimetre circuit) : ' + t.vues_campagne + " ; vues sur les plans (en service) : " + t.vues_plans +
                 (t.zones_completes ? "." : ". <b>Plan des zones incomplet : il reste en PROJET.</b>") + "</p>" +
-                liste("Vues sans angle (voie publique d'abord)", t.sans_angle, function (x) {
+                liste("Vues sans angle (non classees, voie publique inconnue, en premier)", t.sans_angle, function (x) {
                     return "<li>" + esc(x.camera) + " : " + esc(x.vue) + ' <span class="vp-sub2">(' + esc(CAT[x.categorie] || x.categorie) + ")</span> " +
                         '<a class="vp-mini" target="_blank" rel="noopener" href="' + esc(x.lien.url) + '">dessiner l\'angle</a></li>';
                 }) +

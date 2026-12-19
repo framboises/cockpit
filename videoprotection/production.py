@@ -49,7 +49,7 @@ STATUTS_EVOL = {"ajoutee": "Ajoutée", "modifiee": "Modifiée", "remplacee": "Re
 MOTIFS = {"deplacee": "Déplacée (plus de 20 m)", "position_inconnue": "Position non comparable",
           "type": "Type changé", "fusion": "Plusieurs lignes de l'arrêté regroupées", "regime": "Régime changé"}
 CATEGORIES = {"voie_publique": "Voie publique", "exterieure": "Extérieure", "interieure": "Intérieure",
-              "a_classer": "À classer"}
+              "a_classer": "À classer (voie publique : inconnu)"}
 
 
 class Refus(Exception):
@@ -150,7 +150,8 @@ def a_traiter(src):
     cams = cameras(src)
     gard, ecartes = P.filtrer_eloignes(cams)
     ecartes_ids = {c["id"] for c in ecartes}
-    ordre = {"voie_publique": 0, "exterieure": 1, "a_classer": 2, "interieure": 3}
+    # Vues non classees d'abord : leur rapport a la voie publique est inconnu
+    ordre = {"a_classer": 0, "voie_publique": 1, "exterieure": 2, "interieure": 3}
     sans_angle = []
     for c in cams:
         for v in c["vues"]:
@@ -227,7 +228,8 @@ def bordereau(src, cams=None, docs=None):
     abords = "abords_immediats_terrorisme" in (R.lire(don, "finalites") or [])
     ligne("R. 252-3 4°", "Zone limitée aux abords immédiats, attestation de déconnexion de l'installateur et courrier "
           "au maire (dernier alinéa de l'article L. 251-2)", "manquant" if abords else "sans_objet",
-          "Partie 7" if abords else "-", "" if abords else "Finalité « abords immédiats » non cochée")
+          "Partie 7" if abords else "-", "" if abords else "Sans objet : vise les commerçants (abords immédiats "
+                                                             "de leurs établissements)")
     ligne("R. 252-3 5°", "Description de la transmission, de l'enregistrement et du traitement des images",
           "present" if _txt(don, "technique.description", "technique.stockage") else "manquant", "Partie 2, section 6")
     ligne("R. 252-3 6°", "Mesures de sécurité pour la sauvegarde et la protection des images",
@@ -257,7 +259,7 @@ def bordereau(src, cams=None, docs=None):
           "" if (cert is True and att) else ("Attestation de l'installateur à joindre" if cert is True
                                              else "Certification de l'installateur non établie"))
     ligne("R. 252-3 12°", "Engagement de conformité destiné à la CNIL (article R. 253-7), le cas échéant", "sans_objet",
-          "-", "À confirmer : non requis pour ce système")
+          "-", "Sans objet : vise les autorités publiques")
     ligne("AIPD", "Analyse d'impact relative à la protection des données", "sans_objet", "-",
           "Facultative, non jointe : les pièces 1° et 5° à 10° sont produites")
     ligne("Annexe", "Tableau des changements depuis l'arrêté de référence et fiches des caméras", "present",
@@ -515,13 +517,20 @@ def rendre_annexes(src, sortie, projet, entete):
         imps = src["faits"].get("imports") or []
         per = [i.get("periode") for i in imps if i.get("periode")]
         periode = (" Période : %s." % " ; ".join("%s à %s" % tuple(p) for p in per if len(p) == 2)) if per else ""
-        els += [Paragraph("Faits constatés par mois, secteur et type", st["h2"]),
-                Paragraph(_h("Chiffres agrégés et anonymes. Les cases de moins de 3 faits sont regroupées (« Autres "
-                             "types », « Autres secteurs ») ; un reste inférieur à 3 est indiqué « < 3 »." + periode),
-                          st["note"]),
-                _table([["Mois", "Secteur", "Type de fait", "Nombre"]] +
-                       [[x["mois"], x["secteur"], x["type"], x["nombre_lib"]] for x in F.regrouper(lignes)],
-                       [55, 200, 190, 60], st)]
+        els.append(Paragraph(_h("Chiffres agrégés et anonymes, sur toute la période. Dans chaque colonne, les types de "
+                                "moins de 3 faits sont regroupés en « Autres types » ; un regroupement encore inférieur "
+                                "à 3 est indiqué « < 3 »." + periode), st["note"]))
+        for titre, axe, larg in (("Faits constatés par type et par année", "annee", 60),
+                                 ("Faits constatés par type et par secteur", "secteur", None)):
+            x = F.croiser(lignes, axe)
+            n = len(x["colonnes"])
+            lc = larg or max(28, int(395 / max(1, n)))
+            entete = ["Type de fait"] + [c if axe == "annee" else c.split(" - ")[0] for c in x["colonnes"]] + ["Total"]
+            els += [Paragraph(_h(titre), st["h2"]),
+                    _table([entete] + [[r["type"]] + r["cases"] + [r["total"]] for r in x["lignes"]],
+                           [90] + [lc] * n + [40], st)]
+            if axe == "secteur":
+                els.append(Paragraph(_h("Secteurs : " + " ; ".join(x["colonnes"]) + "."), st["note"]))
     else:
         els.append(Paragraph("Faits constatés : facultatif, aucun tableau agrégé validé.", st["note"]))
     ep = [e for e in src["epreuves"] if e.get("etat") != "retiree"]

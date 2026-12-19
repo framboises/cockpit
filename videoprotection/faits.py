@@ -184,6 +184,53 @@ def regrouper(lignes, seuil=SEUIL_CASE):
     return out
 
 
+ORDRE_TYPES = ["vol", "agression", "degradation", "rixe", "intrusion"]
+
+
+def _rang_type(t):
+    n = M.sans_accent(str(t)).lower()
+    for i, k in enumerate(ORDRE_TYPES):
+        if n.startswith(k):
+            return i
+    return len(ORDRE_TYPES)
+
+
+def croiser(lignes, axe, seuil=SEUIL_CASE):
+    """Tableau croise type x axe ("annee" ou "secteur") sur toute la periode.
+    Aucune case inferieure au seuil : dans chaque colonne, les types sous le
+    seuil sont regroupes en "Autres types" ; un regroupement encore sous le
+    seuil s'affiche "< 3". Types dans l'ordre vols, agressions,
+    degradations, rixes, puis intrusions.
+    -> {"colonnes": [...], "lignes": [{"type", "cases": [lib, ...], "total": lib}], "total": n}"""
+    cle = (lambda x: x["mois"][:4]) if axe == "annee" else (lambda x: x["secteur"])
+    par = {}
+    for x in lignes:
+        if x.get("nombre"):
+            par.setdefault(cle(x), {}).setdefault(x["type"], 0)
+            par[cle(x)][x["type"]] += x["nombre"]
+    cols = sorted(par, key=M.naturel)
+    types = sorted({t for c in par.values() for t in c}, key=lambda t: (_rang_type(t), t))
+    grille, autres = {}, {}
+    for c in cols:
+        for t, n in par[c].items():
+            if n >= seuil:
+                grille[(t, c)] = n
+            else:
+                autres[c] = autres.get(c, 0) + n
+    lib = lambda n: "-" if not n else (str(n) if n >= seuil else "< %d" % seuil)
+    out = []
+    for t in types:
+        if any((t, c) in grille for c in cols):
+            tot = sum(grille.get((t, c), 0) for c in cols)
+            out.append({"type": t, "cases": [lib(grille.get((t, c), 0)) for c in cols], "total": lib(tot)})
+    if any(autres.values()):
+        out.append({"type": AUTRES_TYPES, "cases": [lib(autres.get(c, 0)) for c in cols],
+                    "total": lib(sum(autres.values()))})
+    totaux = [sum(par[c].values()) for c in cols]
+    out.append({"type": "Total", "cases": [lib(n) for n in totaux], "total": lib(sum(totaux))})
+    return {"colonnes": cols, "lignes": out, "total": sum(totaux)}
+
+
 def synthese(lignes):
     """Totaux par annee et type (pour le rapport de presentation)."""
     par = {}

@@ -234,10 +234,19 @@ personnelles et de securite) : seul `videoprotection/cerfa_13806.py` en vient.
   (`production.cameras`). Attention aux intitules : "Lignes de l'arrete sans
   camera correspondante" a ete refuse par le controle, d'ou "sans
   equivalent dans le systeme actuel".
-- Annexe des faits : `faits.regrouper` (aucune case sous 3 : "Autres types"
-  dans le secteur, puis "Autres secteurs" dans le mois, puis "< 3").
+- Annexe des faits : deux tableaux sur toute la periode, `faits.croiser`
+  (type x annee, type x secteur). Dans chaque colonne, types sous 3 regroupes
+  en "Autres types", reste encore sous 3 affiche "< 3", case vide "-".
+  `faits.regrouper` (mensuel) n'est plus utilise par le PDF.
+- Limites de secteurs : `plans.limites_secteurs` (Voronoi des centres dans
+  l'enveloppe des cameras + 300 m), dessinees sur le plan des secteurs ;
+  `plans.secteur_du_point` rattache un fait a un secteur par ces limites,
+  jamais par la camera la plus proche (biais vers les secteurs equipes).
+- Bordereau : 4° et 12° "sans objet" motives (commercants ; autorites
+  publiques), confirme le 20/12/2026.
 - Liste a traiter (`GET /api/videoprotection/a-traiter`) : vues sans angle
-  (voie publique d'abord, lien `/cameras?q=<nom>`), cameras sans position ou
+  (non classees d'abord, libellees "voie publique : inconnu", puis voie
+  publique ; lien `/cameras?q=<nom>`), cameras sans position ou
   eloignees, ecart entre les vues du perimetre circuit et celles des plans
   (vues hors service). Plan des zones incomplet = PROJET.
 - Secteurs : `plans.MAX_PAR_SECTEUR = 25`, un groupe plus grand est

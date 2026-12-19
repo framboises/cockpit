@@ -239,7 +239,64 @@ def test_a_traiter_voie_publique_d_abord():
     assert t["zones_completes"] is False and t["vues_campagne"] == t["vues_plans"] == 2
 
 
+def test_a_traiter_vues_non_classees_en_premier():
+    c = contenu()
+    c["positions"][0]["cone"] = None
+    uuid_c = "8b3e4c5d-3333-4c4d-9e5f-23456789abcd"
+    c["positions"].append({"uuid": uuid_c, "cle": "app-c:1", "camera_id": "app-c", "lat": 47.952, "lng": 0.211,
+                           "cone": None})
+    c["vues"].append({"uuid": uuid_c, "appareil": "003 - Allee", "nom": "003 - Allee", "canal": 1, "site": "Enceinte",
+                      "ptz": False, "champs": {"perimetre": {"v": "circuit", "etat": "valide"},
+                                               "en_service": {"v": True, "etat": "valide"}}})
+    t = PR.a_traiter(PR.source_de_contenu(c))
+    assert t["sans_angle"][0]["categorie"] == "a_classer"
+    assert "voie publique : inconnu" in t["sans_angle"][0]["categorie_lib"]
+    assert [x["categorie"] for x in t["sans_angle"]][1:] == ["voie_publique", "interieure"]
+
+
+def test_bordereau_4_et_12_sans_objet_motive():
+    src = PR.source_de_contenu(contenu())
+    r = PR.bordereau(src)
+    b = {x["ref"]: x for x in (r["lignes"] if isinstance(r, dict) else r)}
+    assert b["R. 252-3 4°"]["statut"] == "sans_objet" and "commerçants" in b["R. 252-3 4°"]["note"]
+    assert b["R. 252-3 12°"]["statut"] == "sans_objet" and "autorités publiques" in b["R. 252-3 12°"]["note"]
+
+
 # ---------------------------------------------------------------- annexe
+def test_croiser_type_annee_et_secteur():
+    lignes = [{"mois": "2024-06", "secteur": "S1", "type": "Vol", "nombre": 5},
+              {"mois": "2024-06", "secteur": "S1", "type": "Rixe", "nombre": 1},
+              {"mois": "2025-06", "secteur": "S2", "type": "Agression", "nombre": 2},
+              {"mois": "2025-07", "secteur": "S2", "type": "Agression", "nombre": 2},
+              {"mois": "2025-07", "secteur": "S1", "type": "Intrusion", "nombre": 1}]
+    a = F.croiser(lignes, "annee")
+    assert a["colonnes"] == ["2024", "2025"]
+    cases = {r["type"]: r["cases"] for r in a["lignes"]}
+    assert cases["Vol"] == ["5", "-"] and cases["Agression"] == ["-", "4"]
+    # Rixe (1) en 2024 et Intrusion (1) en 2025 : regroupes, reste < 3
+    assert cases[F.AUTRES_TYPES] == ["< 3", "< 3"]
+    assert "Rixe" not in cases and "Intrusion" not in cases
+    tot = {r["type"]: r["total"] for r in a["lignes"]}
+    assert tot["Total"] == "11"
+    s = F.croiser(lignes, "secteur")
+    assert s["colonnes"] == ["S1", "S2"]
+    for r in a["lignes"] + s["lignes"]:
+        for v in r["cases"]:
+            assert v in ("-", "< 3") or int(v) >= 3
+
+
+def test_limites_secteurs_et_rattachement():
+    cams = [{"id": "a%d" % i, "lat": 47.950 + i * 0.0001, "lng": 0.200} for i in range(3)] + \
+           [{"id": "b%d" % i, "lat": 47.950 + i * 0.0001, "lng": 0.220} for i in range(3)]
+    secs = [{"id": "s1", "centre": [47.9501, 0.200]}, {"id": "s2", "centre": [47.9501, 0.220]}]
+    lim, emprise = P.limites_secteurs(cams, secs)
+    assert set(lim) == {"s1", "s2"} and len(emprise) > 3
+    # Le rattachement suit la limite (mediatrice), pas la camera la plus proche
+    assert P.secteur_du_point(lim, 47.9501, 0.2095) == "s1"
+    assert P.secteur_du_point(lim, 47.9501, 0.2105) == "s2"
+    assert P.secteur_du_point(lim, 48.2, 0.5) is None
+
+
 def test_annexe_sans_case_inferieure_a_3():
     lignes = [{"mois": "2025-06", "secteur": "S1", "type": "Vol", "nombre": 5},
               {"mois": "2025-06", "secteur": "S1", "type": "Rixe", "nombre": 1},
