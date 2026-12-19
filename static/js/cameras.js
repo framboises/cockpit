@@ -2639,6 +2639,130 @@
         return box;
     }
 
+    /* ---------------- dossier des cameras (admins) ---------------- */
+    // Releve de l'existant, une planche par vue (canal). Filtres cumulables :
+    // ET entre familles, OU dans une famille, famille vide = pas de filtre ;
+    // choix et effectifs donnes par GET ?facets=1, nombre de vues retenues
+    // par POST {dry: true}. Tache de fond cote serveur (captures si demande,
+    // presets des PTZ lus sans les bouger, tuiles IGN, PDF) ; progression par
+    // GET, PDF servi par /api/cameras/releve-dossier.pdf.
+    var REL = { poll: null, count: null, seq: 0 };
+    var REL_STORE = "cockpit-cameras-releve";
+    var REL_FIELDS = [["cm-rel-title-in", "title"], ["cm-rel-subtitle", "subtitle"], ["cm-rel-indice", "indice"],
+        ["cm-rel-author", "author"], ["cm-rel-role", "role"]];
+    var REL_FAMILIES = [["optics", "Type de vue"], ["link", "Liaison"], ["site", "Site"], ["group", "Groupe"],
+        ["brand", "Marque"], ["usage", "Usage"], ["view", "Angle de vue"]];
+    var REL_PHASES = { captures: "Capture de chaque vue", presets: "Lecture des presets des PTZ", tuiles: "Fond de carte IGN", pdf: "Mise en page des planches" };
+    function relSaved() {
+        try { return JSON.parse(localStorage.getItem(REL_STORE) || "{}"); } catch (e) { return {}; }
+    }
+    function relFilters() {
+        var f = {};
+        Array.prototype.forEach.call(document.querySelectorAll("#cm-rel-filters input[type=checkbox]:checked"), function (b) {
+            (f[b.dataset.k] = f[b.dataset.k] || []).push(b.value);
+        });
+        return f;
+    }
+    function relRender(facets, chosen) {
+        var box = $("cm-rel-filters");
+        box.textContent = "";
+        REL_FAMILIES.forEach(function (fam) {
+            var opts = facets[fam[0]] || [];
+            if (!opts.length) return;
+            var fs = el("fieldset", "cm-rel-fam");
+            fs.appendChild(el("legend", "", fam[1]));
+            opts.forEach(function (o) {
+                var lab = el("label", "cm-rel-chip");
+                var b = document.createElement("input");
+                b.type = "checkbox";
+                b.value = o.v;
+                b.dataset.k = fam[0];
+                b.checked = (chosen[fam[0]] || []).indexOf(o.v) >= 0;
+                b.addEventListener("change", relCount);
+                lab.appendChild(b);
+                lab.appendChild(el("span", "", o.label));
+                lab.appendChild(el("small", "", String(o.n)));
+                fs.appendChild(lab);
+            });
+            box.appendChild(fs);
+        });
+    }
+    function relCount() {
+        clearTimeout(REL.count);
+        $("cm-rel-count").textContent = "...";
+        REL.count = setTimeout(function () {
+            var seq = ++REL.seq;
+            send("POST", "/api/cameras/releve-dossier", { dry: true, filters: relFilters() }).then(function (r) {
+                if (seq !== REL.seq) return;
+                $("cm-rel-count").textContent = r.views ? r.views + " vue(s) sur " + r.devices + " appareil(s), dont " + r.ptz + " PTZ"
+                    + " : " + (r.views + 2 + Math.ceil(r.views / 26)) + " planches" : "Aucune vue ne correspond";
+                if (!REL.running) $("cm-rel-go").disabled = !r.views;
+            }).catch(function (e) { $("cm-rel-count").textContent = e.message; });
+        }, 250);
+    }
+    function openRel() {
+        var saved = relSaved();
+        REL_FIELDS.forEach(function (f) { if (saved[f[1]] != null) $(f[0]).value = saved[f[1]]; });
+        $("cm-rel-capture").checked = !!saved.capture;
+        $("cm-rel-filters").textContent = "Chargement des filtres...";
+        $("cm-rel-dialog").showModal();
+        getJSON("/api/cameras/releve-dossier?facets=1").then(function (j) {
+            relRender(j.facets || {}, saved.filters || {});
+            relCount();
+            relShow(j);
+        }).catch(function (e) { toast("error", e.message); });
+    }
+    function startRel() {
+        var body = { filters: relFilters(), capture: $("cm-rel-capture").checked };
+        var keep = { filters: body.filters, capture: body.capture };
+        REL_FIELDS.forEach(function (f) { var v = $(f[0]).value.trim(); keep[f[1]] = v; if (v) body[f[1]] = v; });
+        try { localStorage.setItem(REL_STORE, JSON.stringify(keep)); } catch (e) {}
+        $("cm-rel-go").disabled = true;
+        send("POST", "/api/cameras/releve-dossier", body).then(function (r) {
+            toast("info", "Dossier en preparation : " + r.views + " vue(s) sur " + r.devices + " appareil(s)");
+            pollRel();
+        }).catch(function (e) { $("cm-rel-go").disabled = false; toast("error", e.message); });
+    }
+    function relShow(j) {
+        var was = REL.running;
+        REL.running = !!j.running;
+        if (j.running) $("cm-rel-go").disabled = true;
+        $("cm-rel-open").hidden = $("cm-rel-dl").hidden = !j.file || !!j.running;
+        if (j.file_at) $("cm-rel-open").title = $("cm-rel-dl").title = "Genere le " + new Date(j.file_at).toLocaleString("fr-FR");
+        var box = $("cm-rel-progress");
+        if (!j.started_at) { box.hidden = true; return; }
+        box.hidden = false;
+        var pct = j.total ? Math.round(100 * j.done / j.total) : 0;
+        $("cm-rel-fill").style.width = (j.running ? pct : 100) + "%";
+        var fails = $("cm-rel-fails");
+        fails.textContent = "";
+        if (j.running) {
+            $("cm-rel-ptitle").textContent = (REL_PHASES[j.phase] || "Preparation") + "...";
+            $("cm-rel-stats").textContent = (j.total ? j.done + " / " + j.total : "") + (j.by ? " - lance par " + j.by : "")
+                + (j.filters_text ? " - " + j.filters_text : "");
+            clearTimeout(REL.poll);
+            REL.poll = setTimeout(pollRel, 2000);
+        } else if (j.ok) {
+            var sm = j.summary || {};
+            $("cm-rel-ptitle").textContent = "Dossier pret (" + ago(j.finished_at) + ")";
+            $("cm-rel-stats").textContent = sm.views + " vue(s) sur " + sm.devices + " appareil(s), " + sm.presets + " preset(s), "
+                + Math.round((sm.size || 0) / 1048576) + " Mo"
+                + (sm.captured != null ? " - captures : " + sm.captured + "/" + sm.views : "")
+                + (sm.unread ? " - presets non lus ce jour : " + sm.unread : "");
+            (j.fail_list || []).forEach(function (u) { fails.appendChild(el("li", "", u.rep + " - " + u.name + " : " + (u.error || ""))); });
+            if (was) toast("success", "Dossier des cameras pret");
+        } else {
+            $("cm-rel-ptitle").textContent = "Echec";
+            $("cm-rel-stats").textContent = j.error || "";
+            if (was) toast("error", j.error || "Dossier des cameras impossible");
+        }
+        if (!j.running && was) relCount();
+    }
+    function pollRel() {
+        clearTimeout(REL.poll);
+        getJSON("/api/cameras/releve-dossier").then(relShow).catch(function (e) { toast("error", e.message); });
+    }
+
     /* ---------------- evenements ---------------- */
     // Nombre de filtres actifs sur l'onglet "Filtres" de la barre du bas
     function mnavBadge() {
@@ -2721,6 +2845,18 @@
         Array.prototype.forEach.call(document.querySelectorAll("#cm-dossier-dialog [data-close]"), function (b) {
             b.addEventListener("click", function () { $("cm-dossier-dialog").close(); });
         });
+        if ($("cm-map-releve")) {
+            $("cm-map-releve").addEventListener("click", openRel);
+            $("cm-rel-go").addEventListener("click", startRel);
+            $("cm-rel-reset").addEventListener("click", function () {
+                Array.prototype.forEach.call(document.querySelectorAll("#cm-rel-filters input:checked"), function (b) { b.checked = false; });
+                relCount();
+            });
+            $("cm-rel-dialog").addEventListener("close", function () { clearTimeout(REL.poll); });
+            Array.prototype.forEach.call(document.querySelectorAll("#cm-rel-dialog [data-close]"), function (b) {
+                b.addEventListener("click", function () { $("cm-rel-dialog").close(); });
+            });
+        }
         $("cm-privacy-all-btn").addEventListener("click", openPrivacyAll);
         $("cm-pall-on").addEventListener("click", function () { startPrivacyAll(true); });
         $("cm-pall-off").addEventListener("click", function () { startPrivacyAll(false); });

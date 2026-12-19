@@ -152,6 +152,11 @@
             <button class="cm-btn" id="cm-map-dossier" type="button" title="Dossier de planification des travaux des cameras en projet (PDF)">
               <span class="material-symbols-outlined">picture_as_pdf</span><span>Dossier travaux</span>
             </button>
+            {% if "admin" in user_roles %}
+            <button class="cm-btn" id="cm-map-releve" type="button" title="Admins : dossier PDF des cameras existantes, une planche par vue (PTZ, fixes, 4G, site, marque... filtres cumulables)">
+              <span class="material-symbols-outlined">menu_book</span><span>Dossier cameras</span>
+            </button>
+            {% endif %}
             <select class="cm-select" id="cm-map-place" hidden aria-label="Placer une camera sans position"></select>
             <span class="cm-map-hint" id="cm-map-hint" hidden>Faites glisser un pin : la position est enregistree dans la couche GPS des cameras.</span>
             <div class="cm-map-progress" id="cm-map-progress" hidden>
@@ -268,6 +273,48 @@
     <button type="button" class="cm-btn cm-btn-primary" id="cm-dos-go"><span class="material-symbols-outlined">picture_as_pdf</span>Generer le PDF</button>
   </div>
 </dialog>
+
+{% if "admin" in user_roles %}
+<dialog class="cm-dialog cm-rel-dialog" id="cm-rel-dialog" aria-labelledby="cm-rel-title">
+  <div class="cm-dialog-head">
+    <h3 id="cm-rel-title"><span class="material-symbols-outlined">menu_book</span> Dossier des cameras</h3>
+    <button type="button" class="cm-icon-btn" data-close aria-label="Fermer"><span class="material-symbols-outlined">close</span></button>
+  </div>
+  <div class="cm-dialog-body">
+    <p class="cm-help">PDF A4 paysage, une planche par vue (un appareil a souvent une vue PTZ et 1 a 4 vues fixes) : position et angle de vue sur la carte, derniere capture, identification, et pour une PTZ ses presets de vue avec leur nom, LUS sans la faire bouger. Jamais les cameras de piste. Les filtres se cumulent : aucune case cochee dans une famille = pas de filtre. Compter quelques minutes : la fenetre peut etre fermee.</p>
+    <div class="cm-rel-filters" id="cm-rel-filters"></div>
+    <div class="cm-rel-count">
+      <span id="cm-rel-count">...</span>
+      <button type="button" class="cm-btn" id="cm-rel-reset"><span class="material-symbols-outlined">filter_alt_off</span>Tout decocher</button>
+    </div>
+    <label class="cm-dossier-annex"><input type="checkbox" id="cm-rel-capture"> Nouvelle capture de chaque vue juste avant (la camera ne bouge pas ; une PTZ reste ou elle est)</label>
+    <details class="cm-rel-meta">
+      <summary>Titre et cartouche</summary>
+      <div class="cm-dossier-grid">
+        <label class="cm-field cm-span2">Titre<input type="text" id="cm-rel-title-in" maxlength="90" placeholder="Automatique selon la selection"></label>
+        <label class="cm-field cm-span2">Sous-titre<input type="text" id="cm-rel-subtitle" maxlength="120" placeholder="Automatique selon la selection"></label>
+        <label class="cm-field">Indice<input type="text" id="cm-rel-indice" maxlength="3" placeholder="A"></label>
+        <span></span>
+        <label class="cm-field">Etabli par<input type="text" id="cm-rel-author" maxlength="80" placeholder="Vous (par defaut)"></label>
+        <label class="cm-field">Fonction<input type="text" id="cm-rel-role" maxlength="80" placeholder="Direction des Operations"></label>
+      </div>
+    </details>
+    <div class="cm-pall-progress" id="cm-rel-progress" hidden>
+      <div class="cm-pall-title" id="cm-rel-ptitle"></div>
+      <div class="cm-pall-bar"><i id="cm-rel-fill"></i></div>
+      <div class="cm-pall-stats" id="cm-rel-stats"></div>
+      <ul class="cm-pall-fails" id="cm-rel-fails"></ul>
+    </div>
+  </div>
+  <div class="cm-dialog-foot">
+    <a class="cm-btn" id="cm-rel-open" href="/api/cameras/releve-dossier.pdf" target="_blank" rel="noopener" hidden><span class="material-symbols-outlined">open_in_new</span>Ouvrir</a>
+    <a class="cm-btn" id="cm-rel-dl" href="/api/cameras/releve-dossier.pdf?dl=1" hidden><span class="material-symbols-outlined">download</span>Telecharger</a>
+    <span style="flex:1"></span>
+    <button type="button" class="cm-btn" data-close>Fermer</button>
+    <button type="button" class="cm-btn cm-btn-primary" id="cm-rel-go"><span class="material-symbols-outlined">menu_book</span>Generer le dossier</button>
+  </div>
+</dialog>
+{% endif %}
 
 <dialog class="cm-dialog" id="cm-privacy-dialog" aria-labelledby="cm-privacy-title">
   <div class="cm-dialog-head">

@@ -47,6 +47,8 @@ logs/
 graphify-out/
 uploads/tiles_cache/
 uploads/camera_models/
+# Dossier PTZ genere (PDF de plusieurs dizaines de Mo, regenere a la demande)
+uploads/camera_dossiers/
 
 # Field Android (mobile/field-android)
 mobile/field-android/node_modules/

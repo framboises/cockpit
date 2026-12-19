@@ -477,6 +477,17 @@
 .cm-plan-cand .cm-btn span { flex: none; overflow: visible; }
 .cm-plan-chip-tag { margin-left: 4px; color: #c2410c; font-size: .68rem; }
 .cm-dossier-annex { display: flex; align-items: center; gap: 6px; font-size: .82rem; margin-top: 8px; }
+/* Dossier des cameras (admins) : filtres cumulables en cases a cocher */
+.cm-rel-dialog { width: min(860px, calc(100vw - 32px)); }
+.cm-rel-filters { display: flex; flex-direction: column; gap: 8px; max-height: 46vh; overflow-y: auto; }
+.cm-rel-fam { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 6px 8px 8px; border: 1px solid var(--border, #e2e8f0); border-radius: 10px; }
+.cm-rel-fam legend { padding: 0 4px; font-size: .74rem; font-weight: 700; text-transform: uppercase; letter-spacing: .03em; color: var(--muted); }
+.cm-rel-chip { display: inline-flex; align-items: center; gap: 5px; padding: 3px 9px 3px 6px; border-radius: 999px; background: var(--bg); font-size: .8rem; cursor: pointer; user-select: none; }
+.cm-rel-chip:has(input:checked) { background: #dbeafe; color: #1e3a8a; font-weight: 600; }
+.cm-rel-chip small { color: var(--muted); font-weight: 400; }
+.cm-rel-count { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 10px; font-size: .86rem; font-weight: 600; }
+.cm-rel-meta { margin-top: 8px; font-size: .84rem; }
+.cm-rel-meta summary { cursor: pointer; color: var(--muted); margin-bottom: 6px; }
 .cm-models-dialog { width: min(980px, calc(100vw - 32px)); }
 .cm-model { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border-radius: 10px; background: var(--bg); margin-bottom: 10px; }
 .cm-model-head { display: grid; grid-template-columns: minmax(0, .8fr) minmax(0, 1.2fr) minmax(0, .9fr) auto; gap: 8px; align-items: end; }

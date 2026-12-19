@@ -2110,6 +2110,396 @@ def capture_all():
 
 
 # ---------------------------------------------------------------------------
+# Dossier des cameras (releve de l'existant, cameras_releve_dossier.py)
+# Reserve aux ADMINS Cockpit (pas aux groupes qui ont la page). Une planche
+# par VUE (canal) : la plupart des appareils ont une vue PTZ et 1 a 4 vues
+# fixes. Filtres cumulables (ET entre familles, OU dans une famille) : type de
+# vue, liaison, site, groupe, marque, usage, angle de vue. Tache de fond comme
+# la capture de masse : capture de chaque vue si demandee (une capture ne fait
+# pas bouger la camera), lecture des presets des vues PTZ (LECTURE SEULE,
+# memorisee dans `cameras_ptz_presets` : une camera injoignable reprend son
+# dernier releve), puis PDF ecrit dans uploads/camera_dossiers (hors git).
+# Jamais la piste : is_piste_device exclut l'appareil avant tout.
+# ---------------------------------------------------------------------------
+REL_DOSSIER_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "uploads", "camera_dossiers")
+REL_DOSSIER_FILE = os.path.join(REL_DOSSIER_DIR, "dossier_cameras.pdf")
+REL_WORKERS = 8
+REL_FILTER_KEYS = ("optics", "link", "site", "group", "brand", "usage", "view")
+_rel_job = {"running": False}
+_rel_lock = threading.Lock()
+NO_SITE = "(sans site)"
+NO_GROUP = "(sans groupe)"
+
+
+def _is_cockpit_admin():
+    """Admin Cockpit (ou super admin) : un groupe qui a seulement la page
+    Cameras n'y a pas droit."""
+    return "admin" in ((getattr(request, "user_payload", {}) or {}).get("roles") or [])
+
+
+def _natural(s):
+    return [int(t) if t.isdigit() else t.lower() for t in re.split(r"(\d+)", s or "")]
+
+
+def _group_label(d):
+    g = (d.get("group_path") or "").strip()
+    if not g:
+        return NO_GROUP
+    parts = [p.strip() for p in g.split("-->") if p.strip()]
+    if len(parts) > 1 and parts[0].upper() == "ACO":
+        parts = parts[1:]
+    return " > ".join(parts)
+
+
+def _has_view(c):
+    v = c.get("view")
+    return isinstance(v, dict) and v.get("az") is not None
+
+
+def _chan_usages(c):
+    out = [r.get("type") for r in c.get("roles") or [] if isinstance(r, dict) and r.get("type") in ROLE_INDEX]
+    return out or ["none"]
+
+
+def _rel_facets(d, c):
+    """Valeurs de chaque famille de filtres pour une vue (canal)."""
+    return {
+        "optics": [c.get("optics") or "inconnue"],
+        "link": ["4g" if is_cellular(d) else "filaire"],
+        "site": [d.get("site") or NO_SITE],
+        "group": [_group_label(d)],
+        "brand": [d.get("brand") or "inconnue"],
+        "usage": _chan_usages(c),
+        "view": ["drawn" if _has_view(c) else "todo"],
+    }
+
+
+def _rel_all():
+    """(appareil, canal) de toutes les vues actives, hors piste, triees par
+    appareil puis canal."""
+    out = []
+    for d in _col_cameras.find({"enabled": {"$ne": False}}):
+        if is_piste_device(d):
+            continue
+        for c in d.get("channels") or []:
+            if c.get("enabled", True) is not False:
+                out.append((d, c))
+    out.sort(key=lambda t: (_natural(t[0].get("name")), str(t[0]["_id"]), int(t[1].get("no", 1))))
+    return out
+
+
+def _rel_clean_filters(raw):
+    f = {}
+    for k in REL_FILTER_KEYS:
+        v = (raw or {}).get(k)
+        if isinstance(v, list):
+            vals = [str(x)[:120] for x in v if str(x).strip()][:60]
+            if vals:
+                f[k] = vals
+    return f
+
+
+def _rel_targets(filters):
+    """Vues retenues : ET entre familles, OU dans une famille ; famille
+    absente = pas de filtre."""
+    out = []
+    for d, c in _rel_all():
+        fc = _rel_facets(d, c)
+        if all(any(v in fc[k] for v in vals) for k, vals in filters.items()):
+            out.append((d, c))
+    return out
+
+
+def _rel_facet_counts():
+    """Choix proposes par la fenetre, avec le nombre de vues de chacun."""
+    counts = {k: {} for k in REL_FILTER_KEYS}
+    devices = set()
+    n = 0
+    for d, c in _rel_all():
+        n += 1
+        devices.add(d["_id"])
+        for k, vals in _rel_facets(d, c).items():
+            for v in vals:
+                counts[k][v] = counts[k].get(v, 0) + 1
+    labels = {"optics": {"mobile": "PTZ (mobile)", "fixe": "Fixe", "inconnue": "Optique non renseignee"},
+              "link": {"filaire": "Reseau filaire", "4g": "4G"},
+              "usage": dict({r["type"]: r["label"] for r in ROLE_TYPES}, none="Aucun usage"),
+              "view": {"drawn": "Angle de vue dessine", "todo": "Angle de vue a dessiner"},
+              "brand": dict(BRANDS, inconnue="Marque inconnue")}
+    out = {}
+    for k in REL_FILTER_KEYS:
+        items = [{"v": v, "label": labels.get(k, {}).get(v, v), "n": cnt} for v, cnt in counts[k].items()]
+        if k in ("site", "group", "brand"):
+            items.sort(key=lambda x: (-x["n"], _natural(x["label"])))
+        else:
+            order = list(labels.get(k, {}).keys())
+            items.sort(key=lambda x: order.index(x["v"]) if x["v"] in order else 99)
+        out[k] = items
+    return {"facets": out, "channels": n, "devices": len(devices)}
+
+
+def _ptz_read_presets(doc, no):
+    """Lit (sans rien bouger) les presets de vue d'un canal et memorise le
+    releve. -> (etat, presets, date, erreur)."""
+    key = "%s:%d" % (doc["_id"], no)
+    col = _db["cameras_ptz_presets"]
+    prev = col.find_one({"_id": key}) or {}
+    if doc.get("brand") not in CONTROLLABLE_BRANDS:
+        return "nocontrol", [], None, "marque non pilotable (%s)" % BRANDS.get(doc.get("brand"), doc.get("brand"))
+    if not doc.get("credential_profile_id"):
+        return "nocontrol", [], None, "aucun profil d'identifiants"
+    try:
+        cam = make_hik_camera(doc, no)
+        presets = call_camera(doc, lambda: _view_presets(doc, cam))
+        presets = sorted(({"id": int(p["id"]), "name": (p.get("name") or "").strip()[:80]} for p in presets),
+                         key=lambda p: p["id"])
+    except Exception as e:
+        err = camera_error(doc, e, "Lecture des presets (dossier cameras)")
+        col.update_one({"_id": key}, {"$set": {"camera_id": doc["_id"], "channel": no, "error": err,
+                                               "error_at": datetime.now(timezone.utc)}}, upsert=True)
+        if prev.get("at"):
+            return "stale", prev.get("presets") or [], prev["at"], err
+        return "none", [], None, err
+    now = datetime.now(timezone.utc)
+    col.update_one({"_id": key}, {"$set": {"camera_id": doc["_id"], "channel": no, "presets": presets, "at": now,
+                                           "name": doc.get("name"), "error": None}}, upsert=True)
+    return "ok", presets, now, ""
+
+
+def _chan_summary(chans):
+    """'1 PTZ + 4 fixes' a partir des optiques des canaux d'un appareil."""
+    nm = sum(1 for c in chans if c.get("optics") == "mobile")
+    nf = sum(1 for c in chans if c.get("optics") == "fixe")
+    parts = []
+    if nm:
+        parts.append("%d PTZ" % nm)
+    if nf:
+        parts.append("%d fixe%s" % (nf, "s" if nf > 1 else ""))
+    other = len(chans) - nm - nf
+    if other:
+        parts.append("%d autre%s" % (other, "s" if other > 1 else ""))
+    return " + ".join(parts)
+
+
+def _rel_items(targets, reads, captured):
+    """Une entree par vue ; repere = numero d'appareil (et .canal si
+    l'appareil a plusieurs canaux). Les autres vues de l'appareil (meme hors
+    dossier) sont jointes pour la carte et l'identification."""
+    import detection
+    items, dev_no, pos_cache = [], {}, {}
+    for d, c in targets:
+        if d["_id"] not in dev_no:
+            dev_no[d["_id"]] = len(dev_no) + 1
+            pos, _src, _geo = detection._device_position(_db, d)
+            pos_cache[d["_id"]] = pos
+    for d, c in targets:
+        no = int(c.get("no", 1))
+        k = dev_no[d["_id"]]
+        chans = [x for x in d.get("channels") or [] if x.get("enabled", True) is not False]
+        multi = len(chans) > 1
+        pos = pos_cache[d["_id"]]
+        snap = os.path.join(UPLOAD_DIR, _snapshot_name(str(d["_id"]), no))
+        has_snap = os.path.isfile(snap)
+        mobile = c.get("optics") == "mobile"
+        state, presets, at, err = reads.get((d["_id"], no)) or ("fixe", [], None, "")
+        items.append({
+            "rep": "%d.%d" % (k, no) if multi else str(k), "dev": k, "cam_id": str(d["_id"]), "no": no, "multi": multi,
+            "optics": c.get("optics") or "", "mobile": mobile,
+            "device_name": d.get("name", ""), "channel_name": c.get("name", ""),
+            "title": d.get("name", "") + (" – canal %d" % no if multi else ""),
+            "ip": d.get("ip", "") + (":%d" % d["port"] if d.get("port") not in (None, 80) else ""),
+            "brand": BRANDS.get(d.get("brand"), d.get("brand") or ""), "model": d.get("model", ""),
+            "site": d.get("site", ""), "location": d.get("location", "") if d.get("location") != d.get("site") else "",
+            "group": _group_label(d) if d.get("group_path") else "",
+            "usages": [ROLE_INDEX[u]["label"] for u in _chan_usages(c) if u in ROLE_INDEX],
+            "cellular": is_cellular(d),
+            "lat": pos["lat"] if pos else None, "lng": pos["lng"] if pos else None,
+            "view": c["view"] if _has_view(c) else None,
+            "siblings": [{"no": int(x.get("no", 1)), "optics": x.get("optics") or "", "name": x.get("name", ""),
+                          "view": x["view"] if _has_view(x) else None}
+                         for x in chans if int(x.get("no", 1)) != no],
+            "device_summary": _chan_summary(chans) if multi else "",
+            "snap_path": snap if has_snap else None,
+            "snap_at": datetime.fromtimestamp(os.path.getmtime(snap), timezone.utc) if has_snap else None,
+            "snap_fresh": (d["_id"], no) in captured,
+            "presets": presets, "presets_state": state if mobile else "fixe", "presets_at": at, "presets_error": err,
+        })
+    # Fiches des autres vues du meme appareil presentes dans le dossier
+    reps = {(it["cam_id"], it["no"]): it["rep"] for it in items}
+    for it in items:
+        for s in it["siblings"]:
+            s["rep"] = reps.get((it["cam_id"], s["no"]))
+    return items
+
+
+def _rel_step(**kw):
+    with _rel_lock:
+        _rel_job.update(kw)
+
+
+def _rel_capture(targets):
+    """Capture de chaque vue retenue (sans bouger la camera) : un appareil a
+    la fois par thread, ses canaux l'un apres l'autre, reservation de
+    l'appareil comme la capture de masse. -> {(id, no)} capturees, echecs."""
+    by_dev = {}
+    for d, c in targets:
+        by_dev.setdefault(d["_id"], (d, []))[1].append(int(c.get("no", 1)))
+    done, ok, failed = [0], set(), []
+
+    def one(entry):
+        d, nos = entry
+        ip = d.get("ip")
+        for no in nos:
+            if is_piste_device(d) or d.get("brand") not in CONTROLLABLE_BRANDS or not d.get("credential_profile_id"):
+                err = "non pilotable ou sans identifiants"
+            elif not _device_acquire(ip, wait=True):
+                err = "camera occupee par une autre capture"
+            else:
+                try:
+                    _capture_one(d, no)
+                    err = ""
+                except Exception as e:
+                    err = camera_error(d, e, "Capture (dossier cameras)")
+                finally:
+                    _device_release(ip, no)
+            with _rel_lock:
+                done[0] += 1
+                if err:
+                    failed.append({"name": d.get("name", "") + (" (canal %d)" % no if len(d.get("channels") or []) > 1 else ""),
+                                   "error": err})
+                else:
+                    ok.add((d["_id"], no))
+                _rel_job.update({"phase": "captures", "done": done[0], "total": len(targets)})
+    with ThreadPoolExecutor(max_workers=REL_WORKERS) as pool:
+        list(pool.map(one, by_dev.values()))
+    return ok, failed
+
+
+def _run_rel_job(targets, opts):
+    import cameras_releve_dossier
+
+    def step(phase, done, total):
+        _rel_step(phase=phase, done=done, total=total)
+    try:
+        captured, cap_failed = set(), []
+        if opts.get("capture"):
+            captured, cap_failed = _rel_capture(targets)
+        ptz = [(d, c) for d, c in targets if c.get("optics") == "mobile"]
+        reads = {}
+        n = [0]
+
+        def one(t):
+            d, c = t
+            no = int(c.get("no", 1))
+            try:
+                r = _ptz_read_presets(d, no)
+            except Exception as e:  # base indisponible...
+                logger.warning("Dossier cameras : presets de %s non lus : %s", d.get("name"), e)
+                r = ("none", [], None, str(e))
+            with _rel_lock:
+                reads[(d["_id"], no)] = r
+                n[0] += 1
+                _rel_job.update({"phase": "presets", "done": n[0], "total": len(ptz)})
+        if ptz:
+            _rel_step(phase="presets", done=0, total=len(ptz))
+            with ThreadPoolExecutor(max_workers=REL_WORKERS) as pool:
+                list(pool.map(one, ptz))
+        items = _rel_items(targets, reads, captured)
+        pdf = cameras_releve_dossier.build_pdf(items, opts, step)
+        os.makedirs(REL_DOSSIER_DIR, exist_ok=True)
+        with open(REL_DOSSIER_FILE + ".tmp", "wb") as f:
+            f.write(pdf)
+        os.replace(REL_DOSSIER_FILE + ".tmp", REL_DOSSIER_FILE)
+        summary = {"views": len(items), "devices": len({it["cam_id"] for it in items}),
+                   "ptz": sum(1 for it in items if it["mobile"]), "presets": sum(len(it["presets"]) for it in items),
+                   "unread": sum(1 for it in items if it["mobile"] and it["presets_state"] != "ok"),
+                   "captured": len(captured) if opts.get("capture") else None, "size": len(pdf)}
+        fails = [{"rep": "Capture", "name": f["name"], "error": f["error"]} for f in cap_failed]
+        fails += [{"rep": "Presets " + it["rep"], "name": it["title"], "error": it["presets_error"]}
+                  for it in items if it["mobile"] and it["presets_state"] != "ok"]
+        _rel_step(ok=True, summary=summary, fail_list=fails[:80])
+        logger.info("Dossier cameras genere : %d vue(s), %d preset(s), %d Ko, par %s",
+                    len(items), summary["presets"], len(pdf) // 1024, opts.get("by"))
+    except Exception as e:
+        logger.exception("Dossier cameras impossible")
+        _rel_step(ok=False, error="Generation impossible : %s" % e)
+    finally:
+        _rel_step(running=False, finished_at=_iso(datetime.now(timezone.utc)))
+
+
+@cameras_bp.route("/api/cameras/releve-dossier", methods=["GET", "POST"])
+def releve_dossier():
+    """GET : progression + choix des filtres (avec leurs effectifs). POST
+    {filters, capture, title, subtitle, indice, author, role, dry} : dry =
+    nombre de vues retenues seulement ; sinon lance le dossier. Admins."""
+    if not _is_cockpit_admin():
+        return jsonify({"error": "Reserve aux administrateurs de Cockpit"}), 403
+    _ensure_db()
+    if request.method == "GET":
+        with _rel_lock:
+            out = dict(_rel_job)
+        out["file"] = os.path.isfile(REL_DOSSIER_FILE)
+        if out["file"]:
+            out["file_at"] = _iso(datetime.fromtimestamp(os.path.getmtime(REL_DOSSIER_FILE), timezone.utc))
+        if request.args.get("facets"):
+            out.update(_rel_facet_counts())
+        return jsonify(out)
+    data = request.get_json(silent=True) or {}
+    filters = _rel_clean_filters(data.get("filters"))
+    targets = _rel_targets(filters)
+    devices = len({d["_id"] for d, _c in targets})
+    ptz = sum(1 for _d, c in targets if c.get("optics") == "mobile")
+    if data.get("dry"):
+        return jsonify({"views": len(targets), "devices": devices, "ptz": ptz})
+    if not targets:
+        return jsonify({"error": "Aucune vue ne correspond aux filtres"}), 404
+    opts = {k: str(data.get(k) or "").strip()[:120] for k in ("title", "subtitle", "indice", "author", "role")}
+    opts["author"] = opts["author"] or _who()
+    opts["by"] = _who()
+    opts["capture"] = bool(data.get("capture"))
+    opts["filters"] = filters
+    opts["filters_text"] = _rel_filters_text(filters)
+    with _rel_lock:
+        if _rel_job.get("running"):
+            return jsonify({"error": "Un dossier des cameras est deja en preparation"}), 409
+        _rel_job.clear()
+        _rel_job.update({"running": True, "phase": "captures" if opts["capture"] else "presets", "done": 0,
+                         "total": len(targets) if opts["capture"] else ptz, "by": opts["by"],
+                         "filters_text": opts["filters_text"],
+                         "started_at": _iso(datetime.now(timezone.utc)), "finished_at": None})
+    threading.Thread(target=_run_rel_job, args=(targets, opts), daemon=True, name="releve-dossier").start()
+    _audit("dossier_cameras", detail={"vues": len(targets), "appareils": devices, "filtres": opts["filters_text"],
+                                      "capture": opts["capture"]})
+    return jsonify({"ok": True, "views": len(targets), "devices": devices}), 202
+
+
+def _rel_filters_text(filters):
+    """Filtres en clair pour la couverture et le journal."""
+    fc = _rel_facet_counts()["facets"]
+    names = {"optics": "Vue", "link": "Liaison", "site": "Site", "group": "Groupe", "brand": "Marque",
+             "usage": "Usage", "view": "Angle"}
+    parts = []
+    for k in REL_FILTER_KEYS:
+        if k in filters:
+            lab = {x["v"]: x["label"] for x in fc.get(k, [])}
+            parts.append("%s : %s" % (names[k], ", ".join(lab.get(v, v) for v in filters[k])))
+    return " · ".join(parts) or "toutes les vues"
+
+
+@cameras_bp.route("/api/cameras/releve-dossier.pdf", methods=["GET"])
+def releve_dossier_pdf():
+    if not _is_cockpit_admin():
+        return jsonify({"error": "Reserve aux administrateurs de Cockpit"}), 403
+    if not os.path.isfile(REL_DOSSIER_FILE):
+        return jsonify({"error": "Aucun dossier des cameras genere"}), 404
+    name = "Dossier_cameras_%s.pdf" % datetime.fromtimestamp(os.path.getmtime(REL_DOSSIER_FILE)).strftime("%Y%m%d_%H%M")
+    resp = send_file(REL_DOSSIER_FILE, mimetype="application/pdf", as_attachment=request.args.get("dl") == "1",
+                     download_name=name, max_age=0)
+    resp.headers["Cache-Control"] = "private, no-store"
+    return resp
+
+
+# ---------------------------------------------------------------------------
 # Profils d'identifiants (mot de passe chiffre, ecriture seule)
 # ---------------------------------------------------------------------------
 @cameras_bp.route("/api/camera-profiles", methods=["POST"])

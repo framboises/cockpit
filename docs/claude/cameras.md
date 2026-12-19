@@ -493,6 +493,61 @@ cartouche bas droite "n/N PLANCHE" (rendu en DEUX passes pour connaitre N).
   indisponible : fond gris et mention sur la carte, le dossier sort quand meme.
 - Tests : `tests/test_cameras_dossier.py` (tuiles remplacees par une image unie).
 
+## Dossier des cameras (releve de l'existant, positions d'origine des PTZ)
+
+Bouton "Dossier cameras" de la carte, ADMINS COCKPIT SEULEMENT
+(`_is_cockpit_admin` : role admin ou super admin ; un groupe qui a la page
+Cameras n'y a pas droit, bouton absent du gabarit et routes en 403). Demande
+de Ludo du 19/12/2026 (d'abord PTZ seules, puis toutes les vues avec filtres).
+- Une planche par VUE = canal actif d'un appareil actif hors piste (la plupart
+  des appareils ont une vue PTZ et 1 a 4 vues fixes). Tri naturel par nom
+  d'appareil puis canal ; repere = numero d'appareil, "appareil.canal" si
+  l'appareil a plusieurs canaux (12, 14.2...). Vue micro (angle de vue de la
+  vue en orange si PTZ = position d'origine, bleu-vert si fixe ; autres vues du
+  meme appareil en pointille ; appareils voisins en gris), vue macro,
+  derniere capture du canal (vignette `_latest`, datee), identification (IP,
+  modele, site, usages, "1 PTZ + 4 fixes", GPS, DMS, Lambert 93), "Autres
+  vues de l'appareil" (canal, optique, fiche ou "hors dossier"), presets de
+  vue des PTZ (numero + nom, presets de fonction Hik exclus comme partout).
+  Couverture (avec la selection en clair), plan d'ensemble (une pastille par
+  appareil a moins de 30 km du circuit), index 26 lignes par planche.
+  Charte et outils de `cameras_dossier.py` (Doc, tuiles IGN), rendu dans
+  `cameras_releve_dossier.py` (ne contacte jamais une camera). Titre par
+  defaut selon la selection (PTZ seules, fixes seules, ou mixte).
+- Filtres CUMULABLES (`_rel_facets` / `_rel_targets`) : ET entre familles, OU
+  dans une famille, famille sans case cochee = pas de filtre. Familles :
+  type de vue (optique du canal mobile / fixe), liaison (4G = IP publique,
+  `is_cellular`), site, groupe (group_path sans "ACO -->"), marque, usage du
+  canal (LAPI, detection, analyse IA, aucun), angle de vue (dessine / a
+  dessiner). `GET ?facets=1` donne les choix avec leur nombre de vues ;
+  `POST {dry: true, filters}` le nombre retenu (affiche en direct).
+- AUCUNE CAMERA NE BOUGE : decision de Ludo, pas de capture par preset (plus
+  de 1 000 mouvements visibles des operateurs SeeTec). Les presets sont LUS
+  (`_view_presets`, verrou piste de `make_hik_camera`), memorises dans
+  `cameras_ptz_presets` (`_id` = "<camera_id>:<canal>", presets, at, error) :
+  camera injoignable = dernier releve, date (etat "stale") ; jamais lue =
+  "none" ; marque non pilotable (Uniview) ou sans profil = "nocontrol".
+- Option "Nouvelle capture de chaque vue juste avant" (`_rel_capture`) : une
+  capture ne fait pas bouger la camera (une PTZ est prise la ou elle est) ;
+  un appareil a la fois par thread, ses canaux l'un apres l'autre, reservation
+  `_device_acquire` comme la capture de masse. Pour des PTZ en position
+  d'origine, rappeler d'abord le preset voulu (le 19/12/2026 Ludo a fait
+  rappeler le preset 1 de toutes les PTZ par script, puis capturer).
+- Tache de fond : `POST /api/cameras/releve-dossier {filters, capture, title,
+  subtitle, indice, author, role}` (409 si deja en cours, 404 si aucune vue),
+  `GET` = progression (phases captures / presets / tuiles / pdf, liste des
+  echecs), PDF ecrit dans `uploads/camera_dossiers/dossier_cameras.pdf` (hors
+  git, .tmp puis renommage), servi par `GET /api/cameras/releve-dossier.pdf`
+  (`?dl=1` = telechargement). Un seul dossier garde : le dernier genere.
+  Journal `cameras_audit` action `dossier_cameras` (filtres en clair).
+- Mesures du 19/12/2026 : 133 PTZ seules = 93 s, 141 planches, 30 Mo ; 469
+  presets, 8 a 9 cameras non lues (2 Uniview, 4 injoignables, 4G en veille).
+  Toutes les vues : 469 vues sur 319 appareils. Au-dela de 200 planches,
+  JPEG plus compresses (`QUALITY_BIG`) ; captures 800 px.
+- Noms de presets tronques ("Rue de Laign", "Bretelle 6 &am") : ils le sont SUR
+  la camera (SeeTec y ecrit le nom encode URL, la camera limite la longueur).
+  Rien a corriger cote Cockpit.
+
 Catalogue des modeles (`cameras_models.py`, collection `cameras_models`,
 bouton "Modeles" de l'en-tete) : `{brand, ref, match (motif reconnu dans le
 modele des cameras reelles, le plus long l'emporte), multi, note,
