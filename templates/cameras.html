@@ -19,7 +19,11 @@
 
 {#
   Cameras (/cameras, cameras.py) : configuration unique de toutes les cameras.
-  Tableau des appareils (toutes marques) avec edition de masse, profils
+  La page est la CARTE, avec la colonne des filtres cumulables a gauche ;
+  l'en-tete porte la recherche, le mode de la carte (Consulter / Positions /
+  Angles de vue), Tableau, et les menus Ajouter et Outils (capture,
+  configurateur, dossiers, modeles, identifiants, masques). Tableau des
+  appareils (toutes marques) avec edition de masse, profils
   d'identifiants chiffres (mot de passe en ecriture seule), canaux et usages
   (LAPI -> page LAPI, detection d'intrusion -> page Detection). Pilotage
   (capture, essuie-glace) : Hikvision. Lien profond : /cameras?usage=anpr.
@@ -39,24 +43,76 @@
         <span class="material-symbols-outlined">menu</span>
       </button>
       <span class="material-symbols-outlined cm-header-ico">videocam</span>
-      <span class="header-event-name">Cameras</span>
-      <span class="cm-header-sub" id="cm-header-sub"></span>
+      <div class="cm-header-title">
+        <span class="header-event-name">Cameras</span>
+        <span class="cm-header-sub" id="cm-header-sub"></span>
+      </div>
+      <label class="cm-search cm-head-search">
+        <span class="material-symbols-outlined">search</span>
+        <input type="search" id="cm-q" placeholder="Nom, IP, modele, chemin..." autocomplete="off" aria-label="Rechercher une camera">
+      </label>
       <div class="header-spacer"></div>
-      <button class="cm-btn" id="cm-map-btn" type="button" title="Afficher les cameras sur une carte" aria-pressed="false">
-        <span class="material-symbols-outlined">map</span><span class="cm-btn-label">Carte</span>
+      {# Mode de la carte : un seul a la fois #}
+      <div class="cm-seg cm-modes" role="group" aria-label="Mode de la carte">
+        <button class="cm-btn is-on" id="cm-mode-view" type="button" title="Consulter : survol = derniere capture, clic = fiche de la camera">
+          <span class="material-symbols-outlined">visibility</span><span class="cm-btn-label">Consulter</span>
+        </button>
+        <button class="cm-btn" id="cm-map-edit" type="button" aria-pressed="false" title="Positions : faire glisser un pin ou placer une camera sans position (ecrit dans la couche GPS)">
+          <span class="material-symbols-outlined">open_with</span><span class="cm-btn-label">Positions</span>
+        </button>
+        <button class="cm-btn" id="cm-map-cones" type="button" aria-pressed="false" title="Angles de vue : dessiner le cone de chaque canal (enregistre dans Cockpit, rien n'est envoye aux cameras)">
+          <span class="material-symbols-outlined">camera_outdoor</span><span class="cm-btn-label">Angles de vue</span>
+        </button>
+      </div>
+      <button class="cm-btn" id="cm-map-btn" type="button" title="Tableau des cameras (edition de masse)" aria-pressed="false">
+        <span class="material-symbols-outlined" id="cm-view-ico">table_rows</span><span class="cm-btn-label" id="cm-view-label">Tableau</span>
       </button>
-      <button class="cm-btn" id="cm-privacy-all-btn" type="button" hidden title="Super admin : activer ou desactiver les masques de vie privee de toutes les cameras">
-        <span class="material-symbols-outlined">privacy_tip</span><span class="cm-btn-label">Masques</span>
-      </button>
-      <button class="cm-btn" id="cm-models-btn" type="button" title="Catalogue des modeles de cameras : objectifs (ouverture, portee) et fiches techniques PDF">
-        <span class="material-symbols-outlined">inventory_2</span><span class="cm-btn-label">Modeles</span>
-      </button>
-      <button class="cm-btn" id="cm-profiles-btn" type="button" title="Profils d'identifiants (mots de passe chiffres)">
-        <span class="material-symbols-outlined">key</span><span class="cm-btn-label">Identifiants</span>
-      </button>
-      <button class="cm-btn cm-btn-primary" id="cm-add-btn" type="button">
-        <span class="material-symbols-outlined">add</span><span class="cm-btn-label">Ajouter</span>
-      </button>
+      <div class="cm-menu">
+        <button class="cm-btn cm-btn-primary" type="button" data-menu="cm-add-menu" aria-haspopup="true" aria-expanded="false">
+          <span class="material-symbols-outlined">add</span><span class="cm-btn-label">Ajouter</span><span class="material-symbols-outlined cm-caret">expand_more</span>
+        </button>
+        <div class="cm-menu-pop" id="cm-add-menu" role="menu" hidden>
+          <button class="cm-menu-item" id="cm-add-btn" type="button" role="menuitem">
+            <span class="material-symbols-outlined">videocam</span><span><b>Camera</b><small>Appareil installe : adresse, identifiants, canaux</small></span>
+          </button>
+          <button class="cm-menu-item" id="cm-map-plan" type="button" role="menuitem" aria-pressed="false">
+            <span class="material-symbols-outlined">add_location_alt</span><span><b>Camera en projet</b><small>Travaux a venir : cliquez ensuite sur la carte</small></span>
+          </button>
+        </div>
+      </div>
+      <div class="cm-menu">
+        <button class="cm-btn" type="button" data-menu="cm-tools-menu" aria-haspopup="true" aria-expanded="false" title="Outils">
+          <span class="material-symbols-outlined">construction</span><span class="cm-btn-label">Outils</span><span class="material-symbols-outlined cm-caret">expand_more</span>
+        </button>
+        <div class="cm-menu-pop cm-menu-right" id="cm-tools-menu" role="menu" hidden>
+          <div class="cm-menu-sec">Cameras affichees</div>
+          <button class="cm-menu-item" id="cm-capture-all" type="button" role="menuitem">
+            <span class="material-symbols-outlined">photo_camera</span><span><b id="cm-capture-all-label">Capturer les cameras</b><small>Chaque canal actif, sans bouger la camera</small></span>
+          </button>
+          <button class="cm-menu-item" id="cm-map-tour" type="button" role="menuitem">
+            <span class="material-symbols-outlined">play_circle</span><span><b>Configurateur</b><small>Canal par canal : capture, optique, angle de vue</small></span>
+          </button>
+          <div class="cm-menu-sec">Dossiers PDF</div>
+          <button class="cm-menu-item" id="cm-map-dossier" type="button" role="menuitem">
+            <span class="material-symbols-outlined">picture_as_pdf</span><span><b>Dossier travaux</b><small>Cameras en projet : planification</small></span>
+          </button>
+          {% if "admin" in user_roles %}
+          <button class="cm-menu-item" id="cm-map-releve" type="button" role="menuitem">
+            <span class="material-symbols-outlined">menu_book</span><span><b>Dossier cameras</b><small>Existant, une planche par vue (admins)</small></span>
+          </button>
+          {% endif %}
+          <div class="cm-menu-sec">Reglages</div>
+          <button class="cm-menu-item" id="cm-models-btn" type="button" role="menuitem">
+            <span class="material-symbols-outlined">inventory_2</span><span><b>Modeles</b><small>Objectifs et fiches techniques</small></span>
+          </button>
+          <button class="cm-menu-item" id="cm-profiles-btn" type="button" role="menuitem">
+            <span class="material-symbols-outlined">key</span><span><b>Identifiants</b><small>Profils, mots de passe chiffres</small></span>
+          </button>
+          <button class="cm-menu-item" id="cm-privacy-all-btn" type="button" role="menuitem" hidden>
+            <span class="material-symbols-outlined">privacy_tip</span><span><b>Masques de vie privee</b><small>Toutes les cameras (super admin)</small></span>
+          </button>
+        </div>
+      </div>
     </header>
 
     <div class="cm-banner" id="cm-key-banner" hidden>
@@ -65,34 +121,24 @@
     </div>
 
     <main class="cm-main">
-      <section class="cm-list-area">
-        <div class="cm-toolbar" id="cm-toolbar">
-          <label class="cm-search">
-            <span class="material-symbols-outlined">search</span>
-            <input type="search" id="cm-q" placeholder="Nom, IP, modele, chemin..." autocomplete="off" aria-label="Rechercher une camera">
-          </label>
-          {# Telephone : filtres replies, ouverts par "Filtres" de la barre du bas #}
-          <div class="cm-filters">
-          <select class="cm-select" id="cm-f-site" aria-label="Site"><option value="">Tous les sites</option></select>
-          <select class="cm-select" id="cm-f-brand" aria-label="Marque"><option value="">Toutes les marques</option></select>
-          <select class="cm-select" id="cm-f-usage" aria-label="Usage">
-            <option value="">Tous les usages</option>
-            <option value="none">Sans usage</option>
-          </select>
-          <select class="cm-select" id="cm-f-state" aria-label="Etat">
-            <option value="">Tous les etats</option>
-            <option value="online">En ligne</option>
-            <option value="offline">Hors ligne</option>
-            <option value="disabled">Desactivees</option>
-            <option value="noprofile">Sans identifiants</option>
-            <option value="planned">En projet (seulement)</option>
-          </select>
-          <button type="button" class="cm-btn cm-filters-reset" id="cm-filters-reset"><span class="material-symbols-outlined">filter_alt_off</span>Effacer</button>
-          <button type="button" class="cm-btn cm-btn-primary cm-filters-done" id="cm-filters-done">OK</button>
+      {# Filtres cumulables (ET entre familles, OU dans une famille) : carte et tableau #}
+      <aside class="cm-fpanel" id="cm-fpanel" aria-label="Filtres de la carte">
+        <div class="cm-fpanel-head">
+          <div class="cm-fpanel-count">
+            <b id="cm-count"></b>
+            <span id="cm-map-count"></span>
           </div>
-          <span class="cm-count" id="cm-count"></span>
+          <button type="button" class="cm-icon-btn" id="cm-filters-reset" title="Effacer les filtres"><span class="material-symbols-outlined">filter_alt_off</span></button>
+          <button type="button" class="cm-icon-btn cm-fpanel-fold" id="cm-fpanel-fold" title="Replier les filtres"><span class="material-symbols-outlined">left_panel_close</span></button>
+          <button type="button" class="cm-btn cm-btn-primary cm-filters-done" id="cm-filters-done">OK</button>
         </div>
+        <div class="cm-fpanel-body" id="cm-ffams"></div>
+      </aside>
+      <button type="button" class="cm-fpanel-unfold" id="cm-fpanel-unfold" hidden title="Afficher les filtres">
+        <span class="material-symbols-outlined">tune</span><span class="cm-unfold-badge" id="cm-unfold-badge" hidden></span>
+      </button>
 
+      <section class="cm-list-area">
         <div class="cm-bulk" id="cm-bulk" hidden>
           <b id="cm-bulk-n">0</b>
           <span class="cm-bulk-sep"></span>
@@ -112,7 +158,7 @@
           <button class="cm-btn cm-bulk-clear" type="button" data-bulk="clear" title="Vider la selection"><span class="material-symbols-outlined">close</span></button>
         </div>
 
-        <div class="cm-table-wrap" id="cm-table-wrap">
+        <div class="cm-table-wrap" id="cm-table-wrap" hidden>
           <table class="cm-table" id="cm-table">
             <thead>
               <tr>
@@ -130,35 +176,12 @@
             <tbody id="cm-tbody"></tbody>
           </table>
         </div>
-        <div class="cm-map-area" id="cm-map-area" hidden>
+        <div class="cm-map-area" id="cm-map-area">
           <div id="cm-map"></div>
-          <div class="cm-map-bar">
-            <span class="cm-map-count" id="cm-map-count"></span>
-            <button class="cm-btn cm-btn-primary" id="cm-capture-all" type="button">
-              <span class="material-symbols-outlined">photo_camera</span><span id="cm-capture-all-label">Capturer les cameras</span>
-            </button>
-            <button class="cm-btn" id="cm-map-edit" type="button" aria-pressed="false" title="Corriger la position des cameras (ecrit dans la couche GPS)">
-              <span class="material-symbols-outlined">open_with</span><span>Deplacer</span>
-            </button>
-            <button class="cm-btn" id="cm-map-cones" type="button" aria-pressed="false" title="Dessiner l'angle de vue de chaque canal (enregistre dans Cockpit, rien n'est envoye aux cameras)">
-              <span class="material-symbols-outlined">camera_outdoor</span><span>Angles de vue</span>
-            </button>
-            <button class="cm-btn" id="cm-map-tour" type="button" title="Configurateur : chaque canal des cameras affichees a la suite (capture, optique fixe / mobile, angle de vue)">
-              <span class="material-symbols-outlined">play_circle</span><span>Configurateur</span>
-            </button>
-            <button class="cm-btn" id="cm-map-plan" type="button" aria-pressed="false" title="Ajouter une camera en projet (travaux a venir) : cliquez ensuite sur la carte">
-              <span class="material-symbols-outlined">add_location_alt</span><span>Projet</span>
-            </button>
-            <button class="cm-btn" id="cm-map-dossier" type="button" title="Dossier de planification des travaux des cameras en projet (PDF)">
-              <span class="material-symbols-outlined">picture_as_pdf</span><span>Dossier travaux</span>
-            </button>
-            {% if "admin" in user_roles %}
-            <button class="cm-btn" id="cm-map-releve" type="button" title="Admins : dossier PDF des cameras existantes, une planche par vue (PTZ, fixes, 4G, site, marque... filtres cumulables)">
-              <span class="material-symbols-outlined">menu_book</span><span>Dossier cameras</span>
-            </button>
-            {% endif %}
+          {# Bandeau du mode en cours (Positions, Angles de vue, camera en projet) et progression de la capture #}
+          <div class="cm-map-status" id="cm-map-status">
+            <span class="cm-map-hint" id="cm-map-hint" hidden></span>
             <select class="cm-select" id="cm-map-place" hidden aria-label="Placer une camera sans position"></select>
-            <span class="cm-map-hint" id="cm-map-hint" hidden>Faites glisser un pin : la position est enregistree dans la couche GPS des cameras.</span>
             <div class="cm-map-progress" id="cm-map-progress" hidden>
               <div class="cm-map-progress-bar"><i id="cm-map-progress-fill"></i></div>
               <span id="cm-map-progress-text"></span>

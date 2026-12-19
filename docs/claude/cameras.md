@@ -290,15 +290,39 @@ n'est alors plus exige, `no_path_sources` dans `ROLE_TYPES`).
 
 ## Carte des cameras
 
-Bouton "Carte" de l'en-tete (vue memorisee par poste, `?view=map`). Suit les
-filtres du tableau. `GET /api/cameras/map` : appareils ayant une position,
+LA PAGE EST LA CARTE (refonte du 19/12/2026, demande de Ludo : trop de
+boutons). Disposition :
+- En-tete : recherche, mode de la carte en boutons accoles (Consulter /
+  Positions = ancien "Deplacer" / Angles de vue, un seul actif, masques sur le
+  tableau), bouton Tableau / Carte (`?view=list` ouvre le tableau ; la carte
+  est toujours la vue de depart), menu "Ajouter" (camera, camera en projet)
+  et menu "Outils" (capturer les cameras affichees, configurateur, dossier
+  travaux, dossier cameras admins, modeles, identifiants, masques super
+  admin). Les ids des anciens boutons sont gardes sur les entrees de menu.
+- Colonne de gauche (repliable, `cockpit-cameras-fold`) : filtres
+  CUMULABLES en pastilles, ET entre familles, OU dans une famille
+  (`FAMILIES` / `camFacets` de cameras.js) : etat (en ligne, hors ligne, 4G
+  en veille, desactivee, sans identifiants), type de vue (PTZ / fixe : un
+  canal actif suffit), liaison (filaire / 4G), angle de vue (dessine / a
+  dessiner : un canal sans cone suffit), usage, site, marque. Effectif de
+  chaque pastille = cameras qui passent les AUTRES familles. "Afficher" :
+  cameras installees, cameras en projet, angles de vue (couches). Filtres
+  memorises par poste (`cockpit-cameras-filters`) ; `?usage=anpr` impose ce
+  seul filtre. Memes filtres pour le tableau, la capture et le configurateur.
+- Sur la carte, seul un bandeau en haut au centre apparait quand il a quelque
+  chose a dire (mode Positions + "Placer une camera sans position", mode
+  Angles de vue, camera en projet a poser, progression de la capture).
+- Telephone : filtres en volet plein ecran ("Filtres" de la barre du bas),
+  Liste / Carte par la barre du bas.
+
+`GET /api/cameras/map` : appareils ayant une position,
 par `detection._device_position` (une IP = un lieu : position manuelle de la
 page Detection, sinon couche `titan.cameras` par IP puis nom), `snap_at` =
 date du fichier `<id>_latest.jpg`. Survol d'un pin : fiche courte + derniere
 capture (chargee au survol) ; clic : fiche de l'appareil. Cadrage sur les
 cameras a moins de 30 km du circuit (la boutique de Paris n'ecrase pas la vue).
 
-Correction de position (bouton "Deplacer" de la carte, puis glisser un pin,
+Correction de position (mode "Positions" de l'en-tete, puis glisser un pin,
 confirmation) : `PUT /api/cameras/<id>/geo {lat, lng}` ECRIT DANS LA COUCHE
 `titan.cameras` : tous les points de l'IP (un point par canal pour les
 multi-capteurs) et efface la position manuelle de la page Detection (qui
@@ -344,7 +368,7 @@ gris = optique inconnue), pin entoure en pointilles = canal mobile actif sans
 cone, compteur "x / y canaux mobiles dessines" dans la barre. Clic sur un pin
 : volet du configurateur pour cette camera.
 
-Configurateur (bouton "Configurateur" de la carte) : parcours de tous les
+Configurateur (menu "Outils" de l'en-tete) : parcours de tous les
 canaux actifs SANS angle de vue des cameras affichees (filtres de la liste,
 cameras actives et placees), tries par nom ; s'il n'en reste aucun, propose de
 tout revoir. Volet en colonne a gauche, carte cadree sur la camera et son

@@ -29,9 +29,13 @@
 
     var S = {
         cams: [], meta: null, reach: {}, selected: {}, sort: { key: "name", desc: false },
-        f: { q: "", site: "", brand: "", usage: "", state: "" },
-        openId: null, draft: null,
+        // Filtres cumulables (colonne de gauche) : ET entre familles, OU dans
+        // une famille, famille vide = pas de filtre. show : couches affichees.
+        f: { q: "", state: [], optics: [], link: [], site: [], brand: [], usage: [], view: [] },
+        show: { real: true, planned: true, cones: true },
+        view: "map", openId: null, draft: null,
     };
+    var FILTER_STORE = "cockpit-cameras-filters";
 
     /* ---------------- utilitaires ---------------- */
     function $(id) { return document.getElementById(id); }
@@ -131,10 +135,6 @@
     }
     function fillFilters() {
         var sites = S.meta.sites || [];
-        fillSelect($("cm-f-site"), sites.map(function (s) { return [s, s]; }), 1);
-        var brands = Object.keys(S.meta.brands).map(function (k) { return [k, S.meta.brands[k]]; });
-        fillSelect($("cm-f-brand"), brands, 1);
-        fillSelect($("cm-f-usage"), S.meta.roles.map(function (r) { return [r.type, r.label]; }), 2);
         var dl = $("cm-sites");
         dl.textContent = "";
         sites.forEach(function (s) { dl.appendChild(new Option(s, s)); });
@@ -144,33 +144,156 @@
         S.meta.profiles.forEach(function (p) { bp.appendChild(new Option(p.name, p._id)); });
     }
 
-    /* ---------------- tableau ---------------- */
-    function filtered() {
-        var f = S.f, q = f.q.toLowerCase();
-        // Mode "En projet" : aucune camera reelle, seules les cameras en projet (carte)
-        if (f.state === "planned") return [];
-        return S.cams.filter(function (c) {
-            if (f.site && c.site !== f.site) return false;
-            if (f.brand && c.brand !== f.brand) return false;
-            if (f.usage) {
-                var roles = camRoles(c);
-                if (f.usage === "none" ? roles.length : roles.indexOf(f.usage) < 0) return false;
-            }
-            if (f.state) {
-                var st = reachOf(c);
-                if (f.state === "online" && st !== "ok") return false;
-                if (f.state === "offline" && st !== "ko") return false;
-                if (f.state === "disabled" && c.enabled) return false;
-                if (f.state === "noprofile" && c.credential_profile_id) return false;
-            }
-            if (q) {
-                var hay = [c.name, c.ip, c.model, c.camera_path, c.site, c.location, c.profile_name]
-                    .concat((c.channels || []).map(function (ch) { return ch.name; })).join(" ").toLowerCase();
-                if (hay.indexOf(q) < 0) return false;
-            }
-            return true;
+    /* ---------------- filtres (colonne de gauche) ---------------- */
+    // Chaque famille donne les valeurs d'une camera ; une camera passe une
+    // famille si l'une de ses valeurs est cochee. Effectifs : cameras qui
+    // passent toutes les AUTRES familles (on voit ce qu'ajoute chaque case).
+    var FAMILIES = [
+        { k: "state", label: "Etat", fixed: [["online", "En ligne"], ["offline", "Hors ligne"], ["sleep", "4G en veille"], ["disabled", "Desactivee"], ["noprofile", "Sans identifiants"]] },
+        { k: "optics", label: "Type de vue", fixed: [["mobile", "PTZ"], ["fixe", "Fixe"], ["unknown", "Optique ?"]] },
+        { k: "link", label: "Liaison", fixed: [["wired", "Filaire"], ["4g", "4G"]] },
+        { k: "view", label: "Angle de vue", fixed: [["drawn", "Dessine"], ["todo", "A dessiner"]] },
+        { k: "usage", label: "Usage" },
+        { k: "site", label: "Site" },
+        { k: "brand", label: "Marque" },
+    ];
+    var NO_SITE = "(sans site)";
+    function camFacets(c) {
+        var st = reachOf(c), chs = liveChannels(c);
+        var state = [];
+        if (st === "ok") state.push("online");
+        if (st === "ko") state.push(c.cellular ? "sleep" : "offline");
+        if (!c.enabled) state.push("disabled");
+        if (!c.credential_profile_id) state.push("noprofile");
+        var optics = [];
+        chs.forEach(function (ch) {
+            var o = ch.optics === "mobile" || ch.optics === "fixe" ? ch.optics : "unknown";
+            if (optics.indexOf(o) < 0) optics.push(o);
         });
+        var roles = camRoles(c);
+        return {
+            state: state, optics: optics.length ? optics : ["unknown"], link: [c.cellular ? "4g" : "wired"],
+            view: chs.some(function (ch) { return !ch.view; }) ? ["todo"] : ["drawn"],
+            usage: roles.length ? roles : ["none"], site: [c.site || NO_SITE], brand: [c.brand || ""],
+        };
     }
+    function camMatches(c, skip) {
+        var f = S.f, fc = camFacets(c);
+        for (var i = 0; i < FAMILIES.length; i++) {
+            var k = FAMILIES[i].k, vals = f[k];
+            if (k === skip || !vals.length) continue;
+            if (!fc[k].some(function (v) { return vals.indexOf(v) >= 0; })) return false;
+        }
+        var q = f.q.toLowerCase();
+        if (q) {
+            var hay = [c.name, c.ip, c.model, c.camera_path, c.site, c.location, c.profile_name]
+                .concat((c.channels || []).map(function (ch) { return ch.name; })).join(" ").toLowerCase();
+            if (hay.indexOf(q) < 0) return false;
+        }
+        return true;
+    }
+    function filtered() {
+        // Cameras installees masquees : seules les cameras en projet (carte)
+        if (!S.show.real) return [];
+        return S.cams.filter(function (c) { return camMatches(c); });
+    }
+    function activeFilters() {
+        return FAMILIES.filter(function (fam) { return S.f[fam.k].length; }).length
+            + (S.show.real && S.show.planned ? 0 : 1);
+    }
+    function familyOptions(fam, counts) {
+        if (fam.fixed) return fam.fixed;
+        if (fam.k === "usage") return S.meta.roles.map(function (r) { return [r.type, r.label]; }).concat([["none", "Aucun usage"]]);
+        var vals = Object.keys(counts).sort(function (a, b) { return counts[b] - counts[a] || a.localeCompare(b, "fr"); });
+        return vals.map(function (v) { return [v, fam.k === "brand" ? (S.meta.brands[v] || v || "Inconnue") : v]; });
+    }
+    function chip(label, on, n, click, title) {
+        var b = el("button", "cm-fchip" + (on ? " is-on" : "") + (n === 0 && !on ? " is-zero" : ""));
+        b.type = "button";
+        b.setAttribute("aria-pressed", on ? "true" : "false");
+        if (title) b.title = title;
+        b.appendChild(el("span", "", label));
+        if (n != null) b.appendChild(el("small", "", String(n)));
+        b.addEventListener("click", click);
+        return b;
+    }
+    function renderFilters() {
+        var box = $("cm-ffams");
+        if (!box || !S.meta) return;
+        var keepScroll = box.scrollTop;
+        box.textContent = "";
+        // Affichage (couches de la carte)
+        var lay = el("div", "cm-ffam");
+        lay.appendChild(el("div", "cm-ffam-title", "Afficher"));
+        var lw = el("div", "cm-ffam-chips");
+        [["real", "Cameras installees"], ["planned", "Cameras en projet"], ["cones", "Angles de vue"]].forEach(function (x) {
+            lw.appendChild(chip(x[1], S.show[x[0]], x[0] === "planned" ? (M.planned || []).length : null, function () {
+                S.show[x[0]] = !S.show[x[0]];
+                saveFilters(); render();
+            }));
+        });
+        lay.appendChild(lw);
+        box.appendChild(lay);
+        FAMILIES.forEach(function (fam) {
+            var counts = {};
+            S.cams.forEach(function (c) {
+                if (!camMatches(c, fam.k)) return;
+                camFacets(c)[fam.k].forEach(function (v) { counts[v] = (counts[v] || 0) + 1; });
+            });
+            var opts = familyOptions(fam, counts).filter(function (o) { return counts[o[0]] || S.f[fam.k].indexOf(o[0]) >= 0 || fam.fixed && o[0] !== "unknown"; });
+            if (!opts.length) return;
+            var sec = el("div", "cm-ffam" + (S.f[fam.k].length ? " is-active" : ""));
+            var t = el("div", "cm-ffam-title", fam.label);
+            if (S.f[fam.k].length) {
+                var clr = el("button", "cm-ffam-clear", "effacer");
+                clr.type = "button";
+                clr.addEventListener("click", function () { S.f[fam.k] = []; saveFilters(); render(); });
+                t.appendChild(clr);
+            }
+            sec.appendChild(t);
+            var w = el("div", "cm-ffam-chips");
+            opts.forEach(function (o) {
+                var on = S.f[fam.k].indexOf(o[0]) >= 0;
+                w.appendChild(chip(o[1], on, counts[o[0]] || 0, function () {
+                    var a = S.f[fam.k], i = a.indexOf(o[0]);
+                    if (i >= 0) a.splice(i, 1); else a.push(o[0]);
+                    saveFilters(); render();
+                }));
+            });
+            sec.appendChild(w);
+            box.appendChild(sec);
+        });
+        box.scrollTop = keepScroll;
+        var n = activeFilters();
+        $("cm-filters-reset").disabled = !n && !S.f.q;
+        var b = $("cm-unfold-badge");
+        b.hidden = !n; b.textContent = n || "";
+        mnavBadge();
+    }
+    function saveFilters() {
+        var f = {};
+        FAMILIES.forEach(function (fam) { f[fam.k] = S.f[fam.k]; });
+        try { localStorage.setItem(FILTER_STORE, JSON.stringify({ f: f, show: S.show })); } catch (e) {}
+    }
+    function loadFilters() {
+        var saved = null;
+        try { saved = JSON.parse(localStorage.getItem(FILTER_STORE) || "null"); } catch (e) {}
+        if (!saved) return;
+        FAMILIES.forEach(function (fam) {
+            var v = saved.f && saved.f[fam.k];
+            if (Array.isArray(v)) S.f[fam.k] = v.map(String);
+        });
+        ["real", "planned", "cones"].forEach(function (k) { if (saved.show && typeof saved.show[k] === "boolean") S.show[k] = saved.show[k]; });
+    }
+    function resetFilters() {
+        FAMILIES.forEach(function (fam) { S.f[fam.k] = []; });
+        S.show.real = S.show.planned = S.show.cones = true;
+        S.f.q = "";
+        $("cm-q").value = "";
+        saveFilters(); render();
+    }
+
+    /* ---------------- tableau ---------------- */
     function sortKey(c, k) {
         if (k === "ip") return c.ip.split(".").map(function (x) { return ("00" + x).slice(-3); }).join(".");
         if (k === "brand") return (c.brand + " " + c.model).toLowerCase();
@@ -197,8 +320,8 @@
         var frag = document.createDocumentFragment();
         list.forEach(function (c) { frag.appendChild(row(c)); });
         if (!list.length) {
-            var planned = S.f.state === "planned";
-            var tr = el("tr"), td = el("td", "cm-empty", planned ? "Les cameras en projet s'affichent sur la carte. " : "Aucune camera ne correspond.");
+            var planned = !S.show.real;
+            var tr = el("tr"), td = el("td", "cm-empty", planned ? "Cameras installees masquees : les cameras en projet s'affichent sur la carte. " : "Aucune camera ne correspond.");
             if (planned) {
                 var go = el("button", "cm-btn", "Voir la carte"); go.type = "button";
                 go.addEventListener("click", function () { setView("map"); });
@@ -209,7 +332,7 @@
         tb.appendChild(frag);
         var online = S.cams.filter(function (c) { return reachOf(c) === "ok"; }).length;
         var offline = S.cams.filter(function (c) { return reachOf(c) === "ko"; }).length;
-        $("cm-count").textContent = list.length + " / " + S.cams.length + " cameras";
+        $("cm-count").textContent = list.length === S.cams.length ? S.cams.length + " cameras" : list.length + " / " + S.cams.length + " cameras";
         $("cm-header-sub").textContent = Object.keys(S.reach).length
             ? online + " en ligne, " + offline + " hors ligne" : S.cams.length + " appareils";
         Array.prototype.forEach.call(document.querySelectorAll("#cm-table th[data-sort]"), function (th) {
@@ -217,7 +340,9 @@
             th.classList.toggle("is-desc", th.dataset.sort === S.sort.key && S.sort.desc);
         });
         renderBulk(list);
+        renderFilters();
         if (S.view === "map") drawMapPins(list);
+        else $("cm-map-count").textContent = "";
     }
 
     /* ---------------- carte des cameras ---------------- */
@@ -228,18 +353,28 @@
     var M = { map: null, layer: null, pos: {}, unplaced: 0, poll: null, loaded: false };
 
     function setView(v) {
+        // Angle de vue en cours de dessin : on reste sur la carte (confirmation)
+        if (v !== "map" && M.cones && !setConeMode(false)) return;
         S.view = v;
         var isMap = v === "map";
         $("cm-map-area").hidden = !isMap;
         $("cm-table-wrap").hidden = isMap;
-        $("cm-map-btn").classList.toggle("is-on", isMap);
-        $("cm-map-btn").setAttribute("aria-pressed", isMap ? "true" : "false");
+        // Bouton de l'en-tete : propose l'autre vue
+        $("cm-map-btn").setAttribute("aria-pressed", isMap ? "false" : "true");
+        $("cm-view-ico").textContent = isMap ? "table_rows" : "map";
+        $("cm-view-label").textContent = isMap ? "Tableau" : "Carte";
+        $("cm-map-btn").title = isMap ? "Tableau des cameras (edition de masse)" : "Revenir a la carte";
         document.querySelector(".cm-app").classList.toggle("is-map", isMap);
         Array.prototype.forEach.call(document.querySelectorAll("#cm-mnav [data-mnav]"), function (b) {
             b.classList.toggle("is-active", b.dataset.mnav === v);
         });
-        try { localStorage.setItem("cockpit-cameras-view", v); } catch (e) {}
-        if (!isMap) return;
+        if (!isMap) {
+            // Les modes de la carte n'ont pas de sens sur le tableau
+            if (M.edit) setMapEdit(false);
+            if (M.addPlanned) setAddPlanned(false);
+            render();
+            return;
+        }
         initCamMap();
         M.map.invalidateSize();
         M.lastKey = null;  // recadrer a chaque ouverture de la carte
@@ -365,12 +500,13 @@
         }
     }
     function drawPlanned() {
+        if (!S.show.planned) return;
         (M.plannedCams || []).forEach(function (pc) {
             var p = M.pos[pc._id];
             drawPlannedLinks(pc);
             var editing = M.coneEdit && M.coneEdit.c._id === pc._id;
             pc.channels.forEach(function (ch) {
-                if (!ch.view || editing && +M.coneEdit.no === +ch.no) return;
+                if (!ch.view || editing && +M.coneEdit.no === +ch.no || !S.show.cones && !M.cones) return;
                 coneLayer(p.lat, p.lng, ch.view, "planned", { dashArray: "5 4" }).addTo(M.layer);
             });
             var dot = el("div", "cm-pin is-planned" + (editing ? " is-cone-edit is-draggable" : ""));
@@ -400,12 +536,25 @@
         }).catch(function (e) { toast("error", e.message); render(); });
     }
     function setAddPlanned(on) {
+        if (on && S.view !== "map") setView("map");
         if (on && M.edit) setMapEdit(false);
         M.addPlanned = on;
         $("cm-map-plan").classList.toggle("is-on", on);
         $("cm-map-plan").setAttribute("aria-pressed", on ? "true" : "false");
         $("cm-map").classList.toggle("is-placing", on);
-        if (on) toast("info", "Cliquez sur la carte a l'emplacement de la camera souhaitee");
+        if (on && !S.show.planned) { S.show.planned = true; saveFilters(); render(); }
+        syncModes();
+    }
+    // Bandeau du mode en cours au-dessus de la carte et bouton actif de l'en-tete
+    function syncModes() {
+        $("cm-mode-view").classList.toggle("is-on", !M.edit && !M.cones);
+        var hint = $("cm-map-hint");
+        if (M.addPlanned) {
+            hint.hidden = false;
+            hint.textContent = "Camera en projet : cliquez sur la carte a l'emplacement souhaite (Echap pour annuler).";
+        } else if (!M.edit && !M.cones) hint.hidden = true;
+        $("cm-map-status").classList.toggle("is-planned", !!M.addPlanned);
+        $("cm-map-status").classList.toggle("is-cones", !!M.cones && !M.addPlanned);
     }
     function addPlannedAt(latlng) {
         setAddPlanned(false);
@@ -421,7 +570,7 @@
         return (c.channels || []).filter(function (ch) { return ch.enabled !== false; }).length || 1;
     }
     function fitPins() {
-        var pts = (S.f.state === "planned" ? (M.plannedCams || []) : placed(filtered())).map(function (c) { return [M.pos[c._id].lat, M.pos[c._id].lng]; });
+        var pts = (!S.show.real ? (S.show.planned ? M.plannedCams || [] : []) : placed(filtered())).map(function (c) { return [M.pos[c._id].lat, M.pos[c._id].lng]; });
         // Cadrage sur le site : les cameras lointaines (boutique de Paris)
         // n'ecrasent pas la vue, sauf si elles sont seules dans le filtre
         var near = pts.filter(function (p) { return M.map.distance(p, MAP_CENTER) < 30000; });
@@ -485,6 +634,7 @@
         // Angles de vue enregistres, sous les pins (sauf celui en cours d'edition)
         pins.forEach(function (c) {
             var p = M.pos[c._id];
+            if (!S.show.cones && !M.cones) return;
             (c.channels || []).forEach(function (ch) {
                 if (ch.enabled === false || !ch.view) return;
                 if (M.coneEdit && M.coneEdit.c._id === c._id && +M.coneEdit.no === +ch.no) return;
@@ -516,9 +666,9 @@
         // Recadrage seulement a l'ouverture de la carte et quand les FILTRES
         // changent : placer, deplacer une camera ou un test reseau ne bougent
         // pas la vue (on reste ou l'on vient de poser)
-        var key = JSON.stringify(S.f);
+        var key = JSON.stringify([S.f, S.show.real, S.show.planned]);
         if (key !== M.lastKey) { M.lastKey = key; fitPins(); }
-        if (M.cones) {
+        if (M.cones && !M.addPlanned) {
             var mob = 0, mobDone = 0, all = 0;
             pins.forEach(function (c) {
                 (c.channels || []).forEach(function (ch) {
@@ -532,9 +682,10 @@
         }
         var n = pins.filter(capturable).length;
         var nch = pins.filter(capturable).reduce(function (a, c) { return a + activeChannels(c); }, 0);
-        $("cm-map-count").textContent = S.f.state === "planned" ? (M.planned || []).length + " camera(s) en projet" : pins.length + " camera(s) sur la carte" +
-            (list.length > pins.length ? ", " + (list.length - pins.length) + " sans position" : "") +
-            ((M.planned || []).length ? ", " + M.planned.length + " en projet" : "");
+        var np = S.show.planned ? (M.planned || []).length : 0;
+        $("cm-map-count").textContent = (S.show.real ? pins.length + " sur la carte" +
+            (list.length > pins.length ? ", " + (list.length - pins.length) + " sans position" : "") : "") +
+            (np ? (S.show.real ? ", " : "") + np + " en projet" : "");
         if (!M.job || !M.job.running) {
             $("cm-capture-all-label").textContent = "Capturer les " + n + " camera(s)" + (nch > n ? " (" + nch + " canaux)" : "");
             $("cm-capture-all").disabled = !n || !S.meta.key_ok;
@@ -546,6 +697,7 @@
     // points de l'IP), relue par la page Detection (PUT /api/cameras/<id>/geo)
     var HINT_EDIT = "Faites glisser un pin : la position est enregistree dans la couche GPS des cameras.";
     function setMapEdit(on) {
+        if (on && S.view !== "map") setView("map");
         if (on && M.cones) { if (!setConeMode(false)) return; }
         if (on && M.addPlanned) setAddPlanned(false);
         M.edit = on;
@@ -556,6 +708,7 @@
         $("cm-map-hint").textContent = HINT_EDIT;
         $("cm-map-place").hidden = !on;
         $("cm-map").classList.remove("is-placing");
+        syncModes();
         render();
     }
     // Cameras sans position (filtres du tableau appliques) : a placer d'un clic
@@ -655,12 +808,14 @@
             });
             return false;
         }
+        if (on && S.view !== "map") setView("map");
         if (on && M.edit) setMapEdit(false);
         M.cones = on;
         $("cm-map-cones").classList.toggle("is-on", on);
         $("cm-map-cones").setAttribute("aria-pressed", on ? "true" : "false");
         $("cm-map-hint").hidden = !on;
         if (!on) { M.tour = null; closeCone(true); }
+        syncModes();
         render();
         return true;
     }
@@ -2766,11 +2921,43 @@
     /* ---------------- evenements ---------------- */
     // Nombre de filtres actifs sur l'onglet "Filtres" de la barre du bas
     function mnavBadge() {
-        var n = ["site", "brand", "usage", "state"].filter(function (k) { return S.f[k]; }).length;
+        var n = activeFilters();
         var b = $("cm-mnav-badge");
         if (!b) return;
         b.hidden = !n;
         b.textContent = n || "";
+    }
+    // Menus de l'en-tete (Ajouter, Outils) : un seul ouvert, ferme au clic
+    // ailleurs, sur Echap et apres le choix d'une entree
+    function closeMenus() {
+        Array.prototype.forEach.call(document.querySelectorAll(".cm-menu-pop"), function (m) { m.hidden = true; });
+        Array.prototype.forEach.call(document.querySelectorAll("[data-menu]"), function (b) { b.setAttribute("aria-expanded", "false"); });
+    }
+    function bindMenus() {
+        Array.prototype.forEach.call(document.querySelectorAll("[data-menu]"), function (b) {
+            b.addEventListener("click", function (e) {
+                e.stopPropagation();
+                var pop = $(b.dataset.menu), open = pop.hidden;
+                closeMenus();
+                pop.hidden = !open;
+                b.setAttribute("aria-expanded", open ? "true" : "false");
+            });
+        });
+        Array.prototype.forEach.call(document.querySelectorAll(".cm-menu-item"), function (it) {
+            it.addEventListener("click", closeMenus);
+        });
+        document.addEventListener("click", function (e) { if (!e.target.closest(".cm-menu")) closeMenus(); });
+    }
+    // Action qui a besoin des positions de la carte (capture, configurateur)
+    function withMap(fn) {
+        if (S.view !== "map") setView("map");
+        if (M.loaded) fn(); else loadMapData().then(fn);
+    }
+    function setFold(folded) {
+        document.querySelector(".cm-app").classList.toggle("is-fpanel-folded", folded);
+        $("cm-fpanel-unfold").hidden = !folded;
+        try { localStorage.setItem("cockpit-cameras-fold", folded ? "1" : "0"); } catch (e) {}
+        if (M.map) setTimeout(function () { M.map.invalidateSize(); }, 60);
     }
     function bind() {
         var qt = null;
@@ -2779,8 +2966,15 @@
             var v = this.value;
             qt = setTimeout(function () { S.f.q = v.trim(); render(); }, 150);
         });
-        [["cm-f-site", "site"], ["cm-f-brand", "brand"], ["cm-f-usage", "usage"], ["cm-f-state", "state"]].forEach(function (x) {
-            $(x[0]).addEventListener("change", function () { S.f[x[1]] = this.value; render(); mnavBadge(); });
+        bindMenus();
+        $("cm-filters-reset").addEventListener("click", resetFilters);
+        $("cm-fpanel-fold").addEventListener("click", function () { setFold(true); });
+        $("cm-fpanel-unfold").addEventListener("click", function () { setFold(false); });
+        $("cm-mode-view").addEventListener("click", function () {
+            if (M.cones && !setConeMode(false)) return;
+            if (M.edit) setMapEdit(false);
+            if (M.addPlanned) setAddPlanned(false);
+            if (S.view !== "map") setView("map");
         });
         // Telephone : barre du bas (les boutons du haut y passent) et volet des filtres
         var app = document.querySelector(".cm-app");
@@ -2798,12 +2992,6 @@
             });
         });
         $("cm-filters-done").addEventListener("click", function () { setFilters(false); });
-        $("cm-filters-reset").addEventListener("click", function () {
-            [["cm-f-site", "site"], ["cm-f-brand", "brand"], ["cm-f-usage", "usage"], ["cm-f-state", "state"]].forEach(function (x) {
-                $(x[0]).value = ""; S.f[x[1]] = "";
-            });
-            render(); mnavBadge();
-        });
         Array.prototype.forEach.call(document.querySelectorAll("#cm-table th[data-sort]"), function (th) {
             th.addEventListener("click", function () {
                 if (S.sort.key === th.dataset.sort) S.sort.desc = !S.sort.desc;
@@ -2834,10 +3022,10 @@
             b.addEventListener("click", function () { $("cm-models-dialog").close(); });
         });
         $("cm-map-btn").addEventListener("click", function () { setView(S.view === "map" ? "list" : "map"); });
-        $("cm-capture-all").addEventListener("click", startCaptureAll);
+        $("cm-capture-all").addEventListener("click", function () { withMap(startCaptureAll); });
         $("cm-map-edit").addEventListener("click", function () { setMapEdit(!M.edit); });
         $("cm-map-cones").addEventListener("click", function () { setConeMode(!M.cones); });
-        $("cm-map-tour").addEventListener("click", startTour);
+        $("cm-map-tour").addEventListener("click", function () { withMap(startTour); });
         $("cm-map-plan").addEventListener("click", function () { setAddPlanned(!M.addPlanned); });
         $("cm-map-dossier").addEventListener("click", openDossier);
         $("cm-dos-go").addEventListener("click", makeDossier);
@@ -2874,7 +3062,9 @@
         document.addEventListener("keydown", function (e) {
             if (coneKeys(e)) return;
             if (e.key !== "Escape") return;
-            if (!$("cm-lightbox").hidden) closeLightbox();
+            if (document.querySelector(".cm-menu-pop:not([hidden])")) closeMenus();
+            else if (M.addPlanned) setAddPlanned(false);
+            else if (!$("cm-lightbox").hidden) closeLightbox();
             else if (!$("cm-cone-panel").hidden) closeCone(false);
             else if (!$("cm-drawer").hidden && !document.querySelector("dialog[open]")) closeDrawer();
         });
@@ -2883,13 +3073,20 @@
 
     function init() {
         bind();
-        var usage = new URLSearchParams(location.search).get("usage");
+        loadFilters();
+        var qs = new URLSearchParams(location.search);
+        // Lien profond /cameras?usage=anpr : ce seul filtre
+        if (qs.get("usage")) {
+            FAMILIES.forEach(function (fam) { S.f[fam.k] = []; });
+            S.f.usage = [qs.get("usage")];
+        }
+        var folded = false;
+        try { folded = localStorage.getItem("cockpit-cameras-fold") === "1"; } catch (e) {}
+        setFold(folded);
+        // La page est la carte ; le tableau s'ouvre depuis l'en-tete (ou ?view=list)
         load().then(function () {
-            if (usage) { S.f.usage = usage; $("cm-f-usage").value = usage; render(); mnavBadge(); }
+            setView(qs.get("view") === "list" ? "list" : "map");
             loadReach();
-            var v = null;
-            try { v = localStorage.getItem("cockpit-cameras-view"); } catch (e) {}
-            if (v === "map" || new URLSearchParams(location.search).get("view") === "map") setView("map");
         });
         setInterval(function () { loadReach(); }, REACH_MS);
     }
