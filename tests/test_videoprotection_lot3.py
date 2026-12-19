@@ -231,3 +231,17 @@ def test_plan_pdf_sans_fond(tmp_path):
         assert info["sans_position"] == ["002 002 - B"]
         assert (tmp_path / ("%s.pdf" % t)).read_bytes()[:4] == b"%PDF"
     assert P.lignes_tableau(cams[:1])[0][4] == "Oui"
+
+
+def test_faits_garde_fous_volume(monkeypatch):
+    with pytest.raises(F.Refus):
+        _csv("mois;secteur;type;nombre\n" + "2025-06;A;Vol;1\n" * (F.LIGNES_MAX + 1))
+    # XLSX qui gonfle a la decompression : refuse avant toute lecture
+    import zipfile
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("xl/worksheets/sheet1.xml", b"0" * (F.DECOMPRESSE_MAX + 1))
+    with pytest.raises(F.Refus):
+        F.lire_tableau("f.xlsx", buf.getvalue())
+    with pytest.raises(F.Refus):
+        F.lire_tableau("f.xlsx", b"pas un zip")

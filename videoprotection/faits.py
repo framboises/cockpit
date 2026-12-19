@@ -20,6 +20,10 @@ from . import modele as M
 COLONNES = {"mois": "mois", "secteur": "secteur", "type": "type", "type de fait": "type", "type_fait": "type",
             "nombre": "nombre"}
 LIB_MAX = 60
+# Garde-fous de lecture (un XLSX de 2 Mo peut se decompresser en centaines de Mo)
+LIGNES_MAX = 5000
+COLONNES_MAX = 10          # au-dela de 4 le fichier est de toute facon refuse
+DECOMPRESSE_MAX = 20 * 1024 * 1024
 INTERDIT_RE = re.compile(r"@|\d{5,}|https?://")
 
 
@@ -35,10 +39,23 @@ def lire_tableau(nom, contenu):
     """Fichier CSV (; ou ,) ou XLSX -> lignes brutes (listes de cellules)."""
     n = nom.lower()
     if n.endswith(".xlsx"):
+        import zipfile
         from openpyxl import load_workbook
+        try:
+            membres = zipfile.ZipFile(io.BytesIO(contenu)).infolist()
+        except zipfile.BadZipFile:
+            raise Refus("Fichier XLSX illisible")
+        if sum(m.file_size for m in membres) > DECOMPRESSE_MAX:
+            raise Refus("Fichier XLSX trop volumineux une fois decompresse")
         wb = load_workbook(io.BytesIO(contenu), read_only=True, data_only=True)
         ws = wb.worksheets[0]
-        return [list(r) for r in ws.iter_rows(values_only=True)]
+        out = []
+        for r in ws.iter_rows(max_col=COLONNES_MAX, values_only=True):
+            out.append(list(r))
+            if len(out) > LIGNES_MAX:
+                raise Refus("Trop de lignes (%d au plus) : le tableau doit etre agrege" % LIGNES_MAX)
+        wb.close()
+        return out
     if n.endswith(".csv"):
         for enc in ("utf-8-sig", "cp1252"):
             try:
@@ -49,7 +66,12 @@ def lire_tableau(nom, contenu):
         else:
             raise Refus("Encodage du fichier illisible")
         sep = ";" if texte.split("\n", 1)[0].count(";") >= texte.split("\n", 1)[0].count(",") else ","
-        return [r for r in csv.reader(io.StringIO(texte), delimiter=sep)]
+        out = []
+        for r in csv.reader(io.StringIO(texte), delimiter=sep):
+            out.append(r[:COLONNES_MAX])
+            if len(out) > LIGNES_MAX:
+                raise Refus("Trop de lignes (%d au plus) : le tableau doit etre agrege" % LIGNES_MAX)
+        return out
     raise Refus("Format refuse : CSV ou XLSX")
 
 
