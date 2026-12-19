@@ -2,7 +2,7 @@
 # Configuration mediamtx pour streaming Field -> PC org -> VMS Qonify
 # =============================================================================
 # NE PAS copier ce fichier a la main : scripts/deploy_mediamtx.ps1 le copie
-# dans E:\TITAN\production\mediamtx en y injectant la cle __MEDIAMTX_AUTH_KEY__ (variable
+# dans E:\TITAN\production\mediamtx en y injectant la cle d'authentification (variable
 # machine MEDIAMTX_AUTH_HMAC_KEY, la meme que celle lue par Cockpit), verifie
 # la config puis redemarre le service.
 #

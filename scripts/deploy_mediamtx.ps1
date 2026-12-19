@@ -20,7 +20,12 @@ $logFile = Join-Path $dstDir "stdout.log"
 $key = [Environment]::GetEnvironmentVariable("MEDIAMTX_AUTH_HMAC_KEY", "Machine")
 if (-not $key) { throw "Variable machine MEDIAMTX_AUTH_HMAC_KEY absente : rien n'est deploye." }
 
-$content = (Get-Content $src -Raw).Replace("__MEDIAMTX_AUTH_KEY__", $key)
+$raw = Get-Content $src -Raw
+# Le marqueur ne doit figurer QUE dans authHTTPAddress : une occurrence de plus
+# (commentaire...) ecrirait la cle en clair ailleurs dans le fichier deploye.
+$occ = ([regex]::Matches($raw, "__MEDIAMTX_AUTH_KEY__")).Count
+if ($occ -ne 1) { throw "Marqueur __MEDIAMTX_AUTH_KEY__ present $occ fois dans $src (1 attendu, dans authHTTPAddress)." }
+$content = $raw.Replace("__MEDIAMTX_AUTH_KEY__", $key)
 if ($content.Contains("__MEDIAMTX_AUTH_KEY__")) { throw "Substitution de la cle incomplete." }
 
 if (Test-Path $dst) {
