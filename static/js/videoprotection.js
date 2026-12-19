@@ -773,9 +773,10 @@
     function allerA(l) {
         if (!l) return;
         var t = document.querySelector('.vp-tab[data-tab="' + l.onglet + '"]');
-        if (l.onglet === "tri" && l.filtre) {
+        if (l.onglet === "tri" && (l.filtre || l.q)) {
             document.querySelectorAll("#vp-filters select, #vp-filters input").forEach(function (e) { e.value = ""; });
-            Object.keys(l.filtre).forEach(function (k) { var el = $("vp-f-" + k); if (el) el.value = l.filtre[k]; });
+            Object.keys(l.filtre || {}).forEach(function (k) { var el = $("vp-f-" + k); if (el) el.value = l.filtre[k]; });
+            if (l.q) $("vp-q").value = l.q;
             renderTri();
         }
         if (l.onglet === "campagne" && l.rubrique) S.rub = l.rubrique;
@@ -930,11 +931,79 @@
         }).catch(fail);
     }
 
+    // ------------------------------------------------------------ dossier complet et liste a traiter
+    var STATUT_PIECE = { present: "is-val", incomplet: "is-prop", manquant: "is-rej", sans_objet: "is-weak" };
+
+    function loadDossier() {
+        return Promise.all([api("/api/videoprotection/productions"), api("/api/videoprotection/a-traiter")]).then(function (r) {
+            var p = r[0], t = r[1];
+            $("vp-dos-actions").innerHTML = EDIT ? '<button class="vp-btn" type="button" data-dos="generer"><span class="material-symbols-outlined">picture_as_pdf</span>' +
+                (p.verrouillee ? "Dossier de la version deposee" : "Generer le dossier complet (PROJET)") + "</button>" : "";
+            $("vp-table-dos").tBodies[0].innerHTML = p.productions.map(function (x) {
+                return "<tr><td>" + esc(x.type_lib) + '<div class="vp-sub2">' + esc(x.nom) + "</div></td><td>" + esc(quand(x.le)) + '<div class="vp-sub2">' + esc(x.par) + "</div></td><td>" +
+                    (x.projet ? '<span class="vp-badge is-prop">PROJET</span>' : '<span class="vp-badge is-val">version ' + esc(x.version) + "</span>") + '</td><td class="num">' + (x.pages || "") +
+                    '</td><td class="vp-sub2 vp-mono">' + esc(x.sha256.slice(0, 16)) + '...</td><td><a class="vp-mini" href="/api/videoprotection/productions/' + encodeURIComponent(x.id) + '.pdf">PDF</a></td></tr>';
+            }).join("") || '<tr><td colspan="6" class="vp-empty">Aucun document conserve</td></tr>';
+            $("vp-table-bord").tBodies[0].innerHTML = t.bordereau.map(function (x) {
+                return "<tr><td>" + esc(x.ref) + "</td><td>" + esc(x.piece) + '</td><td><span class="vp-badge ' + (STATUT_PIECE[x.statut] || "") + '">' + esc(x.statut_lib) + "</span></td><td>" + esc(x.note) + "</td></tr>";
+            }).join("");
+            function liste(titre, items, rendu) {
+                if (!items.length) return "";
+                return '<details class="vp-card"><summary><b>' + esc(titre) + "</b> (" + items.length + ")</summary><ul class=\"vp-list\">" + items.map(rendu).join("") + "</ul></details>";
+            }
+            var CAT = { voie_publique: "voie publique", exterieure: "exterieure", interieure: "interieure", a_classer: "a classer" };
+            $("vp-a-traiter").innerHTML =
+                '<p class="vp-hint">Vues de la campagne (perimetre circuit) : ' + t.vues_campagne + " ; vues sur les plans (en service) : " + t.vues_plans +
+                (t.zones_completes ? "." : ". <b>Plan des zones incomplet : il reste en PROJET.</b>") + "</p>" +
+                liste("Vues sans angle (voie publique d'abord)", t.sans_angle, function (x) {
+                    return "<li>" + esc(x.camera) + " : " + esc(x.vue) + ' <span class="vp-sub2">(' + esc(CAT[x.categorie] || x.categorie) + ")</span> " +
+                        '<a class="vp-mini" target="_blank" rel="noopener" href="' + esc(x.lien.url) + '">dessiner l\'angle</a></li>';
+                }) +
+                liste("Cameras sans position", t.sans_position, function (x) {
+                    return "<li>" + esc(x.camera) + ' <span class="vp-sub2">(' + esc(x.motif) + ")</span> " +
+                        '<a class="vp-mini" target="_blank" rel="noopener" href="' + esc(x.lien.url) + '">placer la camera</a></li>';
+                }) +
+                liste("Ecart entre la campagne et les plans", t.ecart, function (x) {
+                    return "<li>" + esc(x.vue) + ' <span class="vp-sub2">(' + esc(x.motif) + ')</span> <button class="vp-mini" type="button" data-tri="' + esc(x.lien.q) + '">voir au tri</button></li>';
+                });
+        }).catch(fail);
+    }
+
+    function suivreJob(jid) {
+        var zone = $("vp-dos-avance");
+        function tour() {
+            api("/api/videoprotection/dossier/jobs/" + encodeURIComponent(jid)).then(function (j) {
+                var pct = j.n ? Math.round(100 * j.i / j.n) : 0;
+                zone.innerHTML = '<progress max="100" value="' + pct + '"></progress> ' + pct + " % - " + esc(j.etape || "");
+                if (j.etat === "termine") {
+                    zone.textContent = "Dossier produit : " + (j.pages || "?") + " pages" + (j.projet ? " (PROJET)" : "") + ".";
+                    showToast("success", "Dossier produit");
+                    loadDossier();
+                } else if (j.etat === "erreur") {
+                    zone.innerHTML = '<span class="is-warn">' + esc(j.erreur || "Erreur") + "</span>";
+                    showToast("error", j.erreur || "Generation impossible");
+                } else {
+                    setTimeout(tour, 2000);
+                }
+            }).catch(fail);
+        }
+        tour();
+    }
+
     function bindPlans() {
         $("vp-pane-plans").addEventListener("click", function (e) {
             var b = e.target.closest("button");
             if (!b) return;
             var p = null;
+            if (b.dataset.dos === "generer") {
+                b.disabled = true;
+                api("/api/videoprotection/dossier", {}).then(function (r) { suivreJob(r.job); }).catch(fail).then(function () { b.disabled = false; });
+                return;
+            }
+            if (b.dataset.tri != null) {
+                allerA({ onglet: "tri", q: b.dataset.tri });
+                return;
+            }
             if (b.dataset.sect === "proposer") {
                 p = api("/api/videoprotection/secteurs/proposer", {}).then(function (r) { showToast("success", r.nombre + " secteurs proposes"); });
             } else if (b.dataset.sect) {
@@ -981,7 +1050,7 @@
                 if (S.tab === "comptes") loadComptes();
                 if (S.tab === "campagne" && !S.camp) loadCamp();
                 if (S.tab === "controles") loadCtl();
-                if (S.tab === "plans") loadPlans();
+                if (S.tab === "plans") { loadPlans(); loadDossier(); }
                 if (S.tab === "ref") loadVersions();
                 if (history.replaceState) history.replaceState(null, "", "#" + S.tab);
             });

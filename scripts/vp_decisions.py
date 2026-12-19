@@ -7,6 +7,8 @@ Le fichier (hors depot) porte : exclusions d'appareils, remplacements
 sans correspondance, rapprochements, unite de compte, et pour les reponses
 qui corrigent une proposition precedente :
   retraits            propositions remplacees (passees "rejetee", gardees)
+  retraits_par_motif  [{"type", "motif_commence", "site"?, "motif"}] : toutes
+                       les propositions de ce type et de ce motif (d'un site)
   rapprochements      {"ligne", "vue" (nom exact) | "appareil[_commence]",
                        "canal"} ou {"ligne", "liberer": true} (ligne a decider)
   exclusions_unitaires {"motif_commence"} : exclusions a confirmer une par une
@@ -116,6 +118,15 @@ def preparer(d, src):
         if len(trouves) > 1:
             raise Refus("Retrait ambigu : %r (%d propositions)" % (x, len(trouves)))
         retraits.append((x, trouves[0] if trouves else None))
+    # Retraits en nombre : propositions d'un type dont le motif commence par...,
+    # limitees aux appareils d'un site (ex. anciennes cameras du musee remises
+    # dans le perimetre musee le 20/12/2026)
+    for x in src.get("retraits_par_motif") or []:
+        site_ids = {a["id"] for a in apps.values() if not x.get("site") or a["site"] == x["site"]}
+        q = {"type": x["type"], "etat": "propose", "motif": {"$regex": "^" + re.escape(x["motif_commence"])}}
+        for doc in d["vp_decisions"].find(q):
+            if doc.get("camera_id") in site_ids:
+                retraits.append((x, doc))
     rapps = []
     par_ligne = {r.get("ligne"): r for r in rapp}
     for x in src.get("rapprochements") or []:

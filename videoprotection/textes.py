@@ -83,11 +83,12 @@ def contenu_affiche(don):
     numero = R.lire(don, "numero_dossier")
     if numero:
         blocs.append(("Autorisation", "Système autorisé par arrêté préfectoral n° %s" % numero))
+    # Page web facultative (decision du 20/12/2026) : l'affiche n'y renvoie que
+    # si elle est saisie ; sinon les informations completes (RGPD art. 13)
+    # sont donnees par le service du droit d'acces, sans "a completer".
     page_web = R.lire(don, "affichage.page_web")
     blocs.append(("Informations complètes", page_web if page_web else
-                  "[à compléter : page web ou document des informations complètes (RGPD art. 13)]"))
-    if not page_web:
-        manques.append("page web des informations completes")
+                  "Sur simple demande auprès de " + v("droit_acces.service", "service du droit d'accès") + "."))
     return blocs, manques
 
 
@@ -125,10 +126,11 @@ def contenu_droit_acces(don):
                                         "vous concernant."),
         ("Agir vite", ("Les enregistrements sont détruits au bout de %s jours au plus : une demande postérieure ne peut "
                        "plus aboutir." % jours) if jours not in (None, "") else "[à compléter : durée de conservation]"),
-        ("Votre demande", "Indiquez la date, l'heure approximative et le lieu, avec tout élément permettant de vous "
-                          "reconnaître sur les images, et joignez un justificatif d'identité."),
-        ("Procédure et délai de réponse", (procedure + " " if procedure else "[à compléter : procédure interne] ")
-         + "Délai de réponse : %s." % delai),
+        ("Votre demande", "Indiquez le lieu, la date et l'heure approximative, avec tout élément permettant de vous "
+                          "reconnaître sur les images. Un justificatif d'identité n'est demandé qu'en cas de doute "
+                          "raisonnable sur votre identité."),
+        ("Procédure", procedure if procedure else "[à compléter : procédure interne]"),
+        ("Délai de réponse", delai.rstrip(".") + "."),
         ("Limites", "Un refus peut être opposé pour un motif tenant à la sûreté de l'État, à la défense, à la sécurité "
                     "publique, au déroulement de procédures engagées devant les juridictions ou d'opérations "
                     "préliminaires à de telles procédures, ou au droit des tiers. Le droit d'opposition ne "
@@ -203,7 +205,7 @@ def rendre(cle, don, sortie, relu=False):
     st = ParagraphStyle("p", fontName="Helvetica", fontSize=11 if cle == "affiche" else 10, leading=14)
     for t, texte in blocs:
         for txt, sty in ((t, st_t), (texte, st)):
-            html = txt.replace("&", "&amp;").replace("<", "&lt;")
+            html = txt.replace("&", "&amp;").replace("<", "&lt;").replace("\n", "<br/>")
             html = _rouge(html)
             p = Paragraph(html, sty)
             _, h = p.wrap(W - 80, y)

@@ -221,6 +221,18 @@
 
       {# ---------------- Plans et pieces (lot 3) ---------------- #}
       <section class="vp-pane" id="vp-pane-plans" hidden>
+        <h3 class="vp-h3">Dossier complet</h3>
+        <p class="vp-hint">Un PDF : bordereau (article R. 252-3), Cerfa, rapport de presentation, changements depuis l'arrete de reference, plans, fiches des cameras, affiche et droit d'acces, attestations, annexes. Mention PROJET tant que la campagne n'est pas verrouillee ; campagne verrouillee : tout vient de la version deposee et le document deja produit est servi tel quel. Genere hors de Cockpit (processus separe), avec avancement. Aucune adresse IP ni identifiant technique : une piece qui en porterait arrete la generation.</p>
+        <div class="vp-filters" id="vp-dos-actions"></div>
+        <div class="vp-hint" id="vp-dos-avance"></div>
+        <div class="vp-table-wrap vp-short"><table class="vp-table" id="vp-table-dos">
+          <thead><tr><th>Document</th><th>Produit le</th><th>Etat</th><th class="num">Pages</th><th>Empreinte SHA-256</th><th></th></tr></thead><tbody></tbody>
+        </table></div>
+        <h3 class="vp-h3">Bordereau et liste a traiter</h3>
+        <div class="vp-table-wrap vp-short"><table class="vp-table" id="vp-table-bord">
+          <thead><tr><th>Reference</th><th>Piece</th><th>Statut</th><th>Observation</th></tr></thead><tbody></tbody>
+        </table></div>
+        <div id="vp-a-traiter"></div>
         <h3 class="vp-h3">Secteurs des plans</h3>
         <p class="vp-hint">Proposition automatique par regroupement des positions : a renommer puis valider un par un. Un secteur valide n'est jamais recalcule. Les plans portent la mention PROJET tant que la campagne n'est pas verrouillee. Fond : Plan IGN en cache local (scripts/vp_fonds.py), aucune position de camera envoyee.</p>
         <div class="vp-filters" id="vp-sect-actions"></div>

@@ -3064,6 +3064,11 @@
             FAMILIES.forEach(function (fam) { S.f[fam.k] = []; });
             S.f.usage = [qs.get("usage")];
         }
+        // Lien profond /cameras?q=<nom> (liste a traiter du dossier videoprotection)
+        if (qs.get("q")) {
+            S.f.q = qs.get("q").slice(0, 80);
+            $("cm-q").value = S.f.q;
+        }
         // Filtres replies a l'ouverture : la carte d'abord
         setFold(true);
         // La page est la carte ; le tableau s'ouvre depuis l'en-tete (ou ?view=list)

@@ -16,6 +16,7 @@ from flask import current_app, jsonify, request, send_file
 from . import faits as F
 from . import modele as M
 from . import plans as P
+from . import production as PR
 from . import rubriques as R
 from . import store as S
 from . import textes as T
@@ -131,21 +132,33 @@ def secteur_maj(sid):
 def plan(type_plan):
     if type_plan not in P.TYPES_PLAN:
         return jsonify({"error": "Plan inconnu"}), 404
-    d = S.db()
-    camp = S.campagne_courante(d) or {}
-    don = camp.get("donnees") or {}
-    secs = _secteurs(d)
-    if type_plan != "masse" and not secs:
-        return jsonify({"error": "Aucun secteur : proposez puis validez les secteurs"}), 409
-    cams = _cams(d)
-    entete = {"titre": camp.get("nom", ""), "site": "Circuit des 24 Heures",
-              "numero": R.lire(don, "numero_dossier")}
-    projet = not S.verrouillee(camp)
-    r, info = _pdf("Plan_%s%s.pdf" % (type_plan, "_PROJET" if projet else ""),
-                   lambda s: P.rendre(type_plan, cams, secs, _rep_fonds(), entete, s, projet=projet))
-    S.audit(d, _qui(), "plan_genere", cible=camp.get("_id"), detail=dict(info, type=type_plan, projet=projet))
-    r.headers["X-Plan-Fond-Complet"] = "1" if info["fond_complet"] else "0"
+    r, info = _document("plan_" + type_plan)
+    if isinstance(r, tuple):
+        return r
+    r.headers["X-Plan-Fond-Complet"] = "1" if info.get("fond_complet", True) else "0"
+    r.headers["X-Plan-Zones-Incompletes"] = "1" if info.get("zones_incompletes") else "0"
     return r
+
+
+def _document(type_doc):
+    """Document unitaire par la source unique (production.document) :
+    version deposee si la campagne est verrouillee (document conserve servi
+    tel quel), etat courant sinon. -> (reponse, info) ou ((json, code), None)"""
+    from . import production as PR
+    d = S.db()
+    camp = S.campagne_courante(d)
+    if not camp:
+        return (jsonify({"error": "Aucune campagne"}), 404), None
+    try:
+        nom, contenu, info = PR.document(d, current_app.root_path, camp, type_doc, _qui())
+    except PR.Refus as e:
+        return (jsonify({"error": str(e)}), 409), None
+    S.audit(d, _qui(), "document_genere", cible=camp["_id"],
+            detail={"type": type_doc, "projet": info.get("projet"), "conserve": bool(info.get("conserve"))})
+    r = send_file(io.BytesIO(contenu), mimetype="application/pdf", as_attachment=True, download_name=nom)
+    r.headers["Cache-Control"] = "no-store"
+    r.headers["X-Document-Sha256"] = hashlib.sha256(contenu).hexdigest()
+    return r, info
 
 
 # ---------------------------------------------------------------- affiche et droit d'acces
@@ -193,14 +206,115 @@ def texte_relu(cle):
 def texte_pdf(cle):
     if cle not in T.MODELES:
         return jsonify({"error": "Texte inconnu"}), 404
+    r, _ = _document(cle)
+    return r
+
+
+# ---------------------------------------------------------------- dossier complet (tache de fond)
+JOB_PERIME_S = 15 * 60
+
+
+@vp_bp.route("/api/videoprotection/dossier", methods=["POST"])
+@_acces("saisie")
+def dossier_generer():
+    """Lance la generation du dossier complet dans un processus detache
+    (scripts/vp_dossier.py) : pas de fil ni de tache dans Cockpit. Une seule
+    generation a la fois par campagne."""
+    import subprocess
+    import sys
+    from datetime import timedelta
+    from . import production as PR
+    d = S.db()
+    camp = S.campagne_courante(d)
+    if not camp:
+        return jsonify({"error": "Aucune campagne"}), 404
+    try:
+        PR.source(d, camp) if S.verrouillee(camp) else None
+    except PR.Refus as e:
+        return jsonify({"error": str(e)}), 409
+    limite = S.maintenant() - timedelta(seconds=JOB_PERIME_S)
+    encours = d["vp_jobs"].find_one({"campagne_id": camp["_id"], "etat": {"$in": ["en_attente", "en_cours"]},
+                                     "cree_le": {"$gte": limite}})
+    if encours:
+        return jsonify({"ok": True, "job": encours["_id"], "deja": True})
+    jid = str(uuid.uuid4())
+    d["vp_jobs"].insert_one({"_id": jid, "type": "dossier", "campagne_id": camp["_id"], "etat": "en_attente",
+                             "i": 0, "n": len(PR.ETAPES), "etape": "En attente", "cree_le": S.maintenant(),
+                             "cree_par": _qui()})
+    script = os.path.join(current_app.root_path, "scripts", "vp_dossier.py")
+    drapeaux = 0
+    if os.name == "nt":
+        drapeaux = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW
+    journal = os.path.join(current_app.root_path, "uploads", "videoprotection", "productions")
+    os.makedirs(journal, exist_ok=True)
+    with open(os.path.join(journal, "vp_dossier.log"), "ab") as sortie:
+        subprocess.Popen([sys.executable, script, "--job", jid], cwd=current_app.root_path, stdout=sortie,
+                         stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, creationflags=drapeaux,
+                         close_fds=True)
+    S.audit(d, _qui(), "dossier_lance", cible=jid)
+    return jsonify({"ok": True, "job": jid})
+
+
+@vp_bp.route("/api/videoprotection/dossier/jobs/<jid>")
+@_acces("lecture")
+def dossier_job(jid):
+    d = S.db()
+    j = d["vp_jobs"].find_one({"_id": jid})
+    if not j:
+        return jsonify({"error": "Tache inconnue"}), 404
+    return jsonify({"etat": j["etat"], "i": j.get("i", 0), "n": j.get("n", 0), "etape": j.get("etape", ""),
+                    "erreur": j.get("erreur"), "production": j.get("production_id"), "pages": j.get("pages"),
+                    "projet": j.get("projet"), "sha256": j.get("sha256")})
+
+
+@vp_bp.route("/api/videoprotection/productions")
+@_acces("lecture")
+def productions():
     d = S.db()
     camp = S.campagne_courante(d) or {}
-    relu = _relectures(d)[cle]["relu"]
-    r, info = _pdf("%s.pdf" % cle, lambda s: T.rendre(cle, camp.get("donnees") or {}, s, relu=relu))
-    if info["projet"]:
-        r.headers["Content-Disposition"] = "attachment; filename=%s_PROJET.pdf" % cle
-    S.audit(d, _qui(), "texte_genere", cible=cle, detail={"projet": info["projet"], "manques": info["manques"]})
+    out = [{"id": p["_id"], "type": p["type"], "type_lib": PR.TYPES.get(p["type"], p["type"]),
+            "nom": p["nom"], "projet": p["projet"], "version": p.get("version_numero"), "sha256": p["sha256"],
+            "taille": p["taille"], "le": _paris(p["cree_le"]), "par": p.get("cree_par", ""),
+            "pages": (p.get("info") or {}).get("pages")}
+           for p in d["vp_productions"].find({"campagne_id": camp.get("_id")}, sort=[("cree_le", -1)]).limit(60)]
+    return jsonify({"productions": out, "verrouillee": S.verrouillee(camp)})
+
+
+@vp_bp.route("/api/videoprotection/productions/<pid>.pdf")
+@_acces("lecture")
+def production_pdf(pid):
+    from . import production as PR
+    d = S.db()
+    p = d["vp_productions"].find_one({"_id": pid})
+    if not p:
+        return jsonify({"error": "Document inconnu"}), 404
+    try:
+        contenu = PR.lire_production(current_app.root_path, p)
+    except (OSError, PR.Refus) as e:
+        return jsonify({"error": "Document conserve illisible : %s" % e}), 409
+    r = send_file(io.BytesIO(contenu), mimetype="application/pdf", as_attachment=True, download_name=p["nom"])
+    r.headers["Cache-Control"] = "no-store"
+    r.headers["X-Document-Sha256"] = p["sha256"]
     return r
+
+
+@vp_bp.route("/api/videoprotection/a-traiter")
+@_acces("lecture")
+def a_traiter():
+    """Vues sans angle (voie publique d'abord), cameras sans position, ecart
+    entre les vues de la campagne et celles des plans."""
+    from . import production as PR
+    d = S.db()
+    camp = S.campagne_courante(d)
+    if not camp:
+        return jsonify({"error": "Aucune campagne"}), 404
+    try:
+        src, _ = PR.source(d, camp)
+    except PR.Refus as e:
+        return jsonify({"error": str(e)}), 409
+    out = PR.a_traiter(src)
+    out["bordereau"] = PR.bordereau(src)
+    return jsonify(out)
 
 
 # ---------------------------------------------------------------- faits constates (agreges)

@@ -22,7 +22,9 @@ from .routes import _acces, _paris, _qui, vp_bp
 
 MOTIF_MIN = 8
 # Ecritures admises sur une campagne verrouillee
-ECRITURES_VERROU = {"videoprotection.campagne_deverrouiller", "videoprotection.campagne_suivante"}
+ECRITURES_VERROU = {"videoprotection.campagne_deverrouiller", "videoprotection.campagne_suivante",
+                    # produit le dossier depuis la version deposee, ne modifie pas la campagne
+                    "videoprotection.dossier_generer"}
 
 
 @vp_bp.before_request

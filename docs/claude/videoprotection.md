@@ -188,7 +188,65 @@ personnelles et de securite) : seul `videoprotection/cerfa_13806.py` en vient.
   secteur, type de fait, nombre) ; toute autre colonne refuse le fichier,
   libelle long / courriel / numero refuse la ligne. Import "a valider" par
   une personne. pcorg n'est jamais lu. Le texte des risques du rapport de
-  presentation (`rapport_presentation.risques`) est, lui, BLOQUANT.
+  presentation (`rapport_presentation.risques`) est, lui, BLOQUANT, et le
+  reste tant qu'il contient "[A COMPLETER]".
+
+## Lot 4 : dossier complet (`production.py`)
+
+- SOURCE UNIQUE : `production.source(d, camp)`. Campagne verrouillee : la
+  version deposee (SHA-256 verifie), JAMAIS l'etat courant du tri ; sinon
+  `store.contenu_version` de l'etat courant, par le meme chemin. Le contenu
+  d'une version est au format 2 (`store.FORMAT_VERSION`) : positions et
+  angles, secteurs, relectures, faits valides, statut de chaque camera et
+  lignes de l'arrete sans suite. Une version de format 1 est refusee (409) :
+  deverrouiller avec un motif puis verrouiller de nouveau.
+- Plans, Cerfa (campagne verrouillee), affiche, droit d'acces passent par
+  `production.document`. Conservation (`vp_productions` + fichier sous
+  `uploads/videoprotection/productions/<campagne>/`, SHA-256 verifie a la
+  relecture) : le dossier complet toujours, tout document d'une campagne
+  verrouillee (servi ensuite tel quel, memes octets). Un PDF PROJET unitaire
+  n'est pas conserve. Cerfa d'une campagne verrouillee incomplete : produit
+  avec la mention INCOMPLET, jamais vide.
+- Dossier complet (`production.assembler`, 12 etapes) : bordereau R. 252-3
+  (1 a 12, AIPD "facultative, non jointe" : toutes les pieces produites ;
+  4 et 12 "sans objet" tant que la finalite abords immediats n'est pas
+  cochee ; statut present / incomplet / manquant / sans objet), Cerfa,
+  rapport de presentation (sections 1 a 12) et changements depuis l'arrete,
+  plans, fiches (cameras ajoutees / modifiees / remplacees et toute camera
+  voyant la voie publique), affiche, droit d'acces, attestations de
+  l'installateur (`vp_documents`), annexes (faits agreges, epreuves).
+  PROJET (filigrane + pied de page) tant que la campagne n'est pas
+  verrouillee.
+- Tache de fond : PAS de fil dans Cockpit. `POST /api/videoprotection/dossier`
+  cree un `vp_jobs` et lance `scripts/vp_dossier.py --job <id>` en processus
+  detache (meme Python, meme environnement : meme base) ; avancement dans
+  `vp_jobs` (i / n, etape), lu par la page toutes les 2 s. Une generation a
+  la fois par campagne (15 min). Journal : `productions/vp_dossier.log`.
+  Le script refuse toute connexion hors machine. A la main :
+  `scripts/vp_dossier.py --campagne`.
+- CONFIDENTIALITE (`production.INTERDITS`, verifie sur le texte de chaque
+  PDF produit par le module ; un motif trouve ARRETE la generation, rien
+  n'est produit) : adresse IP ou MAC, UUID, identifiant Mongo, flux video,
+  numero de fiche, immatriculation, patrouille / ronde / itineraire /
+  effectif, "hors couverture" / "sans camera" / "non couvert". Le Cerfa
+  officiel (texte du formulaire) n'est controle que sur les motifs
+  techniques. Les noms d'appareils sont epures des IP des la source
+  (`production.cameras`). Attention aux intitules : "Lignes de l'arrete sans
+  camera correspondante" a ete refuse par le controle, d'ou "sans
+  equivalent dans le systeme actuel".
+- Annexe des faits : `faits.regrouper` (aucune case sous 3 : "Autres types"
+  dans le secteur, puis "Autres secteurs" dans le mois, puis "< 3").
+- Liste a traiter (`GET /api/videoprotection/a-traiter`) : vues sans angle
+  (voie publique d'abord, lien `/cameras?q=<nom>`), cameras sans position ou
+  eloignees, ecart entre les vues du perimetre circuit et celles des plans
+  (vues hors service). Plan des zones incomplet = PROJET.
+- Secteurs : `plans.MAX_PAR_SECTEUR = 25`, un groupe plus grand est
+  redecoupe (k-moyennes, puis coupe nord-sud si points confondus).
+- Statut "remplacee" : seulement si une ligne de l'arrete est rattachee a la
+  camera ; un remplacement "termine" sans ligne = "ajoutee".
+- Texte des risques : analyse de la main courante faite HORS module (lecture
+  seule en production, exception du 20/12/2026 limitee a ce besoin) ; seuls
+  des totaux agreges entrent dans la campagne, jamais une fiche.
 
 ## Scripts
 
@@ -209,6 +267,9 @@ personnelles et de securite) : seul `videoprotection/cerfa_13806.py` en vient.
   d'appareils sont resolus hors piste et doivent etre uniques, sinon refus
   sans rien ecrire). Idempotent, a blanc sans `--apply`, audite. Le JSON du
   19/12/2026 vit dans `uploads/videoprotection/imports/` (gitignore).
+  `retraits_par_motif` retire toutes les propositions d'un type et d'un
+  motif (prefixe) sur un site (ex. les 27 exclusions du musee, 20/12/2026).
+- `scripts/vp_dossier.py --job <id> | --campagne` : dossier complet (lot 4).
 - `scripts/vp_fonds.py [--telecharger]` : cache du fond de plan (compte
   les tuiles sans rien telecharger par defaut).
 - `scripts/vp_dev.py` : instance de recette 127.0.0.1:5019 sur

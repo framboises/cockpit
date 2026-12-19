@@ -141,6 +141,49 @@ def analyser(lignes):
             "total": sum(x["nombre"] for x in out)}
 
 
+SEUIL_CASE = 3
+AUTRES_TYPES = "Autres types"
+AUTRES_SECTEURS = "Autres secteurs"
+TOUS_TYPES = "Types regroupés"
+
+
+def regrouper(lignes, seuil=SEUIL_CASE):
+    """Tableau d'annexe sans case inferieure au seuil :
+    1. dans un (mois, secteur), les types sous le seuil sont regroupes en
+       "Autres types" ;
+    2. un reste encore sous le seuil passe, dans le mois, en "Autres
+       secteurs" ;
+    3. un reste mensuel encore sous le seuil est affiche "< 3".
+    Le total de chaque mois est conserve (sauf l'affichage "< 3").
+    -> [{mois, secteur, type, nombre (int ou None), nombre_lib}]"""
+    par = {}
+    for x in lignes:
+        if x.get("nombre"):
+            par.setdefault(x["mois"], {}).setdefault(x["secteur"], {})
+            par[x["mois"]][x["secteur"]][x["type"]] = par[x["mois"]][x["secteur"]].get(x["type"], 0) + x["nombre"]
+    out = []
+
+    def ajout(mois, sect, typ, n):
+        out.append({"mois": mois, "secteur": sect, "type": typ, "nombre": n if n >= seuil else None,
+                    "nombre_lib": str(n) if n >= seuil else "< %d" % seuil})
+    for mois in sorted(par):
+        reste = 0
+        for sect in sorted(par[mois], key=M.naturel):
+            petits = 0
+            for typ, n in sorted(par[mois][sect].items()):
+                if n >= seuil:
+                    ajout(mois, sect, typ, n)
+                else:
+                    petits += n
+            if petits >= seuil:
+                ajout(mois, sect, AUTRES_TYPES, petits)
+            else:
+                reste += petits
+        if reste:
+            ajout(mois, AUTRES_SECTEURS, TOUS_TYPES, reste)
+    return out
+
+
 def synthese(lignes):
     """Totaux par annee et type (pour le rapport de presentation)."""
     par = {}

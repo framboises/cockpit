@@ -126,36 +126,65 @@ def cameras_du_plan(dossier, champs_par_cle):
 
 
 # ---------------------------------------------------------------- secteurs
-def proposer_secteurs(cams, nombre=None, iterations=60):
-    """Secteurs PROPOSES par regroupement des positions (k-moyennes
-    deterministe), nommes d'apres la camera la plus centrale, a renommer et
-    valider. -> [{nom, camera_ids, centre}]"""
-    pts, _ = filtrer_eloignes(cams)
-    if not pts:
-        return []
-    k = nombre or max(3, min(12, round(len(pts) / 25)))
-    k = min(k, len(pts))
-    lat0 = sum(c["lat"] for c in pts) / len(pts)
-    xy = [((c["lng"]) * 111320.0 * math.cos(math.radians(lat0)), c["lat"] * 111320.0) for c in pts]
+MAX_PAR_SECTEUR = 25      # au-dela, le plan de secteur n'est plus lisible : le secteur est redecoupe
+
+
+def _kmoyennes(xy, ids, k, iterations=60):
+    """k-moyennes deterministe sur les points xy[i], i dans ids.
+    -> [(membres, centre)] (groupes vides retires)."""
+    k = max(1, min(k, len(ids)))
     # Initialisation deterministe : points regulierement espaces le long de l'axe principal
-    ordre = sorted(range(len(pts)), key=lambda i: (xy[i][1], xy[i][0]))
-    centres = [xy[ordre[int((j + 0.5) * len(pts) / k)]] for j in range(k)]
-    affect = [0] * len(pts)
+    ordre = sorted(ids, key=lambda i: (xy[i][1], xy[i][0]))
+    centres = [xy[ordre[int((j + 0.5) * len(ids) / k)]] for j in range(k)]
+    affect = {}
     for _ in range(iterations):
-        affect = [min(range(k), key=lambda j: (p[0] - centres[j][0]) ** 2 + (p[1] - centres[j][1]) ** 2) for p in xy]
+        affect = {i: min(range(k), key=lambda j: (xy[i][0] - centres[j][0]) ** 2 + (xy[i][1] - centres[j][1]) ** 2)
+                  for i in ids}
         nouv = []
         for j in range(k):
-            m = [xy[i] for i in range(len(pts)) if affect[i] == j]
+            m = [xy[i] for i in ids if affect[i] == j]
             nouv.append((sum(p[0] for p in m) / len(m), sum(p[1] for p in m) / len(m)) if m else centres[j])
         if nouv == centres:
             break
         centres = nouv
-    groupes = []
-    for j in range(k):
-        membres = [i for i in range(len(pts)) if affect[i] == j]
-        if not membres:
+    return [([i for i in ids if affect[i] == j], centres[j]) for j in range(k) if any(affect[i] == j for i in ids)]
+
+
+def _decouper(xy, groupes, maxi):
+    """Redecoupe en deux (puis encore) tout groupe de plus de maxi points."""
+    out, pile = [], list(groupes)
+    while pile:
+        membres, centre = pile.pop(0)
+        if len(membres) <= maxi:
+            out.append((membres, centre))
             continue
-        cx, cy = centres[j]
+        parts = _kmoyennes(xy, membres, math.ceil(len(membres) / maxi))
+        if len(parts) < 2:                       # points confondus : coupe dans l'ordre nord-sud
+            parts = []
+            tri = sorted(membres, key=lambda i: (xy[i][1], xy[i][0]))
+            for a in range(0, len(tri), maxi):
+                m = tri[a:a + maxi]
+                parts.append((m, (sum(xy[i][0] for i in m) / len(m), sum(xy[i][1] for i in m) / len(m))))
+            out.extend(parts)
+            continue
+        pile = parts + pile
+    return out
+
+
+def proposer_secteurs(cams, nombre=None, iterations=60, maxi=MAX_PAR_SECTEUR):
+    """Secteurs PROPOSES par regroupement des positions (k-moyennes
+    deterministe), nommes d'apres la camera la plus centrale, a renommer et
+    valider. Aucun secteur ne depasse `maxi` cameras (plans lisibles).
+    -> [{nom, camera_ids, centre}]"""
+    pts, _ = filtrer_eloignes(cams)
+    if not pts:
+        return []
+    k = nombre or max(3, min(12, round(len(pts) / 25)))
+    lat0 = sum(c["lat"] for c in pts) / len(pts)
+    xy = [((c["lng"]) * 111320.0 * math.cos(math.radians(lat0)), c["lat"] * 111320.0) for c in pts]
+    groupes_km = _decouper(xy, _kmoyennes(xy, list(range(len(pts))), k, iterations), maxi)
+    groupes = []
+    for membres, (cx, cy) in groupes_km:
         central = min(membres, key=lambda i: (xy[i][0] - cx) ** 2 + (xy[i][1] - cy) ** 2)
         lib = re.sub(r"^\s*[\d]+[a-zA-Z]?\s*-\s*", "", pts[central]["nom"]).strip() or pts[central]["nom"]
         groupes.append({"camera_ids": [pts[i]["id"] for i in membres], "lib": lib,

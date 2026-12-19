@@ -245,29 +245,75 @@ def verrouillee(camp):
     return bool(camp) and camp.get("statut") in ("verrouillee", "archivee")
 
 
+FORMAT_VERSION = 2      # 2 : la version suffit a regenerer plans, Cerfa, textes et tableaux (lot 4)
+
+
+def _iso(dt):
+    return dt.isoformat() if hasattr(dt, "isoformat") else dt
+
+
 def contenu_version(d, camp):
     """Tout ce qui fait le dossier a un instant donne (pour une version
-    figee) : campagne, personnes, epreuves, pieces (empreintes), champs des
-    vues, decisions, rapprochements, nombres et evolutions. Pas d'IP."""
+    figee) : campagne, personnes, epreuves, pieces (empreintes), champs et
+    positions des vues, secteurs, relectures des textes, faits constates
+    valides, decisions, rapprochements, nombres et evolutions. Une campagne
+    verrouillee genere TOUS ses documents depuis ce contenu (format 2).
+    Pas d'IP ni d'identifiant de connexion."""
     from . import dossier as DOS
+    from . import textes as T
     vues, fiches = synchroniser(d, "Version")
     dossier = vues_du_dossier(vues, fiches)
     champs = {c: (f.get("champs") or {}) for c, f in fiches.items()}
     rapp = rapprochements_decores(d)
     remp = {k: v["remplacement"] for k, v in decisions_par_app(d).items() if "remplacement" in v}
     unite = camp.get("unite_compte", "vue")
-    ev = M.evolutions(dossier, champs, rapp, remp, lignes_2025(d), unite)
+    lignes = lignes_2025(d)
+    ev = M.evolutions(dossier, champs, rapp, remp, lignes, unite)
+    ev_app = ev if unite == "appareil" else M.evolutions(dossier, champs, rapp, remp, lignes, "appareil")
     _, nb = DOS.donnees_cerfa(d, camp, dossier, champs)
     sans = lambda x, *k: {a: b for a, b in x.items() if a not in k}
+    textes = {}
+    for cle in T.MODELES:
+        emp = T.empreinte_modele(cle)
+        r = d["vp_textes"].find_one({"cle": cle, "empreinte": emp}, sort=[("relu_le", -1)])
+        textes[cle] = {"empreinte": emp, "relu": bool(r), "relu_par": (r or {}).get("relu_par", ""),
+                       "relu_le": _iso((r or {}).get("relu_le"))}
+    imps = list(d["vp_faits_imports"].find({"campagne_id": camp["_id"], "etat": "valide"}, sort=[("le", 1)]))
+    faits = sorted(({k: x.get(k) for k in ("mois", "secteur", "type", "nombre")}
+                    for x in d["vp_faits"].find({"import_id": {"$in": [i["_id"] for i in imps]}})),
+                   key=lambda x: (x["mois"], x["secteur"], x["type"]))
+    aut = autorisation_courante(d) or {}
+    par_ln = {ln["id"]: ln for ln in lignes}
     return {
+        "format": FORMAT_VERSION,
         "campagne": {"id": camp["_id"], "nom": camp.get("nom"), "unite_compte": unite,
                      "donnees": camp.get("donnees") or {}, "etats": camp.get("etats") or {}},
+        "autorisation": {"numero": aut.get("numero"), "date": _iso(aut.get("date")), "totaux": aut.get("totaux")},
+        "positions": sorted(({"uuid": fiches[v["cle"]]["_id"], "cle": v["cle"], "camera_id": v["camera_id"],
+                              "lat": v.get("lat"), "lng": v.get("lng"), "cone": v.get("cone")}
+                             for v in dossier), key=lambda x: x["uuid"]),
+        "secteurs": [{"id": s["_id"], "nom": s["nom"], "etat": s["etat"], "ordre": s.get("ordre"),
+                      "camera_ids": s.get("camera_ids") or [], "centre": s.get("centre")}
+                     for s in d["vp_secteurs"].find({"etat": {"$in": ["propose", "valide"]}}, sort=[("ordre", 1)])],
+        "textes": textes,
+        "faits": {"imports": [{"fichier": i.get("fichier"), "periode": i.get("periode"), "total": i.get("total"),
+                               "sha256": i.get("sha256")} for i in imps], "lignes": faits},
+        "cameras_evolution": sorted(({"camera_id": c["camera_id"], "statut": c["statut"], "motifs": c["motifs"],
+                                      "lignes": [{"ligne": i, "numero": (par_ln.get(i) or {}).get("numero", str(i)),
+                                                  "nom_2025": (par_ln.get(i) or {}).get("nom", "")} for i in c["lignes"]],
+                                      "travaux": c.get("travaux")} for c in ev_app["cameras"]),
+                                    key=lambda c: c["camera_id"]),
+        "lignes_2025": {"total": ev_app["total_lignes"], "par_statut": {k: v["lignes_2025"] for k, v in ev_app["lignes"].items()},
+                        "sans_suite": [{"numero": (par_ln.get(i) or {}).get("numero", str(i)),
+                                        "nom_2025": (par_ln.get(i) or {}).get("nom", ""), "statut": st}
+                                       for i, st in sorted(ev_app["par_ligne"].items())
+                                       if st in ("retiree", "a_reposer", "a_decider")]},
         "personnes": [sans(p, "campagne_id") for p in d["vp_personnes"].find({"campagne_id": camp["_id"]}, sort=[("ordre", 1)])],
         "epreuves": [sans(e, "campagne_id") for e in d["vp_evenements"].find({"campagne_id": camp["_id"]}, sort=[("ordre", 1)])],
         "pieces": [{k: x.get(k) for k in ("_id", "rubrique", "nom_original", "sha256", "taille", "etat")}
                    for x in d["vp_documents"].find({"campagne_id": camp["_id"]}, sort=[("depose_le", 1)])],
         "vues": sorted(({"uuid": fiches[v["cle"]]["_id"], "appareil": v["appareil"], "nom": v["nom"], "canal": v["canal"],
-                         "site": v["site"], "ptz": v["ptz"],
+                         "site": v["site"], "ptz": v["ptz"], "angle": bool(v.get("angle")),
                          "champs": {k: {"v": c.get("v"), "etat": c.get("etat")} for k, c in champs.get(v["cle"], {}).items()}}
                         for v in dossier), key=lambda x: (M.naturel(x["appareil"]), x["canal"])),
         "decisions": [{k: x.get(k) for k in ("_id", "type", "camera_id", "ligne", "devis", "motif", "sort", "travaux",

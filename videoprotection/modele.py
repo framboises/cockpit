@@ -628,7 +628,9 @@ def evolutions(vues, champs_par_cle, rapprochements, remplacements, lignes=None,
         rp = (remplacements.get(app) or {}).get("travaux")
         lg = sorted(lignes_de.get(g, []))
         motifs = set()
-        if rp == "termine":
+        if rp == "termine" and lg:
+            # Remplacee seulement si une ligne 2025 lui est rattachee ; sinon
+            # c'est une camera nouvelle (ex. 137 Porte Hunaudieres)
             st = "remplacee"
         elif not lg:
             st = "ajoutee"

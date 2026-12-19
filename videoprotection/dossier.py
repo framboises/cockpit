@@ -133,9 +133,19 @@ def controles(d):
     if not R.lire(don, "conservation_justification"):
         out.append(_item("bloquant", "Justification de la duree de conservation absente",
                          {"onglet": "campagne", "rubrique": "conservation", "chemin": "conservation_justification"}))
-    if R.vide(R.lire(don, "rapport_presentation.risques")):
+    risques = R.lire(don, "rapport_presentation.risques")
+    if R.vide(risques):
         out.append(_item("bloquant", "Rapport de presentation : description des risques absente (obligatoire)",
                          {"onglet": "campagne", "rubrique": "site", "chemin": "rapport_presentation.risques"}))
+    elif "COMPL" in M.sans_accent(str(risques)).upper() and "[" in str(risques):
+        out.append(_item("bloquant", "Rapport de presentation : description des risques a completer (secteurs exposes)",
+                         {"onglet": "campagne", "rubrique": "site", "chemin": "rapport_presentation.risques"}))
+    # Page web des informations completes : facultative (20/12/2026), sauf si
+    # l'affiche y renvoie (elle n'y renvoie que si elle est saisie)
+    if R.vide(R.lire(don, "affichage.page_web")):
+        out.append(_item("avertissement", "Page web des informations completes non renseignee (facultatif : l'affiche "
+                                          "renvoie au service du droit d'acces)",
+                         {"onglet": "campagne", "rubrique": "affichage", "chemin": "affichage.page_web"}))
     # Faits constates : facultatifs (decision du 20/12/2026), jamais bloquants
     faits_ok = d["vp_faits_imports"].find_one({"campagne_id": camp["_id"], "etat": "valide"})
     if not faits_ok and R.vide(R.lire(don, "rapport_presentation.faits_constates")):
@@ -148,8 +158,12 @@ def controles(d):
             out.append(_item("avertissement", "%s : texte a relire (projet)" % titre, {"onglet": "plans"}))
     if not d["vp_secteurs"].find_one({"etat": "valide"}):
         out.append(_item("avertissement", "Secteurs des plans proposes, non valides", {"onglet": "plans"}))
+    # AIPD facultative, non jointe (decision du 20/12/2026) : toutes les pieces
+    # de l'article R. 252-3 sont alors produites (bordereau)
     if not R.lire(don, "aipd.date"):
-        out.append(_item("bloquant", "AIPD absente (date)", {"onglet": "campagne", "rubrique": "aipd", "chemin": "aipd.date"}))
+        out.append(_item("avertissement", "AIPD non jointe (facultative) : le rapport de presentation expose chaque "
+                                          "piece de l'article R. 252-3", {"onglet": "campagne", "rubrique": "aipd",
+                                                                          "chemin": "aipd.date"}))
     if not R.lire(don, "cse.date_consultation"):
         out.append(_item("avertissement", "Consultation du CSE non datee",
                          {"onglet": "campagne", "rubrique": "cse", "chemin": "cse.date_consultation"}))

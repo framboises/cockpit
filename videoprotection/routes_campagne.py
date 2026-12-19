@@ -337,6 +337,12 @@ def cerfa():
     version = request.args.get("version", "projet")
     if version not in ("projet", "depot"):
         return jsonify({"error": "Version inconnue"}), 400
+    if S.verrouillee(camp):
+        # Campagne verrouillee : le Cerfa vient de la version deposee, jamais
+        # de l'etat courant (meme document a chaque telechargement)
+        from .routes_documents import _document
+        r, _ = _document("cerfa")
+        return r
     don, nb = DOS.donnees_cerfa(d, camp)
     if version == "depot":
         manques = [t for t, _ in DOS.gardes_depot(camp, nb)]
