@@ -48,6 +48,7 @@ from gravite_fiches import gravite_fiches_bp
 from patrols_api import patrols_bp, patrols_field_bp
 from waze_feed import waze_feed_bp
 from cameras import cameras_bp
+from videoprotection.routes import vp_bp
 from detection import detection_bp
 from meteo import meteo_bp
 from pmv import pmv_bp
@@ -2895,6 +2896,10 @@ csrf.exempt(patrols_field_bp)
 # (/public/waze/closures.xml, Basic auth) + administration dans la page.
 app.register_blueprint(waze_feed_bp)
 app.register_blueprint(cameras_bp)
+# Dossier videoprotection (videoprotection/routes.py) : /videoprotection,
+# role du module requis (admins de Cockpit ou vp_roles), CSRF conserve.
+# Ecrit seulement dans les collections vp_* ; ne contacte aucune camera.
+app.register_blueprint(vp_bp)
 # Detection : intrusions des cameras (episodes du recepteur, carte, zones)
 app.register_blueprint(detection_bp)
 # PMV : pilotage des remorques a panneau a message variable (TCP 9520 vers les

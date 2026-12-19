@@ -1,0 +1,184 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <script src="{{ url_for('static', filename='js/session_portail.js') }}"></script>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="csrf-token" content="{{ csrf_token() }}">
+  <title>COCKPIT</title>
+  <link rel="icon" type="image/x-icon" href="{{ url_for('static', filename='favicon.ico') }}">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700&display=swap">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200" />
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/videoprotection.css') }}">
+</head>
+
+{#
+  Dossier videoprotection (/videoprotection, videoprotection/routes.py).
+  Lot 1 : tri des vues (actions groupees, propositions a valider),
+  rapprochement avec l'inventaire 2025, synthese, angles a dessiner,
+  cameras de piste (exclusion a valider), references figees.
+  Aucune camera n'est contactee. Detail : docs/claude/videoprotection.md.
+#}
+
+<body>
+<div class="app-layout">
+  {% set sidebar_active = '/cameras' %}
+  {% include '_sidebar.html' %}
+
+  <div class="app-main vp-app">
+    <header class="app-header vp-header">
+      <button class="header-burger" id="header-burger-btn" type="button" aria-label="Menu">
+        <span class="material-symbols-outlined">menu</span>
+      </button>
+      <span class="material-symbols-outlined vp-header-ico">policy</span>
+      <div class="vp-header-title">
+        <span class="header-event-name">Dossier videoprotection</span>
+        <span class="vp-header-sub" id="vp-sub">Chargement...</span>
+      </div>
+      <div class="header-spacer"></div>
+      <div class="vp-totaux" id="vp-totaux"></div>
+      <a class="vp-btn" href="/cameras" title="Retour a la carte des cameras">
+        <span class="material-symbols-outlined">videocam</span><span>Cameras</span>
+      </a>
+    </header>
+
+    <nav class="vp-tabs" role="tablist">
+      <button class="vp-tab is-on" data-tab="tri" type="button">Tri des vues</button>
+      <button class="vp-tab" data-tab="rapp" type="button">Rapprochement 2025</button>
+      <button class="vp-tab" data-tab="synth" type="button">Synthese</button>
+      <button class="vp-tab" data-tab="angles" type="button">Angles a dessiner</button>
+      <button class="vp-tab" data-tab="piste" type="button">Cameras de piste</button>
+      <button class="vp-tab" data-tab="ref" type="button">Reference et campagne</button>
+    </nav>
+
+    <main class="vp-main">
+      {# ---------------- Tri des vues ---------------- #}
+      <section class="vp-pane" id="vp-pane-tri">
+        <p class="vp-hint">Une ligne = une vue (canal). Les valeurs <span class="vp-badge is-prop">proposees</span> viennent de Cockpit ou des noms : elles ne comptent qu'une fois <span class="vp-badge is-val">validees</span>. Rien n'est envoye aux cameras.</p>
+        <div class="vp-filters" id="vp-filters">
+          <label class="vp-search"><span class="material-symbols-outlined">search</span><input type="search" id="vp-q" placeholder="Nom, appareil, ID 2025..."></label>
+          <select id="vp-f-site"><option value="">Tous les sites</option></select>
+          <select id="vp-f-type"><option value="">PTZ et fixes</option><option value="ptz">PTZ</option><option value="fixe">Fixes</option><option value="4g">4G</option><option value="hors">Hors SeeTec</option></select>
+          <select id="vp-f-en_service" data-champ="en_service"></select>
+          <select id="vp-f-regime" data-champ="regime"></select>
+          <select id="vp-f-entite" data-champ="entite"></select>
+          <select id="vp-f-permanence" data-champ="permanence"></select>
+          <select id="vp-f-presence"><option value="">Inventaire 2025 : tout</option><option value="validee">Rapprochement valide</option><option value="proposee">Rapprochement propose</option><option value="aucune">Sans correspondance proposee</option></select>
+          <select id="vp-f-angle"><option value="">Angle : tout</option><option value="oui">Angle dessine</option><option value="non">Sans angle</option></select>
+          <button class="vp-btn vp-btn-ghost" id="vp-f-reset" type="button">Effacer</button>
+        </div>
+        <div class="vp-table-wrap">
+          <table class="vp-table" id="vp-table-tri">
+            <thead><tr>
+              <th class="vp-col-chk"><input type="checkbox" id="vp-chk-all" title="Tout selectionner (lignes affichees)"></th>
+              <th>Vue</th><th>Site</th><th>Type</th><th>En service</th><th>Regime</th><th>Entite</th><th>Permanence</th><th>2025</th><th>Angle</th>
+            </tr></thead>
+            <tbody></tbody>
+          </table>
+        </div>
+        <div class="vp-actionbar" id="vp-actionbar" hidden>
+          <b id="vp-sel-count">0</b>&nbsp;selectionnee(s)
+          <span class="vp-sep"></span>
+          <button class="vp-btn vp-btn-primary" type="button" id="vp-act-valider" title="Valide les propositions des lignes selectionnees (tous les champs)">
+            <span class="material-symbols-outlined">done_all</span>Valider les propositions</button>
+          <span class="vp-sep"></span>
+          <select id="vp-act-champ">
+            <option value="en_service">En service</option><option value="regime">Regime</option>
+            <option value="entite">Entite</option><option value="permanence">Permanence</option>
+          </select>
+          <select id="vp-act-valeur"></select>
+          <button class="vp-btn" type="button" id="vp-act-definir">Appliquer</button>
+          <button class="vp-btn vp-btn-ghost" type="button" id="vp-act-effacer" title="Retire la valeur du champ choisi : la proposition revient">Revenir a la proposition</button>
+          <button class="vp-btn vp-btn-ghost" type="button" id="vp-act-none">Deselectionner</button>
+        </div>
+      </section>
+
+      {# ---------------- Rapprochement ---------------- #}
+      <section class="vp-pane" id="vp-pane-rapp" hidden>
+        <p class="vp-hint">Lignes de l'inventaire 2025 (<span id="vp-rapp-ref"></span>) face aux vues de Cockpit. PTZ : propositions du fichier de rapprochement ; autres : proposition automatique par le nom et la distance. Chaque ligne se valide une par une.</p>
+        <div class="vp-filters">
+          <label class="vp-search"><span class="material-symbols-outlined">search</span><input type="search" id="vp-rq" placeholder="Nom 2025 ou vue..."></label>
+          <select id="vp-r-statut"><option value="">Tous les statuts</option></select>
+          <select id="vp-r-dec"><option value="">Toutes les decisions</option><option value="aucune">A decider</option><option value="confirme">Confirme</option><option value="rejete">Rejete</option></select>
+          <span class="vp-count" id="vp-r-count"></span>
+        </div>
+        <div class="vp-table-wrap">
+          <table class="vp-table" id="vp-table-rapp">
+            <thead><tr><th>ID 2025</th><th>Nom 2025</th><th>Type</th><th>Vue Cockpit proposee</th><th>Statut</th><th>Ecart</th><th>Source</th><th>Decision</th></tr></thead>
+            <tbody></tbody>
+          </table>
+        </div>
+        <datalist id="vp-choix"></datalist>
+      </section>
+
+      {# ---------------- Synthese (point 5) ---------------- #}
+      <section class="vp-pane" id="vp-pane-synth" hidden>
+        <div class="vp-warn"><span class="material-symbols-outlined">info</span>
+          Une vue « sans correspondance proposee » n'est PAS une vue non declaree : le rapprochement n'est qu'une proposition et la liste reellement instruite en 2025 n'est pas confirmee par la prefecture.</div>
+        <div class="vp-table-wrap"><table class="vp-table vp-table-synth" id="vp-table-synth">
+          <thead><tr><th>Site</th><th>Type</th><th>Cockpit</th><th>Inventaire 2025</th><th class="num">Vues</th><th class="num">Appareils</th></tr></thead>
+          <tbody></tbody><tfoot></tfoot>
+        </table></div>
+        <p class="vp-hint">Un appareil multi-capteurs compte dans chaque ligne ou il a une vue : le total des appareils est calcule a part.</p>
+      </section>
+
+      {# ---------------- Angles a dessiner (point 7) ---------------- #}
+      <section class="vp-pane" id="vp-pane-angles" hidden>
+        <p class="vp-hint">Vues sans angle de vue, dans l'ordre de traitement : voie publique d'abord, puis les nouvelles (absentes de l'inventaire 2025). Les angles se dessinent dans la page Cameras (mode Angles de vue ou Configurateur).</p>
+        <div class="vp-chips" id="vp-angles-chips"></div>
+        <div class="vp-table-wrap"><table class="vp-table" id="vp-table-angles">
+          <thead><tr><th>#</th><th>Priorite</th><th>Vue</th><th>Site</th><th>Type</th><th>Regime</th></tr></thead>
+          <tbody></tbody>
+        </table></div>
+      </section>
+
+      {# ---------------- Piste (point 6) ---------------- #}
+      <section class="vp-pane" id="vp-pane-piste" hidden>
+        <div class="vp-warn"><span class="material-symbols-outlined">block</span>
+          Cameras de piste : jamais interrogees, ni par ce module ni par Cockpit. Seules leurs fiches en base sont lues. Une camera de piste qui surveille aussi le public peut etre incluse dans le dossier.</div>
+        <p class="vp-hint" id="vp-piste-motif"></p>
+        <div class="vp-filters">
+          <button class="vp-btn vp-btn-primary" id="vp-p-valider" type="button"><span class="material-symbols-outlined">done</span>Valider le motif d'exclusion</button>
+          <button class="vp-btn" id="vp-p-inclure" type="button"><span class="material-symbols-outlined">add_circle</span>Inclure dans le dossier</button>
+          <button class="vp-btn vp-btn-ghost" id="vp-p-exclure" type="button">Exclure a nouveau</button>
+          <span class="vp-count" id="vp-p-count"></span>
+        </div>
+        <div class="vp-table-wrap"><table class="vp-table" id="vp-table-piste">
+          <thead><tr><th class="vp-col-chk"><input type="checkbox" id="vp-p-all"></th><th>Appareil</th><th>Vue</th><th>Site</th><th>Motif</th><th>Dossier</th></tr></thead>
+          <tbody></tbody>
+        </table></div>
+      </section>
+
+      {# ---------------- Reference et campagne ---------------- #}
+      <section class="vp-pane" id="vp-pane-ref" hidden>
+        <div class="vp-cards">
+          <div class="vp-card" id="vp-card-aut"></div>
+          <div class="vp-card" id="vp-card-camp"></div>
+        </div>
+        <h3 class="vp-h3">References figees</h3>
+        <p class="vp-hint">Une reference n'est jamais modifiee : une nouvelle la remplace (empreinte SHA-256 verifiee a chaque affichage).</p>
+        <div class="vp-table-wrap"><table class="vp-table" id="vp-table-refs">
+          <thead><tr><th>Reference</th><th>Statut</th><th class="num">Lignes</th><th>Creee</th><th>Empreinte</th><th></th></tr></thead>
+          <tbody></tbody>
+        </table></div>
+        <form class="vp-card vp-newref" id="vp-newref">
+          <b>Nouvelle reference depuis l'etat actuel du tri</b>
+          <input type="text" id="vp-nr-lib" maxlength="120" placeholder="Libelle (ex. Liste confirmee par la prefecture le ...)" required>
+          <select id="vp-nr-statut"></select>
+          <input type="text" id="vp-nr-note" maxlength="500" placeholder="Note (facultatif)">
+          <button class="vp-btn vp-btn-primary" type="submit">Creer la reference</button>
+        </form>
+      </section>
+    </main>
+  </div>
+</div>
+
+<div id="toast-container"></div>
+<script>window.__vpRoles = {{ vp_roles | tojson }};</script>
+<script src="{{ url_for('static', filename='js/toast.js') }}"></script>
+<script src="{{ url_for('static', filename='js/csrf_refresh.js') }}"></script>
+<script src="{{ url_for('static', filename='js/sidebar.js') }}"></script>
+<script src="{{ url_for('static', filename='js/videoprotection.js') }}"></script>
+</body>
+</html>
