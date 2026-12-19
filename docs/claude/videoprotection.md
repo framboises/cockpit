@@ -47,6 +47,39 @@ personnelles et de securite) : seul `videoprotection/cerfa_13806.py` en vient.
   (rapprochements confirmes) ; `piste` + `exclusion {motif, etat, inclure}` ;
   `absente_cockpit` (vue disparue : jamais supprimee). Cree / mis a jour par
   `store.synchroniser` (a chaque affichage, propositions seulement).
+- Champs d'une vue (`modele.CHAMPS`) : `perimetre`, `en_service`, `regime`,
+  `voie_publique_champ` (oui / non / masquee / a verifier, DISTINCT du
+  regime), `entite`, `permanence`, `enregistrement`. Chaque proposition
+  porte `src` (texte), `origine` (inventaire_2025 / nom / site / cockpit /
+  saisie) et `faible` ; une proposition sans indice actuel est retiree, une
+  valeur validee n'est jamais touchee (`modele.fusionner`).
+- Perimetre : `circuit` (campagne ACO, seuls totaux du dossier), `musee`
+  (demande separee a la prefecture du 14/05/2024 : campagne musee a part),
+  `technoparc_attente` (en attente, responsable a determiner : hors
+  totaux), `hors_dossier` (site Stock, noms "Test ..." : a confirmer).
+- Inventaire 2025 reporte par le rapprochement (`modele.faits_inventaire`,
+  colonne Commentaire de la feuille "Inventaire 2025 (205)") : "Masque pour
+  la voie publique" -> voie publique dans le champ "masquee", a verifier,
+  regime INCHANGE ; "Uniquement posee pour les epreuves" -> regime voie
+  publique, temporaire, sans enregistrement. Ligne rattachee a un appareil
+  multi-vues : TOUTES ses vues "a verifier" (et pas de regime). Un
+  rapprochement rejete ne reporte rien. L'inventaire prime sur le nom.
+- Regime "ouvert au public" deduit du site : `faible` ("a confirmer"),
+  validable en lot (plus d'une vue) SEULEMENT avec le filtre site et toutes
+  les vues dans ce site (`/vues/lot` ignore et compte les autres). Un nom
+  evoquant un bureau, un local technique, un stock, un vestiaire... (`modele
+  .NON_PUBLIC_RE`) est signale et ne recoit pas ce regime.
+- Angles a dessiner (`ordre_angles`) : perimetre circuit seul ; voie
+  publique dans le champ d'abord (masquee / a verifier comprises), puis
+  les nouvelles (sans rapprochement 2025), puis le reste.
+- Comptes (`/api/videoprotection/comptes`) : passage des vues actives du
+  dossier des cameras (469) au tri (479), ligne a ligne
+  (`explication_comptes`) ; lignes 2025 sans correspondance avec decision
+  `sort_2025` (retiree / renommee / deplacee / jamais posee) ; lignes 2025
+  sur la meme vue ou le meme appareil (`doublons_2025`).
+- Installateur : `certifie` a confirmer (Cerfa 2025 : "oui" sans numero),
+  numero a fournir. Decision de Ludo (19/12/2026) : les controles du
+  remplisseur Cerfa sont AFFICHES, jamais bloquants.
 - `vp_snapshots` : references FIGEES, insertion seule, `sha256` du JSON
   canonique (`modele.empreinte`) verifie a chaque affichage. Une nouvelle
   reference remplace l'ancienne (`vp_autorisations.reference` +
@@ -76,6 +109,9 @@ personnelles et de securite) : seul `videoprotection/cerfa_13806.py` en vient.
   rapprochement). Rejouable sans ecrasement. Base : `titan` en prod, sinon
   `COCKPIT_VP_DB` (titan_vp_*), sinon titan_dev. Avant un import en prod :
   mongodump des collections concernees et restauration verifiee.
+- `scripts/vp_campagne.py --set chemin=valeur --etat ETAT [--note] [--apply]` :
+  renseigne un champ de la campagne (etats et provenance en cles plates
+  `installateur.certifie`), a blanc sans `--apply`, trace dans `vp_audit`.
 - `scripts/vp_dev.py` : instance de recette 127.0.0.1:5019 sur
   `titan_vp_test`, sans aucune tache de fond (app importe sans `__main__`),
   toute connexion sortante hors machine refusee dans le processus.

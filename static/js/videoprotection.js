@@ -7,8 +7,10 @@
     var S = { d: null, rapp: null, sel: {}, psel: {}, tab: "tri", byCle: {} };
     var ROLES = window.__vpRoles || [];
     var EDIT = ROLES.indexOf("saisie") >= 0;
-    var CHAMPS = ["en_service", "regime", "entite", "permanence"];
-    var CHAMP_LIB = { en_service: "En service", regime: "Regime", entite: "Entite", permanence: "Permanence" };
+    var CHAMPS = ["perimetre", "en_service", "regime", "voie_publique_champ", "entite", "permanence", "enregistrement"];
+    var CHAMP_LIB = { perimetre: "Perimetre", en_service: "En service", regime: "Regime", voie_publique_champ: "Voie publique dans le champ",
+        entite: "Entite", permanence: "Permanence", enregistrement: "Enregistrement" };
+    var ORIG_COURT = { inventaire_2025: "inv. 2025", nom: "nom", site: "site", cockpit: "Cockpit", saisie: "saisie" };
 
     function $(id) { return document.getElementById(id); }
     function esc(s) {
@@ -42,9 +44,12 @@
     function nat(a, b) { return String(a).localeCompare(String(b), "fr", { numeric: true, sensitivity: "base" }); }
 
     function valLib(champ, v) {
-        if (champ === "en_service") return v === true ? "En service" : v === false ? "Hors service" : "";
         var l = (S.d.listes[champ] || {});
-        return l[v] || v || "";
+        return l[String(v)] || (v == null ? "" : String(v));
+    }
+    function valeurs(champ) {
+        var l = S.d.listes[champ] || {};
+        return Object.keys(l).map(function (k) { return [k, l[k]]; });
     }
 
     // ------------------------------------------------------------ chargement
@@ -65,10 +70,15 @@
     }
 
     function renderHead() {
-        var d = S.d, t = d.totaux, u = d.campagne ? d.campagne.unite_compte : "vue";
+        var d = S.d, tp = d.totaux_perimetre || {}, c = tp.circuit || { vues: 0, appareils: 0 }, u = d.campagne ? d.campagne.unite_compte : "vue";
+        var autre = function (k, lib) {
+            var x = tp[k] || { vues: 0, appareils: 0 };
+            return x.vues ? '<span class="vp-tot vp-tot-autre" title="Hors totaux de la campagne circuit">' + lib + " : " + x.vues + " v. / " + x.appareils + " app.</span>" : "";
+        };
         $("vp-totaux").innerHTML =
-            '<span class="vp-tot' + (u === "vue" ? " is-unit" : "") + '" title="Unite de compte de la campagne : ' + (u === "vue" ? "vue" : "appareil") + '"><b>' + t.vues + "</b> vues</span>" +
-            '<span class="vp-tot' + (u === "appareil" ? " is-unit" : "") + '"><b>' + t.appareils + "</b> appareils</span>" +
+            '<span class="vp-tot is-aco" title="Perimetre circuit (ACO), unite de la campagne : ' + (u === "vue" ? "vue" : "appareil") + '">ACO : ' +
+            '<b' + (u === "vue" ? ' class="is-unit"' : "") + ">" + c.vues + "</b> vues &middot; <b" + (u === "appareil" ? ' class="is-unit"' : "") + ">" + c.appareils + "</b> appareils</span>" +
+            autre("musee", "musee") + autre("technoparc_attente", "Technoparc en attente") + autre("hors_dossier", "hors dossier") +
             '<span class="vp-tot vp-tot-piste" title="Cameras de piste exclues (jamais interrogees)">piste : ' +
             d.piste_totaux.vues + " vues / " + d.piste_totaux.appareils + " app. exclues" +
             (d.piste_totaux.incluses ? ", " + d.piste_totaux.incluses + " incluses" : "") + "</span>";
@@ -87,21 +97,27 @@
         fs.value = cur;
         CHAMPS.forEach(function (c) {
             var el = $("vp-f-" + c), cur2 = el.value;
-            var vals = c === "en_service" ? [["v:true", "En service"], ["v:false", "Hors service"]]
-                : Object.keys(S.d.listes[c]).map(function (k) { return ["v:" + k, S.d.listes[c][k]]; });
-            el.innerHTML = '<option value="">' + CHAMP_LIB[c] + " : tout</option>" +
-                '<option value="_aq">A qualifier</option><option value="_prop">Propose (a valider)</option><option value="_val">Valide</option>' +
-                vals.map(function (o) { return '<option value="' + o[0] + '">' + esc(o[1]) + "</option>"; }).join("");
+            el.innerHTML = '<option value="">' + esc(CHAMP_LIB[c]) + " : tout</option>" +
+                '<option value="_aq">A qualifier</option><option value="_prop">Propose (a valider)</option>' +
+                (c === "regime" ? '<option value="_faible">A confirmer (deduit du site)</option>' : "") +
+                '<option value="_val">Valide</option>' +
+                valeurs(c).map(function (o) { return '<option value="v:' + esc(o[0]) + '">' + esc(o[1]) + "</option>"; }).join("");
             el.value = cur2;
         });
+        var fo = $("vp-f-origine"), curo = fo.value, orig = S.d.listes.origines || {};
+        fo.innerHTML = '<option value="">Origine : toutes</option>' + Object.keys(orig).map(function (k) {
+            return '<option value="' + esc(k) + '">Proposition issue : ' + esc(orig[k]) + "</option>";
+        }).join("");
+        fo.value = curo;
+        var ac = $("vp-act-champ"), cura = ac.value;
+        ac.innerHTML = CHAMPS.map(function (c) { return '<option value="' + c + '">' + esc(CHAMP_LIB[c]) + "</option>"; }).join("");
+        if (cura) ac.value = cura;
         fillActionValues();
     }
 
     function fillActionValues() {
         var c = $("vp-act-champ").value, el = $("vp-act-valeur");
-        var vals = c === "en_service" ? [["true", "En service"], ["false", "Hors service"]]
-            : Object.keys(S.d.listes[c]).map(function (k) { return [k, S.d.listes[c][k]]; });
-        el.innerHTML = vals.map(function (o) { return '<option value="' + o[0] + '">' + esc(o[1]) + "</option>"; }).join("");
+        el.innerHTML = valeurs(c).map(function (o) { return '<option value="' + esc(o[0]) + '">' + esc(o[1]) + "</option>"; }).join("");
     }
 
     function matches(v) {
@@ -122,9 +138,13 @@
             if (!f) continue;
             if (f === "_aq" && ch) return false;
             if (f === "_prop" && !(ch && ch.etat === "propose")) return false;
+            if (f === "_faible" && !(ch && ch.etat === "propose" && ch.faible)) return false;
             if (f === "_val" && !(ch && ch.etat === "valide")) return false;
             if (f.indexOf("v:") === 0 && !(ch && String(ch.v) === f.slice(2))) return false;
         }
+        var o = $("vp-f-origine").value;
+        if (o && !CHAMPS.some(function (c) { var ch = v.champs[c]; return ch && ch.etat === "propose" && ch.origine === o; })) return false;
+        if ($("vp-f-alerte").value && !v.alerte_nom) return false;
         var p = $("vp-f-presence").value;
         if (p === "aucune" ? v.presence : (p && v.presence !== p)) return false;
         var a = $("vp-f-angle").value;
@@ -135,9 +155,11 @@
     function cellChamp(v, c) {
         var ch = v.champs[c];
         if (!ch) return '<td><span class="vp-aq">a qualifier</span></td>';
-        var tip = (ch.etat === "valide" ? "Valide" : "Propose") + (ch.src ? " : " + ch.src : "") + (ch.by ? " (" + ch.by + ")" : "");
+        var val = ch.etat === "valide", faible = !val && ch.faible;
+        var tip = (val ? "Valide" : faible ? "A confirmer" : "Propose") + (ch.src ? " : " + ch.src : "") + (ch.by ? " (" + ch.by + ")" : "");
         return '<td title="' + esc(tip) + '"><span class="vp-val">' + esc(valLib(c, ch.v)) + '</span> <span class="vp-badge ' +
-            (ch.etat === "valide" ? "is-val" : "is-prop") + '">' + (ch.etat === "valide" ? "valide" : "propose") + "</span></td>";
+            (val ? "is-val" : faible ? "is-weak" : "is-prop") + '">' + (val ? "valide" : faible ? "a confirmer" : "propose") + "</span>" +
+            (!val && ch.origine ? '<div class="vp-orig">' + esc(ORIG_COURT[ch.origine] || ch.origine) + "</div>" : "") + "</td>";
     }
 
     function visibleTri() { return S.d.vues.filter(matches); }
@@ -148,7 +170,8 @@
             var flags = (v.cellulaire ? '<span class="vp-flag">4G</span>' : "") +
                 (v.hors_seetec ? '<span class="vp-flag is-warn" title="Ajoute a la main dans Cockpit, absent de l\'export SeeTec">hors SeeTec</span>' : "") +
                 (v.canal_non_declare ? '<span class="vp-flag is-warn" title="Aucun canal en base : a completer dans la page Cameras">canal non declare</span>' : "") +
-                (v.piste ? '<span class="vp-flag is-warn">piste incluse</span>' : "");
+                (v.piste ? '<span class="vp-flag is-warn">piste incluse</span>' : "") +
+                (v.alerte_nom ? '<span class="vp-flag is-alert" title="Nom evoquant un lieu non ouvert au public : regime a verifier">nom : ' + esc(v.alerte_nom) + "</span>" : "");
             var pres = v.presence === "validee" ? '<span class="vp-badge is-val">' + esc((v.ids_2025 || []).join(", ")) + "</span>"
                 : v.presence === "proposee" ? '<span class="vp-badge is-prop" title="Rapprochement propose">' + esc((v.ids_2025 || []).join(", ")) + "</span>"
                     : '<span class="vp-muted">-</span>';
@@ -161,7 +184,7 @@
                 "<td>" + pres + "</td>" +
                 "<td>" + (v.angle ? '<span class="material-symbols-outlined vp-ok">check</span>' : '<span class="vp-muted">non</span>') + "</td></tr>");
         });
-        $("vp-table-tri").tBodies[0].innerHTML = html.join("") || '<tr><td colspan="10" class="vp-empty">Aucune vue pour ces filtres</td></tr>';
+        $("vp-table-tri").tBodies[0].innerHTML = html.join("") || '<tr><td colspan="15" class="vp-empty">Aucune vue pour ces filtres</td></tr>';
         var all = rows.length && rows.every(function (v) { return S.sel[v.cle]; });
         $("vp-chk-all").checked = !!all;
         $("vp-chk-all").disabled = !EDIT;
@@ -182,10 +205,14 @@
         var uuids = Object.keys(S.sel).map(function (k) { return S.byCle[k] && S.byCle[k].uuid; }).filter(Boolean);
         if (!uuids.length) return;
         body.uuids = uuids;
+        body.site = $("vp-f-site").value;   // exige pour valider en lot un regime "a confirmer"
         return showConfirmToast(msg.replace("{n}", uuids.length), { okLabel: "Appliquer", cancelLabel: "Annuler" }).then(function (ok) {
             if (!ok) return;
             return api("/api/videoprotection/vues/lot", body).then(function (r) {
                 showToast("success", r.modifiees + " vue(s) modifiee(s)");
+                if (r.regimes_ignores) {
+                    showToast("warning", r.regimes_ignores + " regime(s) \"ouvert au public\" a confirmer NON valides : filtrez d'abord par site (toutes les vues selectionnees dans ce site).", 9000);
+                }
                 return load();
             });
         }).catch(fail);
@@ -243,12 +270,17 @@
     function renderSynth() {
         var t = S.d.tableau, tb = $("vp-table-synth");
         tb.tBodies[0].innerHTML = t.map(function (r) {
-            return "<tr><td>" + esc(r.site) + "</td><td>" + r.type + "</td><td>" + r.cockpit + "</td><td>" + esc(r.inventaire_2025) +
+            return '<tr class="vp-per-' + esc(r.perimetre) + '"><td>' + esc(r.perimetre_lib) + "</td><td>" + esc(r.site) + "</td><td>" + esc(r.type) + "</td><td>" + esc(r.cockpit) + "</td><td>" + esc(r.inventaire_2025) +
                 '</td><td class="num">' + r.vues + '</td><td class="num">' + r.appareils + "</td></tr>";
         }).join("");
-        tb.tFoot.innerHTML = '<tr><td colspan="4">Total du dossier (hors piste' + (S.d.piste_totaux.incluses ? ", piste incluse comprise" : "") +
-            ')</td><td class="num">' + S.d.totaux.vues + '</td><td class="num">' + S.d.totaux.appareils + "</td></tr>" +
-            '<tr class="vp-muted"><td colspan="4">Cameras de piste exclues (non interrogees)</td><td class="num">' +
+        var tp = S.d.totaux_perimetre || {}, lib = S.d.listes.perimetre || {};
+        tb.tFoot.innerHTML = Object.keys(lib).map(function (k) {
+            var x = tp[k] || { vues: 0, appareils: 0 };
+            return "<tr" + (k === "circuit" ? ' class="vp-tot-aco-row"' : "") + '><td colspan="5">' + (k === "circuit" ? "Total de la campagne : " : "Hors campagne circuit : ") + esc(lib[k]) +
+                '</td><td class="num">' + x.vues + '</td><td class="num">' + x.appareils + "</td></tr>";
+        }).join("") +
+            '<tr><td colspan="5">Toutes les vues hors piste (le perimetre propose compte tant qu\'il n\'est pas valide)</td><td class="num">' + S.d.totaux.vues + '</td><td class="num">' + S.d.totaux.appareils + "</td></tr>" +
+            '<tr class="vp-muted"><td colspan="5">Cameras de piste exclues (non interrogees)</td><td class="num">' +
             (S.d.piste_totaux.vues - S.d.piste_totaux.incluses) + '</td><td class="num">' + S.d.piste_totaux.appareils + "</td></tr>";
     }
 
@@ -306,7 +338,7 @@
                 "<div>Champs du Cerfa : " + (et.a_confirmer || 0) + " a confirmer, " + (et.a_fournir || 0) + " a fournir, " + (et.calcule || 0) + " calcules</div>" +
                 '<label class="vp-unit">Unite de compte : <select id="vp-unite"' + (EDIT ? "" : " disabled") + ">" +
                 Object.keys(S.d.listes.unites).map(function (k) { return '<option value="' + k + '"' + (k === c.unite_compte ? " selected" : "") + ">" + esc(S.d.listes.unites[k]) + "</option>"; }).join("") +
-                "</select></label><div class=\"vp-sub2\">Les deux totaux restent toujours affiches.</div>";
+                "</select></label><div class=\"vp-sub2\">Les deux totaux restent toujours affiches.</div>" + renderInstallateur(c);
         } else $("vp-card-camp").innerHTML = "<b>Aucune campagne</b>";
         $("vp-table-refs").tBodies[0].innerHTML = S.d.references.map(function (r) {
             return "<tr><td><b>" + esc(r.libelle) + "</b>" + (r.courant ? ' <span class="vp-badge is-val">en vigueur</span>' : ' <span class="vp-muted">remplacee</span>') +
@@ -324,6 +356,61 @@
         $("vp-newref").hidden = !EDIT;
     }
 
+    function renderInstallateur(c) {
+        var i = c.installateur || {}, k = c.cerfa || {};
+        var cert = i.certifie === true ? "oui" : i.certifie === false ? "non" : "a confirmer";
+        var h = '<div class="vp-inst"><b>Installateur</b> : ' + esc(i.nom || "?") + " &middot; certifie : <span class=\"vp-badge " +
+            (i.certifie == null ? "is-weak" : "is-val") + '">' + cert + "</span> &middot; n. de certification : " + esc(i.numero || "a fournir") +
+            '<div class="vp-sub2">' + esc(i.adresse || "") + (i.siret ? " &middot; SIRET " + esc(i.siret) : "") + (i.telephone ? " &middot; " + esc(i.telephone) : "") + "</div>" +
+            (k.provenance_installateur ? '<div class="vp-sub2">' + esc(k.provenance_installateur) + "</div>" : "") + "</div>";
+        if (k.points && k.points.length) {
+            h += '<details class="vp-cerfa"><summary>Cerfa : ' + k.points.length + " point(s) a completer (n'empechent pas de generer le Cerfa)</summary><ul class=\"vp-list\">" +
+                k.points.map(function (p) { return "<li>" + esc(p) + "</li>"; }).join("") +
+                (k.avertissements || []).map(function (p) { return '<li class="vp-muted">' + esc(p) + "</li>"; }).join("") + "</ul></details>";
+        }
+        return h;
+    }
+
+    // ------------------------------------------------------------ comptes
+    function loadComptes() {
+        return api("/api/videoprotection/comptes").then(function (c) { S.comptes = c; renderComptes(); }).catch(fail);
+    }
+
+    function renderComptes() {
+        var c = S.comptes;
+        if (!c) return;
+        var e = c.explication;
+        $("vp-c-expl").textContent = "Dossier des cameras (vues actives hors piste : appareil et canal actifs) : " + e.base.vues + " vues sur " +
+            e.base.appareils + " appareils. Tri du module (toutes les vues hors piste) : " + e.total.vues + " vues sur " + e.total.appareils +
+            " appareils. Ecart de " + (e.total.vues - e.base.vues) + " vues, detaille ligne a ligne :";
+        $("vp-table-ecarts").tBodies[0].innerHTML = e.ecarts.map(function (x, i) {
+            return "<tr><td>" + (i + 1) + '</td><td><div class="vp-vue">' + esc(x.nom) + '</div><div class="vp-sub2">' + esc(x.appareil) +
+                " &middot; canal " + esc(x.canal) + "</div></td><td>" + esc(x.site || "-") + "</td><td>" + esc(x.motif) + "</td></tr>";
+        }).join("") || '<tr><td colspan="4" class="vp-empty">Aucun ecart</td></tr>';
+        var opts = function (cur) {
+            return '<option value="">A decider</option>' + Object.keys(c.sorts).map(function (k) {
+                return '<option value="' + k + '"' + (k === cur ? " selected" : "") + ">" + esc(c.sorts[k]) + "</option>";
+            }).join("");
+        };
+        $("vp-table-sans").tBodies[0].innerHTML = c.sans_correspondance.map(function (l) {
+            return '<tr data-id="' + esc(l.id) + '"><td>' + l.ligne + "</td><td>" + esc(l.nom_2025) +
+                (l.rejete ? ' <span class="vp-badge is-rej">proposition rejetee</span>' : "") +
+                (l.anomalie ? '<div class="vp-sub2 is-warn">' + esc(l.anomalie) + "</div>" : "") + "</td><td>" + esc(l.type_2025) +
+                "</td><td>" + esc(l.commentaire || "-") + '</td><td class="vp-sort">' +
+                '<select' + (EDIT ? "" : " disabled") + ">" + opts(l.sort) + "</select> " +
+                '<input type="text" maxlength="300" placeholder="Note" value="' + esc(l.sort_note) + '"' + (EDIT ? "" : " disabled") + ">" +
+                (EDIT ? ' <button class="vp-mini" type="button" data-sort="1">enregistrer</button>' : "") +
+                (l.sort_par ? '<div class="vp-sub2">' + esc(l.sort_par) + "</div>" : "") + "</td></tr>";
+        }).join("") || '<tr><td colspan="5" class="vp-empty">Aucune</td></tr>';
+        var bloc = function (titre, rows, cle) {
+            return "<p class=\"vp-hint\"><b>" + titre + " : " + rows.length + "</b></p>" + (rows.length ? "<ul class=\"vp-list\">" + rows.map(function (r) {
+                return "<li>" + esc(r[cle]) + " : " + r.lignes.map(function (l) { return "n. " + l.ligne + " (" + esc(l.nom_2025) + ")"; }).join(", ") + "</li>";
+            }).join("") + "</ul>" : "");
+        };
+        $("vp-c-doublons").innerHTML = bloc("Meme vue", c.meme_vue, "vue") +
+            bloc("Meme appareil, vues differentes (a verifier : multi-capteurs ou doublon)", c.meme_appareil, "appareil");
+    }
+
     // ------------------------------------------------------------ evenements
     function bind() {
         document.querySelectorAll(".vp-tab").forEach(function (b) {
@@ -332,13 +419,22 @@
                 document.querySelectorAll(".vp-tab").forEach(function (x) { x.classList.toggle("is-on", x === b); });
                 document.querySelectorAll(".vp-pane").forEach(function (p) { p.hidden = p.id !== "vp-pane-" + S.tab; });
                 if (S.tab === "rapp" && !S.rapp) loadRapp();
+                if (S.tab === "comptes") loadComptes();
                 if (history.replaceState) history.replaceState(null, "", "#" + S.tab);
             });
         });
         var h = (location.hash || "").slice(1);
         var t = h && document.querySelector('.vp-tab[data-tab="' + h.replace(/[^a-z]/g, "") + '"]');
         if (t) t.click();
-        ["vp-q", "vp-f-site", "vp-f-type", "vp-f-en_service", "vp-f-regime", "vp-f-entite", "vp-f-permanence", "vp-f-presence", "vp-f-angle"].forEach(function (id) {
+        $("vp-table-sans").addEventListener("click", function (e) {
+            var b = e.target.closest("button[data-sort]");
+            if (!b) return;
+            var tr = b.closest("tr");
+            api("/api/videoprotection/rapprochement/" + encodeURIComponent(tr.dataset.id) + "/sort",
+                { sort: tr.querySelector("select").value, note: tr.querySelector("input").value })
+                .then(function () { showToast("success", "Decision enregistree"); return loadComptes(); }).catch(fail);
+        });
+        ["vp-q", "vp-f-site", "vp-f-type", "vp-f-presence", "vp-f-angle", "vp-f-origine", "vp-f-alerte"].concat(CHAMPS.map(function (c) { return "vp-f-" + c; })).forEach(function (id) {
             $(id).addEventListener(id === "vp-q" ? "input" : "change", renderTri);
         });
         $("vp-f-reset").addEventListener("click", function () {

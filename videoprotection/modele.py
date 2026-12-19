@@ -18,19 +18,41 @@ from datetime import date, datetime
 
 REGIMES = {"ouvert_public": "Ouvert au public", "voie_publique": "Voie publique",
            "non_ouvert_public": "Non ouvert au public"}
+VOIE_CHAMP = {"oui": "Oui", "non": "Non", "masquee": "Masquee", "a_verifier": "A verifier"}
 ENTITES = {"aco": "ACO", "musee": "Musee", "technoparc": "Technoparc", "autre": "Autre"}
 PERMANENCES = {"permanente": "Permanente", "temporaire": "Temporaire"}
 EN_SERVICE = {True: "En service", False: "Hors service"}
-CHAMPS = {"en_service": EN_SERVICE, "regime": REGIMES, "entite": ENTITES, "permanence": PERMANENCES}
+ENREGISTREMENT = {True: "Avec enregistrement", False: "Sans enregistrement"}
+# Perimetre de la campagne : le musee fait l'objet d'une demande separee
+# (prefecture, 14/05/2024) ; Technoparc en attente (responsable a determiner)
+PERIMETRES = {"circuit": "Circuit (ACO)", "musee": "Musee (demande separee)",
+              "technoparc_attente": "Technoparc (en attente, responsable a determiner)",
+              "hors_dossier": "Hors dossier"}
+CHAMPS = {"perimetre": PERIMETRES, "en_service": EN_SERVICE, "regime": REGIMES,
+          "voie_publique_champ": VOIE_CHAMP, "entite": ENTITES, "permanence": PERMANENCES,
+          "enregistrement": ENREGISTREMENT}
+CHAMPS_BOOL = {"en_service", "enregistrement"}
 ETATS = ("propose", "valide")
+ORIGINES = {"inventaire_2025": "Inventaire 2025", "nom": "Nom", "site": "Site", "cockpit": "Cockpit",
+            "saisie": "Saisie"}
 
 UNITES = {"vue": "1 vue = 1 camera", "appareil": "1 appareil = 1 camera"}
 
 # Entite proposee d'apres le site SeeTec (proposition, jamais validee seule)
 ENTITE_PAR_SITE = {"enceinte generale": "aco", "musee m24": "musee", "technoparc": "technoparc"}
-# Sites ouverts au public au sens de la finalite de l'arrete en vigueur
+# Sites ouverts au public au sens de la finalite de l'arrete en vigueur : la
+# proposition qui en decoule est FAIBLE ("a confirmer"), jamais validable en
+# lot sans filtre par site
 SITES_OUVERTS = {"enceinte generale", "musee m24"}
 VOIE_RE = re.compile(r"\b(rue|route|avenue|boulevard|chemin|rond[ -]?point|giratoire|carrefour|rd ?\d+|d ?\d{3})\b")
+# Noms evoquant un lieu non ouvert au public : signales, rien n'est deduit
+NON_PUBLIC_RE = re.compile(r"\b(bureaux?|local|locaux|technique|stock|stockage|reserve|personnel|vestiaires?|"
+                           r"ateliers?|magasin|archives?|serveurs?|baie|tgbt|entrepot|onduleur|salle de pause)\b")
+# Commentaires de l'inventaire 2025 (feuille "Inventaire 2025 (205)")
+COMMENTAIRE_MASQUE = "masque pour la voie publique"
+COMMENTAIRE_EPREUVES = "uniquement posee pour les epreuves"
+# Decision sur une ligne 2025 sans correspondance
+SORTS_2025 = {"retiree": "Retiree", "renommee": "Renommee", "deplacee": "Deplacee", "jamais_posee": "Jamais posee"}
 
 STATUT_REFERENCE = {
     "provisoire_non_confirme": "Provisoire, non confirmee par la prefecture",
@@ -133,7 +155,9 @@ def vues_cockpit(appareils, geo, est_piste, est_cellulaire):
                 "ptz": c.get("optics") == "mobile", "optique_connue": c.get("optics") in ("mobile", "fixe"),
                 "cellulaire": cell, "piste": piste,
                 "hors_seetec": not d.get("_seetec"),
+                "appareil_actif": d.get("enabled") is not False, "canal_actif": c.get("enabled") is not False,
                 "actif": d.get("enabled") is not False and c.get("enabled") is not False,
+                "alerte_nom": alerte_non_public(c.get("name") or d.get("name") or ""),
                 "angle": isinstance(v, dict) and v.get("az") is not None,
                 "lat": pos[0] if pos else None, "lng": pos[1] if pos else None,
             })
@@ -141,38 +165,120 @@ def vues_cockpit(appareils, geo, est_piste, est_cellulaire):
     return out
 
 
-def propositions(vue):
-    """Valeurs proposees pour une vue, avec leur origine. Ne propose rien
-    sans indice : un champ sans proposition reste "a qualifier"."""
+def alerte_non_public(nom):
+    """Mot du nom evoquant un bureau, un local technique, un stock ou une
+    zone reservee au personnel (signalement seulement), sinon ""."""
+    m = NON_PUBLIC_RE.search(sans_accent(nom))
+    return m.group(0) if m else ""
+
+
+def faits_inventaire(vues, rapprochements, lignes_2025):
+    """Commentaires de l'inventaire 2025 reportes par le rapprochement (non
+    rejete). Une ligne rattachee a un appareil multi-vues vaut pour TOUTES ses
+    vues, en "a verifier". -> {cle vue: [fait]} ; fait = {ligne, type
+    ("masque" | "epreuves"), multi, decision}"""
+    par_ligne = {ln["id"]: ln for ln in lignes_2025}
+    vues_app = {}
+    for v in vues:
+        vues_app.setdefault(v["camera_id"], []).append(v["cle"])
+    app_de = {v["cle"]: v["camera_id"] for v in vues}
+    out = {}
+    for r in rapprochements:
+        ln = par_ligne.get(r.get("ligne"))
+        if not ln or not r.get("vue_cle") or r.get("decision") == "rejete" or r["vue_cle"] not in app_de:
+            continue
+        com = sans_accent(ln.get("commentaire"))
+        typ = "masque" if COMMENTAIRE_MASQUE in com else "epreuves" if COMMENTAIRE_EPREUVES in com else None
+        if not typ:
+            continue
+        soeurs = vues_app[app_de[r["vue_cle"]]]
+        for cle in soeurs:
+            out.setdefault(cle, []).append({"ligne": ln["id"], "type": typ, "multi": len(soeurs) > 1,
+                                            "decision": r.get("decision")})
+    return out
+
+
+def _p(v, src, origine, faible=False):
+    return (v, src, origine, faible)
+
+
+def propositions(vue, faits=()):
+    """Valeurs proposees pour une vue : (valeur, source lisible, origine,
+    faible). Priorite : inventaire 2025, puis nom, puis site / Cockpit. Ne
+    propose rien sans indice : un champ sans proposition reste "a qualifier"."""
     p = {}
-    if not vue.get("hors_seetec"):
-        p["en_service"] = (vue["actif"], "Cockpit : appareil et canal actifs" if vue["actif"]
-                           else "Cockpit : appareil ou canal desactive")
     site = sans_accent(vue["site"])
+    nom = sans_accent(vue["nom"] + " " + vue["appareil"])
+    # Perimetre de la campagne
+    if site == "musee m24":
+        p["perimetre"] = _p("musee", "Musee : demande separee (prefecture, 14/05/2024)", "site")
+    elif site == "technoparc":
+        p["perimetre"] = _p("technoparc_attente", "Technoparc : en attente, responsable a determiner", "site")
+    elif site == "stock":
+        p["perimetre"] = _p("hors_dossier", "Site Stock : hors dossier par defaut, a confirmer", "site")
+    elif re.match(r"\s*test\b", nom):
+        p["perimetre"] = _p("hors_dossier", "Appareil de test : hors dossier par defaut, a confirmer", "nom")
+    else:
+        p["perimetre"] = _p("circuit", "Site %s" % (vue["site"] or "non renseigne"), "site")
+    if not vue.get("hors_seetec"):
+        p["en_service"] = _p(vue["actif"], "Appareil et canal actifs" if vue["actif"]
+                             else "Appareil ou canal desactive", "cockpit")
     if site in ENTITE_PAR_SITE:
-        p["entite"] = (ENTITE_PAR_SITE[site], "Site %s" % vue["site"])
-    m = VOIE_RE.search(sans_accent(vue["nom"] + " " + vue["appareil"]))
+        p["entite"] = _p(ENTITE_PAR_SITE[site], "Site %s" % vue["site"], "site")
+
+    # 1. Inventaire 2025 (commentaires reportes par le rapprochement)
+    for f in faits:
+        ref = "Ligne 2025 n. %s%s" % (f["ligne"], "" if f.get("decision") == "confirme" else " (rapprochement propose)")
+        if f["type"] == "masque":
+            p.setdefault("voie_publique_champ", _p(
+                "a_verifier" if f["multi"] else "masquee",
+                "%s : \"Masque pour la voie publique\"%s, a verifier" % (
+                    ref, " (appareil multi-vues : laquelle ?)" if f["multi"] else ""), "inventaire_2025"))
+        else:
+            if not f["multi"]:
+                p.setdefault("regime", _p("voie_publique", "%s : \"Uniquement posee pour les epreuves\"" % ref,
+                                          "inventaire_2025"))
+            p.setdefault("voie_publique_champ", _p(
+                "a_verifier" if f["multi"] else "oui",
+                "%s : camera posee pour les epreuves%s" % (ref, " (appareil multi-vues)" if f["multi"] else ""),
+                "inventaire_2025"))
+            p.setdefault("permanence", _p("temporaire", "%s : posee pour les epreuves" % ref, "inventaire_2025"))
+            p.setdefault("enregistrement", _p(False, "%s : pas d'enregistrement (conservation 2025)" % ref,
+                                              "inventaire_2025"))
+
+    # 2. Nom
+    m = VOIE_RE.search(nom)
     if m:
-        p["regime"] = ("voie_publique", "Nom de la camera : \"%s\"" % m.group(0))
-    elif site in SITES_OUVERTS:
-        p["regime"] = ("ouvert_public", "Site %s ouvert au public (finalite de l'arrete)" % vue["site"])
+        p.setdefault("regime", _p("voie_publique", "Nom de la camera : \"%s\"" % m.group(0), "nom"))
+        p.setdefault("voie_publique_champ", _p("a_verifier", "Nom de la camera : \"%s\"" % m.group(0), "nom"))
+
+    # 3. Site / Cockpit
+    if site in SITES_OUVERTS and not vue.get("alerte_nom"):
+        p.setdefault("regime", _p("ouvert_public", "Site %s ouvert au public : a confirmer" % vue["site"],
+                                  "site", faible=True))
     if vue["cellulaire"]:
-        p["permanence"] = ("temporaire", "Liaison 4G : cameras posees pour les epreuves (donnees initiales)")
+        p.setdefault("permanence", _p("temporaire", "Liaison 4G", "cockpit"))
     elif not vue["piste"]:
-        p["permanence"] = ("permanente", "Liaison au reseau ACO")
+        p.setdefault("permanence", _p("permanente", "Liaison au reseau ACO", "cockpit"))
     return p
 
 
 def fusionner(champs, props, quand, qui="Proposition automatique"):
-    """Applique les propositions sans jamais toucher a une valeur validee.
+    """Applique les propositions sans jamais toucher a une valeur validee ;
+    une ancienne proposition sans indice actuel est retiree.
     -> (nouveaux champs, modifie?)"""
     out, modifie = dict(champs or {}), False
-    for k, (v, src) in props.items():
+    for k in list(out):
+        if out[k].get("etat") == "propose" and k not in props:
+            del out[k]
+            modifie = True
+    for k, (v, src, origine, faible) in props.items():
         cur = out.get(k)
         if cur and cur.get("etat") == "valide":
             continue
-        if not cur or cur.get("v") != v or cur.get("src") != src:
-            out[k] = {"v": v, "etat": "propose", "src": src, "by": qui, "at": quand}
+        if not cur or (cur.get("v"), cur.get("src"), cur.get("origine"), bool(cur.get("faible"))) != (v, src, origine, faible):
+            out[k] = {"v": v, "etat": "propose", "src": src, "origine": origine, "faible": faible,
+                      "by": qui, "at": quand}
             modifie = True
     return out, modifie
 
@@ -181,6 +287,10 @@ def valeur_valide(champ, valeur):
     if champ not in CHAMPS:
         return False
     return valeur in CHAMPS[champ]
+
+
+def perimetre_de(champs):
+    return ((champs or {}).get("perimetre") or {}).get("v") or "circuit"
 
 
 # ---------------------------------------------------------------- rapprochement
@@ -268,21 +378,25 @@ PRESENCE_LIB = {"validee": "Rapprochement valide", "proposee": "Rapprochement pr
                 "": "Sans correspondance proposee"}
 
 
-def tableau(vues, presence):
-    """Point 5 : vues et appareils par site, type, actif dans Cockpit et
-    presence dans l'inventaire 2025. Un appareil compte dans chaque ligne ou
-    il a au moins une vue (un total d'appareils n'est pas la somme des
-    lignes : il est calcule a part)."""
+def tableau(vues, presence, champs_par_cle=None):
+    """Point 5 : vues et appareils par perimetre, site, type, actif dans
+    Cockpit et presence dans l'inventaire 2025. Un appareil compte dans
+    chaque ligne ou il a au moins une vue (un total d'appareils n'est pas la
+    somme des lignes : il est calcule a part)."""
+    champs_par_cle = champs_par_cle or {}
     lignes = {}
     for v in vues:
-        cle = (v["site"] or "(sans site)", "PTZ" if v["ptz"] else "Fixe",
+        cle = (perimetre_de(champs_par_cle.get(v["cle"])), v["site"] or "(sans site)", "PTZ" if v["ptz"] else "Fixe",
                "Actif" if v["actif"] else "Desactive", PRESENCE_LIB[presence.get(v["cle"], "")])
         e = lignes.setdefault(cle, {"vues": 0, "appareils": set()})
         e["vues"] += 1
         e["appareils"].add(v["camera_id"])
-    out = [{"site": k[0], "type": k[1], "cockpit": k[2], "inventaire_2025": k[3],
-            "vues": e["vues"], "appareils": len(e["appareils"])} for k, e in lignes.items()]
-    out.sort(key=lambda r: (naturel(r["site"]), r["type"], r["cockpit"], r["inventaire_2025"]))
+    ordre = list(PERIMETRES)
+    out = [{"perimetre": k[0], "perimetre_lib": PERIMETRES.get(k[0], k[0]), "site": k[1], "type": k[2],
+            "cockpit": k[3], "inventaire_2025": k[4], "vues": e["vues"], "appareils": len(e["appareils"])}
+           for k, e in lignes.items()]
+    out.sort(key=lambda r: (ordre.index(r["perimetre"]) if r["perimetre"] in ordre else 9, naturel(r["site"]),
+                            r["type"], r["cockpit"], r["inventaire_2025"]))
     return out
 
 
@@ -290,20 +404,71 @@ def totaux(vues):
     return {"vues": len(vues), "appareils": len({v["camera_id"] for v in vues})}
 
 
+def totaux_perimetre(vues, champs_par_cle):
+    """{perimetre: {vues, appareils}} ; un appareil a cheval sur deux
+    perimetres compte dans chacun."""
+    out = {k: {"vues": 0, "appareils": set()} for k in PERIMETRES}
+    for v in vues:
+        e = out.setdefault(perimetre_de(champs_par_cle.get(v["cle"])), {"vues": 0, "appareils": set()})
+        e["vues"] += 1
+        e["appareils"].add(v["camera_id"])
+    return {k: {"vues": e["vues"], "appareils": len(e["appareils"])} for k, e in out.items()}
+
+
 def ordre_angles(vues, champs_par_cle, presence):
-    """Point 7 : vues sans angle de vue, la voie publique d'abord (validee
-    puis proposee), puis les nouvelles (aucun rapprochement 2025), puis le
-    reste."""
+    """Vues du perimetre circuit sans angle de vue : la voie publique dans le
+    champ d'abord (oui, masquee ou a verifier, ou regime voie publique), puis
+    les nouvelles (aucun rapprochement 2025), puis le reste."""
     def rang(v):
-        reg = (champs_par_cle.get(v["cle"]) or {}).get("regime") or {}
-        if reg.get("v") == "voie_publique":
-            return 0 if reg.get("etat") == "valide" else 1
+        ch = champs_par_cle.get(v["cle"]) or {}
+        if (ch.get("voie_publique_champ") or {}).get("v") in ("oui", "masquee", "a_verifier") \
+                or (ch.get("regime") or {}).get("v") == "voie_publique":
+            return 0
         if not presence.get(v["cle"]):
-            return 2
-        return 3
-    manq = [v for v in vues if not v["angle"]]
+            return 1
+        return 2
+    manq = [v for v in vues if not v["angle"] and perimetre_de(champs_par_cle.get(v["cle"])) == "circuit"]
     manq.sort(key=lambda v: (rang(v), naturel(v["appareil"]), v["canal"]))
     return [dict(v, priorite=rang(v)) for v in manq]
 
 
-PRIORITE_LIB = {0: "Voie publique (validee)", 1: "Voie publique (proposee)", 2: "Nouvelle (absente de 2025)", 3: "Autre"}
+PRIORITE_LIB = {0: "Voie publique dans le champ (masquee comprise)", 1: "Nouvelle (absente de 2025)", 2: "Autre"}
+
+
+# ---------------------------------------------------------------- comptes
+def explication_comptes(vues):
+    """Passage du dossier des cameras (vues ACTIVES hors piste : appareil et
+    canal actifs, meme regle que cameras._rel_all) au tri du module (toutes
+    les vues hors piste). -> {base, ecarts [ligne par ligne], total}"""
+    hors = [v for v in vues if not v["piste"]]
+    base = [v for v in hors if v["actif"] and not v["canal_non_declare"]]
+    ecarts = []
+    for v in hors:
+        if v["canal_non_declare"]:
+            motif = "Appareil sans canal en base (ajoute hors export SeeTec)" if v.get("hors_seetec") \
+                else "Appareil sans canal en base"
+        elif not v["appareil_actif"]:
+            motif = "Appareil desactive dans Cockpit"
+        elif not v["canal_actif"]:
+            motif = "Canal desactive dans Cockpit"
+        else:
+            continue
+        ecarts.append({"cle": v["cle"], "appareil": v["appareil"], "nom": v["nom"], "canal": v["canal"],
+                       "site": v["site"], "motif": motif})
+    return {"base": totaux(base), "ecarts": ecarts, "total": totaux(hors)}
+
+
+def doublons_2025(rapprochements, vues):
+    """Lignes 2025 (rapprochement non rejete) qui pointent vers la meme vue,
+    et vers le meme appareil (vues differentes). -> (meme_vue, meme_appareil)"""
+    app = {v["cle"]: v["camera_id"] for v in vues}
+    par_vue, par_app = {}, {}
+    for r in rapprochements:
+        if r.get("ligne") is None or not r.get("vue_cle") or r.get("decision") == "rejete":
+            continue
+        par_vue.setdefault(r["vue_cle"], set()).add(r["ligne"])
+        if r["vue_cle"] in app:
+            par_app.setdefault(app[r["vue_cle"]], set()).add(r["ligne"])
+    meme_vue = {k: sorted(s) for k, s in par_vue.items() if len(s) > 1}
+    meme_app = {k: sorted(s) for k, s in par_app.items() if len(s) > 1}
+    return meme_vue, meme_app

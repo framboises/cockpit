@@ -18,9 +18,10 @@ NOW = datetime(2026, 12, 19, tzinfo=timezone.utc)
 
 
 def _vue(**k):
-    v = {"cle": "a:1", "camera_id": "a", "canal": 1, "appareil": "001 - Porte Test", "nom": "001 - Porte Test",
+    v = {"cle": "a:1", "camera_id": "a", "canal": 1, "appareil": "001 - Porte Essai", "nom": "001 - Porte Essai",
          "site": "Enceinte Générale", "ptz": False, "cellulaire": False, "piste": False, "hors_seetec": False,
-         "actif": True, "angle": False, "lat": 47.95, "lng": 0.21}
+         "actif": True, "appareil_actif": True, "canal_actif": True, "canal_non_declare": False, "alerte_nom": "",
+         "angle": False, "lat": 47.95, "lng": 0.21}
     v.update(k)
     return v
 
@@ -50,21 +51,103 @@ def test_position_manuelle_puis_couche_gps():
 def test_propositions_par_indice_seulement():
     p = M.propositions(_vue())
     assert p["en_service"][0] is True and p["entite"][0] == "aco"
-    assert p["regime"][0] == "ouvert_public" and p["permanence"][0] == "permanente"
-    assert M.propositions(_vue(nom="015 - Rue de Laigne", cellulaire=True))["regime"][0] == "voie_publique"
+    # "ouvert au public" deduit du site : FAIBLE (a confirmer)
+    assert p["regime"][:1] == ("ouvert_public",) and p["regime"][2] == "site" and p["regime"][3] is True
+    assert p["permanence"][0] == "permanente"
+    q = M.propositions(_vue(nom="015 - Rue de Laigne", cellulaire=True))
+    assert q["regime"][:1] == ("voie_publique",) and q["regime"][2] == "nom" and not q["regime"][3]
+    assert q["voie_publique_champ"][0] == "a_verifier"
     assert M.propositions(_vue(nom="010 - [F] - D139"))["regime"][0] == "voie_publique"
     assert M.propositions(_vue(cellulaire=True))["permanence"][0] == "temporaire"
     p = M.propositions(_vue(site="Stock", hors_seetec=True))
     assert "regime" not in p and "entite" not in p and "en_service" not in p   # a qualifier
 
 
+def test_alerte_nom_non_public():
+    assert M.alerte_non_public("120 - Bureau Accueil") == "bureau"
+    assert M.alerte_non_public("Local technique TGBT") == "local"
+    assert M.alerte_non_public("Porte Nord") == ""
+    # Un nom signale ne recoit pas "ouvert au public" par le site
+    assert "regime" not in M.propositions(_vue(nom="Stockage pneus", alerte_nom="stockage"))
+
+
 def test_fusion_ne_touche_jamais_une_valeur_validee():
-    champs = {"regime": {"v": "non_ouvert_public", "etat": "valide", "src": "Saisie", "by": "X", "at": NOW}}
-    out, modifie = M.fusionner(champs, {"regime": ("ouvert_public", "Site"), "entite": ("aco", "Site")}, NOW)
+    champs = {"regime": {"v": "non_ouvert_public", "etat": "valide", "src": "Saisie", "by": "X", "at": NOW},
+              "permanence": {"v": "temporaire", "etat": "propose", "src": "vieux", "by": "auto", "at": NOW}}
+    out, modifie = M.fusionner(champs, {"regime": ("ouvert_public", "Site", "site", True),
+                                        "entite": ("aco", "Site", "site", False)}, NOW)
     assert out["regime"]["v"] == "non_ouvert_public" and out["regime"]["etat"] == "valide"
-    assert out["entite"] == {"v": "aco", "etat": "propose", "src": "Site", "by": "Proposition automatique", "at": NOW}
+    assert out["entite"] == {"v": "aco", "etat": "propose", "src": "Site", "origine": "site", "faible": False,
+                             "by": "Proposition automatique", "at": NOW}
+    assert "permanence" not in out          # proposition sans indice actuel : retiree
     assert modifie
-    assert M.fusionner(out, {"entite": ("aco", "Site")}, NOW)[1] is False
+    assert M.fusionner(out, {"entite": ("aco", "Site", "site", False)}, NOW)[1] is False
+
+
+# ---------------------------------------------------------------- point 1 : inventaire 2025
+LIGNES_2025 = [{"id": 1, "nom": "Porte", "commentaire": "Masque pour la voie publique"},
+               {"id": 2, "nom": "Rue X", "commentaire": "Uniquement posée pour les épreuves"},
+               {"id": 3, "nom": "Dome multi", "commentaire": "Masque pour la voie publique"},
+               {"id": 4, "nom": "Sans commentaire", "commentaire": ""},
+               {"id": 5, "nom": "Rejetee", "commentaire": "Masque pour la voie publique"}]
+
+
+def _vues_inv():
+    return [_vue(cle="a:1", camera_id="a"), _vue(cle="b:1", camera_id="b", cellulaire=True),
+            _vue(cle="m:1", camera_id="m", ptz=True), _vue(cle="m:2", camera_id="m"), _vue(cle="m:3", camera_id="m"),
+            _vue(cle="z:1", camera_id="z")]
+
+
+def test_inventaire_masque_epreuves_et_multi_vues():
+    rapp = [{"ligne": 1, "vue_cle": "a:1"}, {"ligne": 2, "vue_cle": "b:1", "decision": "confirme"},
+            {"ligne": 3, "vue_cle": "m:1"}, {"ligne": 4, "vue_cle": "z:1"}, {"ligne": 5, "vue_cle": "z:1", "decision": "rejete"}]
+    faits = M.faits_inventaire(_vues_inv(), rapp, LIGNES_2025)
+    assert set(faits) == {"a:1", "b:1", "m:1", "m:2", "m:3"}      # rejet et ligne sans commentaire ignores
+    # Masque, une seule vue : "masquee", regime inchange (deduit du site, faible)
+    pa = M.propositions(_vue(cle="a:1"), faits["a:1"])
+    assert pa["voie_publique_champ"][0] == "masquee" and pa["voie_publique_champ"][2] == "inventaire_2025"
+    assert "a verifier" in pa["voie_publique_champ"][1]
+    assert pa["regime"][0] == "ouvert_public" and pa["regime"][3] is True
+    # 4G posee pour les epreuves : voie publique, temporaire, sans enregistrement
+    pb = M.propositions(_vue(cle="b:1", cellulaire=True), faits["b:1"])
+    assert pb["regime"] == ("voie_publique", pb["regime"][1], "inventaire_2025", False)
+    assert pb["permanence"][0] == "temporaire" and pb["enregistrement"][0] is False
+    assert pb["voie_publique_champ"][0] == "oui"
+    # Appareil multi-vues : TOUTES ses vues "a verifier"
+    for cle in ("m:1", "m:2", "m:3"):
+        pm = M.propositions(_vue(cle=cle, camera_id="m"), faits[cle])
+        assert pm["voie_publique_champ"][0] == "a_verifier" and pm["voie_publique_champ"][2] == "inventaire_2025"
+
+
+def test_inventaire_prime_sur_le_nom():
+    faits = [{"ligne": 1, "type": "masque", "multi": False, "decision": None}]
+    p = M.propositions(_vue(nom="Rue de Laigne"), faits)
+    assert p["voie_publique_champ"][0] == "masquee" and p["voie_publique_champ"][2] == "inventaire_2025"
+    assert p["regime"][2] == "nom"          # le nom propose encore le regime, source affichee
+
+
+# ---------------------------------------------------------------- point 2 : perimetre
+def test_perimetre_musee_technoparc_hors_dossier():
+    assert M.propositions(_vue(site="Musée M24"))["perimetre"][0] == "musee"
+    assert M.propositions(_vue(site="Technoparc"))["perimetre"][0] == "technoparc_attente"
+    assert M.propositions(_vue(site="Stock"))["perimetre"][0] == "hors_dossier"
+    assert M.propositions(_vue(site="", nom="Test Bosch", appareil="Test Bosch"))["perimetre"][0] == "hors_dossier"
+    assert M.propositions(_vue())["perimetre"][0] == "circuit"
+
+
+def test_totaux_par_perimetre_et_angles_du_circuit():
+    vues = [_vue(cle="a:1", camera_id="a"), _vue(cle="a:2", camera_id="a"), _vue(cle="m:1", camera_id="m"),
+            _vue(cle="t:1", camera_id="t"), _vue(cle="a:3", camera_id="a", angle=True)]
+    champs = {"a:1": {"perimetre": {"v": "circuit"}}, "a:2": {"perimetre": {"v": "circuit"}},
+              "m:1": {"perimetre": {"v": "musee"}}, "t:1": {"perimetre": {"v": "technoparc_attente"}},
+              "a:3": {"perimetre": {"v": "circuit"}}}
+    t = M.totaux_perimetre(vues, champs)
+    assert t["circuit"] == {"vues": 3, "appareils": 1}
+    assert t["musee"] == {"vues": 1, "appareils": 1} and t["technoparc_attente"] == {"vues": 1, "appareils": 1}
+    assert t["hors_dossier"] == {"vues": 0, "appareils": 0}
+    assert [v["cle"] for v in M.ordre_angles(vues, champs, {})] == ["a:1", "a:2"]   # musee, Technoparc exclus
+    rows = M.tableau(vues, {}, champs)
+    assert rows[0]["perimetre"] == "circuit" and {r["perimetre"] for r in rows} == {"circuit", "musee", "technoparc_attente"}
 
 
 # ---------------------------------------------------------------- rapprochement
@@ -106,11 +189,36 @@ def test_tableau_compte_vues_et_appareils():
 
 def test_ordre_angles_voie_publique_puis_nouvelles():
     vues = [_vue(cle="a:1", appareil="001"), _vue(cle="b:1", appareil="002"), _vue(cle="c:1", appareil="003"),
-            _vue(cle="d:1", appareil="004"), _vue(cle="e:1", appareil="005", angle=True)]
-    champs = {"c:1": {"regime": {"v": "voie_publique", "etat": "propose"}},
-              "d:1": {"regime": {"v": "voie_publique", "etat": "valide"}}}
-    ordre = M.ordre_angles(vues, champs, {"a:1": "proposee"})
-    assert [(v["cle"], v["priorite"]) for v in ordre] == [("d:1", 0), ("c:1", 1), ("b:1", 2), ("a:1", 3)]
+            _vue(cle="d:1", appareil="004"), _vue(cle="e:1", appareil="005", angle=True), _vue(cle="f:1", appareil="006")]
+    champs = {"c:1": {"voie_publique_champ": {"v": "masquee", "etat": "propose"}},
+              "d:1": {"regime": {"v": "voie_publique", "etat": "valide"}},
+              "f:1": {"voie_publique_champ": {"v": "non", "etat": "valide"}}}
+    ordre = M.ordre_angles(vues, champs, {"a:1": "proposee", "f:1": "proposee"})
+    assert [(v["cle"], v["priorite"]) for v in ordre] == [("c:1", 0), ("d:1", 0), ("b:1", 1), ("a:1", 2), ("f:1", 2)]
+
+
+# ---------------------------------------------------------------- point 4 : comptes
+def test_explication_469_a_479():
+    vues = [_vue(cle="a:1", camera_id="a"), _vue(cle="a:2", camera_id="a", actif=False, canal_actif=False),
+            _vue(cle="b:1", camera_id="b", actif=False, appareil_actif=False),
+            _vue(cle="c:1", camera_id="c", canal_non_declare=True, hors_seetec=True),
+            _vue(cle="p:1", camera_id="p", piste=True)]
+    e = M.explication_comptes(vues)
+    assert e["base"] == {"vues": 1, "appareils": 1} and e["total"] == {"vues": 4, "appareils": 3}
+    assert [(x["cle"], x["motif"]) for x in e["ecarts"]] == [
+        ("a:2", "Canal desactive dans Cockpit"), ("b:1", "Appareil desactive dans Cockpit"),
+        ("c:1", "Appareil sans canal en base (ajoute hors export SeeTec)")]
+    assert e["base"]["vues"] + len(e["ecarts"]) == e["total"]["vues"]
+
+
+def test_doublons_2025():
+    vues = [_vue(cle="a:1", camera_id="a"), _vue(cle="a:2", camera_id="a"), _vue(cle="b:1", camera_id="b")]
+    rapp = [{"ligne": 1, "vue_cle": "a:1"}, {"ligne": 2, "vue_cle": "a:1"}, {"ligne": 3, "vue_cle": "a:2"},
+            {"ligne": 4, "vue_cle": "b:1"}, {"ligne": 5, "vue_cle": "b:1", "decision": "rejete"},
+            {"ligne": 6, "vue_cle": None}]
+    meme_vue, meme_app = M.doublons_2025(rapp, vues)
+    assert meme_vue == {"a:1": [1, 2]}
+    assert meme_app == {"a": [1, 2, 3]}
 
 
 # ---------------------------------------------------------------- empreintes

@@ -80,7 +80,8 @@ def _paris(dt):
 
 
 def _champs_json(champs):
-    return {k: {"v": c.get("v"), "etat": c.get("etat"), "src": c.get("src", ""), "by": c.get("by", "")}
+    return {k: {"v": c.get("v"), "etat": c.get("etat"), "src": c.get("src", ""), "by": c.get("by", ""),
+                "origine": c.get("origine", ""), "faible": bool(c.get("faible"))}
             for k, c in (champs or {}).items() if k in M.CHAMPS}
 
 
@@ -91,6 +92,27 @@ def _ref_meta(doc, courant):
             "cree_par": doc.get("cree_par"), "remplace": doc.get("remplace"),
             "nb_lignes": len((doc.get("contenu") or {}).get("lignes") or []),
             "sha256": doc.get("sha256"), "integre": S.verifier_snapshot(doc), "courant": doc["_id"] == courant}
+
+
+def _listes():
+    """Libelles des champs pour le navigateur (cles booleennes en "true" / "false")."""
+    return {c: {(str(k).lower() if isinstance(k, bool) else k): lib for k, lib in vals.items()}
+            for c, vals in M.CHAMPS.items()}
+
+
+def _controles_cerfa(d, camp):
+    """Controles du remplisseur Cerfa, a titre d'INFORMATION : le module ne
+    bloque pas le Cerfa (decision de Ludo, 19/12/2026)."""
+    if not camp:
+        return None
+    from . import cerfa_13806 as C
+    donnees = dict(camp.get("donnees") or {})
+    donnees["personnes"] = [p for p in d["vp_personnes"].find({"campagne_id": camp["_id"], "type": "nominative"},
+                                                               sort=[("ordre", 1)])]
+    err, avert = C.controler(donnees)
+    a_confirmer = [k for k, e in (camp.get("etats") or {}).items() if e == "a_confirmer" and k.startswith("installateur")]
+    return {"points": err, "avertissements": avert, "installateur_a_confirmer": sorted(a_confirmer),
+            "provenance_installateur": (camp.get("provenance") or {}).get("installateur.certifie", "")}
 
 
 @vp_bp.route("/api/videoprotection/etat")
@@ -110,7 +132,7 @@ def etat():
     for v in dossier:
         f = fiches.get(v["cle"]) or {}
         lignes.append(dict({k: v[k] for k in ("cle", "appareil", "nom", "canal", "site", "ptz", "cellulaire", "actif",
-                                               "angle", "hors_seetec", "canal_non_declare", "piste")},
+                                               "angle", "hors_seetec", "canal_non_declare", "piste", "alerte_nom")},
                            uuid=f.get("_id"), champs=_champs_json(f.get("champs")),
                            presence=presence.get(v["cle"], ""), ids_2025=sorted(ids_par_cle.get(v["cle"], []))))
     piste = []
@@ -133,10 +155,11 @@ def etat():
     return jsonify({
         "vues": lignes,
         "totaux": M.totaux(dossier),
+        "totaux_perimetre": M.totaux_perimetre(dossier, champs_par_cle),
         "piste": piste,
         "piste_totaux": {"vues": len(piste), "appareils": len({p["appareil"] for p in piste}),
                          "incluses": sum(1 for p in piste if p["inclure"])},
-        "tableau": M.tableau(dossier, presence),
+        "tableau": M.tableau(dossier, presence, champs_par_cle),
         "angles": [{"cle": a["cle"], "priorite": a["priorite"], "priorite_lib": M.PRIORITE_LIB[a["priorite"]]}
                    for a in M.ordre_angles(dossier, champs_par_cle, presence)],
         "absentes_cockpit": absentes,
@@ -144,16 +167,66 @@ def etat():
                          "etat": aut.get("etat"), "reference": courant} if aut else None,
         "references": refs,
         "campagne": {"id": camp.get("_id"), "nom": camp.get("nom"), "statut": camp.get("statut"),
-                     "unite_compte": camp.get("unite_compte", "vue"), "etats": etats} if camp else None,
-        "listes": {"regime": M.REGIMES, "entite": M.ENTITES, "permanence": M.PERMANENCES,
-                   "unites": M.UNITES, "statuts_reference": M.STATUT_REFERENCE},
+                     "unite_compte": camp.get("unite_compte", "vue"), "etats": etats,
+                     "installateur": (camp.get("donnees") or {}).get("installateur"),
+                     "cerfa": _controles_cerfa(d, camp)} if camp else None,
+        "listes": dict(_listes(), unites=M.UNITES, statuts_reference=M.STATUT_REFERENCE, origines=M.ORIGINES,
+                       sorts_2025=M.SORTS_2025),
         "roles": sorted(request.vp_roles),
     })
 
 
+@vp_bp.route("/api/videoprotection/comptes")
+@_acces("lecture")
+def comptes():
+    """Point 4 : passage du dossier des cameras (vues actives) au tri, lignes
+    2025 sans correspondance (decision a saisir), lignes 2025 en double."""
+    d = S.db()
+    vues = S.lire_vues(d)
+    rapp = list(d["vp_rapprochement"].find({}))
+    lignes = {ln["id"]: ln for ln in S.lignes_2025(d)}
+    nom_vue = {v["cle"]: "%s / %s (canal %s)" % (v["appareil"], v["nom"], v["canal"]) for v in vues}
+    app_nom = {v["camera_id"]: v["appareil"] for v in vues}
+    sans = []
+    for r in sorted(rapp, key=lambda r: r.get("ligne") or 0):
+        if r.get("ligne") is None or (r.get("vue_cle") and r.get("decision") != "rejete"):
+            continue
+        ln = lignes.get(r["ligne"]) or {}
+        sans.append({"id": r["_id"], "ligne": r["ligne"], "nom_2025": ln.get("nom", ""), "type_2025": ln.get("type", ""),
+                     "commentaire": ln.get("commentaire", ""), "anomalie": ln.get("anomalie", ""),
+                     "rejete": r.get("decision") == "rejete", "sort": r.get("sort_2025"),
+                     "sort_note": r.get("sort_note", ""), "sort_par": r.get("sort_par", "")})
+    meme_vue, meme_app = M.doublons_2025(rapp, vues)
+    dbl = lambda ids: [{"ligne": i, "nom_2025": (lignes.get(i) or {}).get("nom", "")} for i in ids]
+    return jsonify({
+        "explication": M.explication_comptes(vues),
+        "sans_correspondance": sans,
+        "meme_vue": [{"vue": nom_vue.get(k, k), "lignes": dbl(ids)} for k, ids in meme_vue.items()],
+        "meme_appareil": [{"appareil": app_nom.get(k, k), "lignes": dbl(ids)} for k, ids in meme_app.items()],
+        "sorts": M.SORTS_2025,
+    })
+
+
+@vp_bp.route("/api/videoprotection/rapprochement/<rid>/sort", methods=["POST"])
+@_acces("saisie")
+def rapprochement_sort(rid):
+    """Decision sur une ligne 2025 sans correspondance : retiree, renommee,
+    deplacee, jamais posee (ou vide pour annuler)."""
+    d = S.db()
+    r = d["vp_rapprochement"].find_one({"_id": rid})
+    b = request.get_json(silent=True) or {}
+    sort = b.get("sort") or None
+    if not r or r.get("ligne") is None or (sort is not None and sort not in M.SORTS_2025):
+        return jsonify({"error": "Requete invalide"}), 400
+    maj = {"sort_2025": sort, "sort_note": str(b.get("note") or "")[:300], "sort_par": _qui(), "sort_le": S.maintenant()}
+    d["vp_rapprochement"].update_one({"_id": rid}, {"$set": maj})
+    S.audit(d, _qui(), "sort_2025", cible=rid, avant=r.get("sort_2025"), apres=sort)
+    return jsonify({"ok": True})
+
+
 # ---------------------------------------------------------------- tri (actions groupees)
 def _valeur(champ, brut):
-    if champ == "en_service":
+    if champ in M.CHAMPS_BOOL:
         if brut in (True, "true", "oui", 1):
             return True
         if brut in (False, "false", "non", 0):
@@ -165,6 +238,10 @@ def _valeur(champ, brut):
 @vp_bp.route("/api/videoprotection/vues/lot", methods=["POST"])
 @_acces("saisie")
 def vues_lot():
+    """Actions groupees. Un regime "ouvert au public" deduit du site (faible,
+    "a confirmer") ne se valide en lot (plus d'une vue) QUE si la selection
+    est filtree par site (`site`) et entierement dans ce site ; sinon ces
+    regimes sont ignores et comptes dans la reponse."""
     d = S.db()
     b = request.get_json(silent=True) or {}
     uuids = [str(u) for u in (b.get("uuids") or [])][:MAX_LOT]
@@ -173,7 +250,7 @@ def vues_lot():
         return jsonify({"error": "Requete invalide"}), 400
     fiches = list(d["vp_cameras"].find({"_id": {"$in": uuids}, "piste": {"$ne": True}}))
     fiches += list(d["vp_cameras"].find({"_id": {"$in": uuids}, "piste": True, "exclusion.inclure": True}))
-    quand, qui, n = S.maintenant(), _qui(), 0
+    quand, qui, n, ignores = S.maintenant(), _qui(), 0, 0
     valeur = None
     if action == "definir":
         if len(champs) != 1:
@@ -181,23 +258,32 @@ def vues_lot():
         valeur = _valeur(champs[0], b.get("valeur"))
         if valeur is None:
             return jsonify({"error": "Valeur invalide"}), 400
+    site_ok = False
+    if action == "valider" and "regime" in champs and len(fiches) > 1:
+        site = str(b.get("site") or "").strip()
+        sites = {v["cle"]: (v["site"] or "(sans site)") for v in S.lire_vues(d)}
+        site_ok = bool(site) and all(sites.get(f["cle"]) == site for f in fiches)
     for f in fiches:
         ch = dict(f.get("champs") or {})
         for c in champs:
             if action == "definir":
-                ch[c] = {"v": valeur, "etat": "valide", "src": "Saisie", "by": qui, "at": quand}
+                ch[c] = {"v": valeur, "etat": "valide", "src": "Saisie", "origine": "saisie", "by": qui, "at": quand}
             elif action == "valider" and ch.get(c) and ch[c].get("etat") == "propose":
+                if c == "regime" and ch[c].get("faible") and len(fiches) > 1 and not site_ok:
+                    ignores += 1
+                    continue
                 ch[c] = dict(ch[c], etat="valide", by=qui, at=quand)
             elif action == "effacer":
                 ch.pop(c, None)
         if ch != (f.get("champs") or {}):
             d["vp_cameras"].update_one({"_id": f["_id"]}, {"$set": {"champs": ch}})
             n += 1
-    S.audit(d, qui, "vues_lot", detail={"action": action, "champs": champs, "valeur": valeur,
-                                        "demandees": len(uuids), "modifiees": n, "uuids": uuids})
+    S.audit(d, qui, "vues_lot", detail={"action": action, "champs": champs, "valeur": valeur, "site": b.get("site"),
+                                        "demandees": len(uuids), "modifiees": n, "regimes_ignores": ignores,
+                                        "uuids": uuids})
     if action == "effacer":
         S.synchroniser(d, qui)  # la proposition revient
-    return jsonify({"ok": True, "modifiees": n})
+    return jsonify({"ok": True, "modifiees": n, "regimes_ignores": ignores})
 
 
 # ---------------------------------------------------------------- piste

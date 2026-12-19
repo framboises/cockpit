@@ -196,5 +196,7 @@ def import_rapprochement(d, chemin, qui):
         d["vp_rapprochement"].update_one({"_id": doc["_id"]}, {"$setOnInsert": doc}, upsert=True)
         n_auto += 1 if p else 0
     rapport.append("autres lignes 2025 : %d, dont %d avec proposition automatique" % (len(reste), n_auto))
+    # 5. Commentaires 2025 reportes par le rapprochement (voie publique, epreuves)
+    S.synchroniser(d, qui)
     S.audit(d, qui, "import_rapprochement", detail={"fichier_sha256": sha_fichier, "rapport": rapport})
     return rapport

@@ -111,11 +111,13 @@ def synchroniser(d, qui="Synchronisation"):
     supprimer. -> (vues Cockpit, fiches vp par cle)"""
     vues = lire_vues(d)
     fiches = {f["cle"]: f for f in d["vp_cameras"].find({})}
+    faits = M.faits_inventaire([v for v in vues if not v["piste"]], list(d["vp_rapprochement"].find({})),
+                               lignes_2025(d))
     quand, ops, presentes = maintenant(), [], set()
     for v in vues:
         presentes.add(v["cle"])
         f = fiches.get(v["cle"])
-        props = {} if v["piste"] else M.propositions(v)
+        props = {} if v["piste"] else M.propositions(v, faits.get(v["cle"], ()))
         if f is None:
             champs, _ = M.fusionner({}, props, quand)
             doc = {"_id": str(uuid.uuid4()), "cle": v["cle"], "camera_id": v["camera_id"], "canal": v["canal"],
@@ -155,6 +157,15 @@ def vues_du_dossier(vues, fiches):
             continue
         out.append(v)
     return out
+
+
+def snapshot_2025(d):
+    """Reference importee de l'inventaire 2025 (la premiere, figee)."""
+    return d["vp_snapshots"].find_one({"contenu.source_sha256": {"$exists": True}}, sort=[("cree_le", 1)])
+
+
+def lignes_2025(d):
+    return ((snapshot_2025(d) or {}).get("contenu") or {}).get("lignes") or []
 
 
 # ---------------------------------------------------------------- snapshots

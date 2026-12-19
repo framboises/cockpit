@@ -48,6 +48,7 @@
       <button class="vp-tab" data-tab="rapp" type="button">Rapprochement 2025</button>
       <button class="vp-tab" data-tab="synth" type="button">Synthese</button>
       <button class="vp-tab" data-tab="angles" type="button">Angles a dessiner</button>
+      <button class="vp-tab" data-tab="comptes" type="button">Comptes</button>
       <button class="vp-tab" data-tab="piste" type="button">Cameras de piste</button>
       <button class="vp-tab" data-tab="ref" type="button">Reference et campagne</button>
     </nav>
@@ -55,15 +56,20 @@
     <main class="vp-main">
       {# ---------------- Tri des vues ---------------- #}
       <section class="vp-pane" id="vp-pane-tri">
-        <p class="vp-hint">Une ligne = une vue (canal). Les valeurs <span class="vp-badge is-prop">proposees</span> viennent de Cockpit ou des noms : elles ne comptent qu'une fois <span class="vp-badge is-val">validees</span>. Rien n'est envoye aux cameras.</p>
+        <p class="vp-hint">Une ligne = une vue (canal). Les valeurs <span class="vp-badge is-prop">proposees</span> (origine : inventaire 2025, nom, site ou Cockpit) ne comptent qu'une fois <span class="vp-badge is-val">validees</span>. <span class="vp-badge is-weak">a confirmer</span> : regime deduit du seul site, validable en lot uniquement apres un filtre par site. Rien n'est envoye aux cameras.</p>
         <div class="vp-filters" id="vp-filters">
           <label class="vp-search"><span class="material-symbols-outlined">search</span><input type="search" id="vp-q" placeholder="Nom, appareil, ID 2025..."></label>
           <select id="vp-f-site"><option value="">Tous les sites</option></select>
           <select id="vp-f-type"><option value="">PTZ et fixes</option><option value="ptz">PTZ</option><option value="fixe">Fixes</option><option value="4g">4G</option><option value="hors">Hors SeeTec</option></select>
+          <select id="vp-f-perimetre" data-champ="perimetre"></select>
           <select id="vp-f-en_service" data-champ="en_service"></select>
           <select id="vp-f-regime" data-champ="regime"></select>
+          <select id="vp-f-voie_publique_champ" data-champ="voie_publique_champ"></select>
           <select id="vp-f-entite" data-champ="entite"></select>
           <select id="vp-f-permanence" data-champ="permanence"></select>
+          <select id="vp-f-enregistrement" data-champ="enregistrement"></select>
+          <select id="vp-f-origine"><option value="">Origine : toutes</option></select>
+          <select id="vp-f-alerte"><option value="">Noms : tous</option><option value="oui">Nom evoquant un lieu non public</option></select>
           <select id="vp-f-presence"><option value="">Inventaire 2025 : tout</option><option value="validee">Rapprochement valide</option><option value="proposee">Rapprochement propose</option><option value="aucune">Sans correspondance proposee</option></select>
           <select id="vp-f-angle"><option value="">Angle : tout</option><option value="oui">Angle dessine</option><option value="non">Sans angle</option></select>
           <button class="vp-btn vp-btn-ghost" id="vp-f-reset" type="button">Effacer</button>
@@ -72,7 +78,7 @@
           <table class="vp-table" id="vp-table-tri">
             <thead><tr>
               <th class="vp-col-chk"><input type="checkbox" id="vp-chk-all" title="Tout selectionner (lignes affichees)"></th>
-              <th>Vue</th><th>Site</th><th>Type</th><th>En service</th><th>Regime</th><th>Entite</th><th>Permanence</th><th>2025</th><th>Angle</th>
+              <th>Vue</th><th>Site</th><th>Type</th><th>Perimetre</th><th>En service</th><th>Regime</th><th>Voie publique dans le champ</th><th>Entite</th><th>Permanence</th><th>Enregistrement</th><th>2025</th><th>Angle</th>
             </tr></thead>
             <tbody></tbody>
           </table>
@@ -83,10 +89,7 @@
           <button class="vp-btn vp-btn-primary" type="button" id="vp-act-valider" title="Valide les propositions des lignes selectionnees (tous les champs)">
             <span class="material-symbols-outlined">done_all</span>Valider les propositions</button>
           <span class="vp-sep"></span>
-          <select id="vp-act-champ">
-            <option value="en_service">En service</option><option value="regime">Regime</option>
-            <option value="entite">Entite</option><option value="permanence">Permanence</option>
-          </select>
+          <select id="vp-act-champ"></select>
           <select id="vp-act-valeur"></select>
           <button class="vp-btn" type="button" id="vp-act-definir">Appliquer</button>
           <button class="vp-btn vp-btn-ghost" type="button" id="vp-act-effacer" title="Retire la valeur du champ choisi : la proposition revient">Revenir a la proposition</button>
@@ -117,7 +120,7 @@
         <div class="vp-warn"><span class="material-symbols-outlined">info</span>
           Une vue « sans correspondance proposee » n'est PAS une vue non declaree : le rapprochement n'est qu'une proposition et la liste reellement instruite en 2025 n'est pas confirmee par la prefecture.</div>
         <div class="vp-table-wrap"><table class="vp-table vp-table-synth" id="vp-table-synth">
-          <thead><tr><th>Site</th><th>Type</th><th>Cockpit</th><th>Inventaire 2025</th><th class="num">Vues</th><th class="num">Appareils</th></tr></thead>
+          <thead><tr><th>Perimetre</th><th>Site</th><th>Type</th><th>Cockpit</th><th>Inventaire 2025</th><th class="num">Vues</th><th class="num">Appareils</th></tr></thead>
           <tbody></tbody><tfoot></tfoot>
         </table></div>
         <p class="vp-hint">Un appareil multi-capteurs compte dans chaque ligne ou il a une vue : le total des appareils est calcule a part.</p>
@@ -125,12 +128,28 @@
 
       {# ---------------- Angles a dessiner (point 7) ---------------- #}
       <section class="vp-pane" id="vp-pane-angles" hidden>
-        <p class="vp-hint">Vues sans angle de vue, dans l'ordre de traitement : voie publique d'abord, puis les nouvelles (absentes de l'inventaire 2025). Les angles se dessinent dans la page Cameras (mode Angles de vue ou Configurateur).</p>
+        <p class="vp-hint">Vues du perimetre circuit sans angle de vue, dans l'ordre de traitement : voie publique dans le champ d'abord (masquee ou a verifier comprises), puis les nouvelles (absentes de l'inventaire 2025), puis le reste. Les angles se dessinent dans la page Cameras (mode Angles de vue ou Configurateur).</p>
         <div class="vp-chips" id="vp-angles-chips"></div>
         <div class="vp-table-wrap"><table class="vp-table" id="vp-table-angles">
           <thead><tr><th>#</th><th>Priorite</th><th>Vue</th><th>Site</th><th>Type</th><th>Regime</th></tr></thead>
           <tbody></tbody>
         </table></div>
+      </section>
+
+      {# ---------------- Comptes ---------------- #}
+      <section class="vp-pane" id="vp-pane-comptes" hidden>
+        <h3 class="vp-h3">Du dossier des cameras au tri du module</h3>
+        <p class="vp-hint" id="vp-c-expl"></p>
+        <div class="vp-table-wrap vp-short"><table class="vp-table" id="vp-table-ecarts">
+          <thead><tr><th>#</th><th>Vue</th><th>Site</th><th>Motif</th></tr></thead><tbody></tbody>
+        </table></div>
+        <h3 class="vp-h3">Lignes 2025 sans correspondance</h3>
+        <p class="vp-hint">Lignes de l'inventaire 2025 sans vue proposee (ou dont la proposition a ete rejetee). Decision a saisir ; une ligne renommee se relie plutot dans l'onglet Rapprochement.</p>
+        <div class="vp-table-wrap vp-short"><table class="vp-table" id="vp-table-sans">
+          <thead><tr><th>ID 2025</th><th>Nom 2025</th><th>Type</th><th>Commentaire 2025</th><th>Decision</th></tr></thead><tbody></tbody>
+        </table></div>
+        <h3 class="vp-h3">Lignes 2025 qui pointent vers la meme vue</h3>
+        <div id="vp-c-doublons"></div>
       </section>
 
       {# ---------------- Piste (point 6) ---------------- #}
