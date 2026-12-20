@@ -682,6 +682,37 @@ journal `logs/cameras_health-AAAAMMJJ.log`, `--dry-run`.
   Mode `banner` conseille.
 - Tests : `tests/test_cameras_health.py`.
 
+## Programmation des alertes du nouveau musee
+
+`scripts/cameras_programmer_musee.py` (simulation par defaut, `--apply`,
+`--ip`, `--nuit HH:MM-HH:MM`, `--restaurer <ip>`). Site "Musee M24" hors
+"Old musee" / "TimeLapse", Hikvision. Choix lu sur la camera :
+- intrusion (`/ISAPI/Smart/FieldDetection/<n>` en 200 : iDS-2CD7146G2, canal
+  fixe de EXT 20) : cible humain, zone 1 = image entiere, planning camera
+  24 h/24, planning REEL dans Cockpit : groupe de detection "Musee", cree EN
+  PAUSE. Cote Cockpit AVANT la camera (chemin `/musee-<nom>`, usage
+  fielddetection, groupe) : un chemin inconnu du recepteur = canal arme.
+- mouvement (bi-spectres HM-TD : `isSupportFieldDetection` false ; canal
+  thermique = celui qui repond a `/ISAPI/Thermal/channels/<n>/fireDetection`,
+  le 2 sur tout le parc meme quand SeeTec nomme le 1 "Thermique") : grille
+  entiere, planning ECRIT SUR LA CAMERA (`--nuit`) car le recepteur
+  n'applique les groupes qu'aux intrusions.
+- Adresse d'envoi n. 1 -> `192.168.254.35:8000` (adresse des cameras en
+  service, 119 / 120 et 037), auth none. Les firmwares recents envoient un
+  `heartBeat` impossible a couper (5 a 60 s) : 60 s. Le recepteur ne le
+  stocke pas en alerte : `hik_heartbeats` {_id: chemin, last_at} seulement,
+  repris par `cameras_health.py` (`hb_last_at`) ; l'alerte camera_offline
+  signale son ABSENCE (`heartbeat_silence_min`, 5 par defaut) : "CAMERA
+  MUETTE" si la camera repond au TCP, une seule "RECEPTEUR CAMERAS MUET" si
+  plus aucune camera en ligne n'en envoie. Thermiques HM-TD et EXT 20 : pas
+  de heartBeat, seulement l'alerte hors ligne.
+- Programme le 20/12/2026 : 31 canaux en intrusion (groupe "Musee", en
+  pause), 38 thermiques en mouvement 22:00-08:00. C07 (DS-2TD1228T) ignoree :
+  aucun canal ne repond a `/ISAPI/Thermal/.../fireDetection`.
+- Pieges verifies : le `<enabled>` d'une zone d'intrusion reste false a la
+  relecture (aussi sur la 120 qui alerte), seul l'interrupteur general compte.
+  Sauvegardes XML avant ecriture : `logs/cameras_programmation/<ip>/`.
+
 ## Import SeeTec
 
 `scripts/import_cameras_seetec.py <InstallationConfiguration.xlsx> [--apply]`
