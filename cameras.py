@@ -2815,9 +2815,36 @@ def _privacy_log(doc, set_to, ok, state=None, detail="", bulk=False, who=None):
     _db["cameras_privacy_log"].insert_one(entry)
 
 
-def _privacy_capture(doc, state):
+MASK_VARIANTS = {True: "masque", False: "sansmasque"}
+
+
+def _snapshot_variant_name(cam_id, channel, masked):
+    """Derniere capture AVEC masques ("<id>[_chN]_masque.jpg") ou SANS
+    ("..._sansmasque.jpg") d'un canal."""
+    return _snapshot_name(cam_id, channel).replace("_latest.jpg", "_%s.jpg" % MASK_VARIANTS[bool(masked)])
+
+
+def _keep_mask_variant(doc, no, masked):
+    """Garde la vignette qui vient d'etre prise comme derniere capture masquee
+    ou non masquee : appele SEULEMENT quand l'etat des masques vient d'etre
+    bascule et relu sur la camera (etat verifie). Aucun appel a la camera."""
+    cid = str(doc["_id"])
+    src = os.path.join(UPLOAD_DIR, _snapshot_name(cid, no))
+    dst = os.path.join(UPLOAD_DIR, _snapshot_variant_name(cid, no, masked))
+    try:
+        shutil.copy2(src, dst + ".tmp")
+        os.replace(dst + ".tmp", dst)
+    except OSError as e:
+        _drop(dst + ".tmp")
+        logger.warning("Capture %s non gardee pour %s canal %s : %s", MASK_VARIANTS[bool(masked)], doc.get("name"), no, e)
+
+
+def _privacy_capture(doc, state, masked=None):
     """Capture de controle des canaux masques apres une bascule (vignettes a
-    jour). Reserve l'appareil comme la capture manuelle. -> canaux captures."""
+    jour). Reserve l'appareil comme la capture manuelle. masked = etat des
+    masques VERIFIE apres la bascule (None si la relecture differe) : la
+    capture est aussi gardee comme derniere capture masquee / sans masque.
+    -> canaux captures."""
     nos = [c["no"] for c in state.get("channels") or []] or [1]
     active = set(_capture_channels(doc))
     nos = [n for n in nos if n in active] or nos[:1]
@@ -2829,6 +2856,8 @@ def _privacy_capture(doc, state):
         try:
             _capture_one(doc, no)
             done.append(no)
+            if masked is not None:
+                _keep_mask_variant(doc, no, masked)
         except Exception as e:
             camera_error(doc, e, "Capture apres bascule des masques")
         finally:
@@ -2859,7 +2888,7 @@ def _run_privacy_job(docs, set_to, who):
                 _privacy_log(doc, set_to, ok, state, bulk=True, who=who)
                 if ok:
                     res = "changed"
-                    _privacy_capture(doc, state)
+                    _privacy_capture(doc, state, masked=set_to)
                 else:
                     err = "etat relu different apres la bascule"
         except Exception as e:
@@ -2946,7 +2975,7 @@ def camera_privacy(cam_id):
                     doc.get("name"), doc.get("ip"), _who(), "ok" if ok else "etat relu different")
         state["ok"] = ok
         # Vignettes a jour : capture des canaux masques
-        state["captured"] = _privacy_capture(doc, state) if state["configured"] else []
+        state["captured"] = _privacy_capture(doc, state, masked=set_to if ok else None) if state["configured"] else []
     last = _db["cameras_privacy_log"].find_one({"camera_id": doc["_id"], "ok": True}, sort=[("at", -1)])
     if last:
         state["last"] = {"enabled": last["enabled"], "by": last.get("by", ""), "at": _iso(last.get("at"))}

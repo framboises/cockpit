@@ -316,16 +316,19 @@ BLEU = (0.075, 0.12, 0.25)
 
 
 def _styles():
+    """Charte du dossier des cameras (videoprotection/charte.py)."""
     from reportlab.lib.styles import ParagraphStyle
+    from . import charte as CH
+    CH.polices()
     return {
-        "h1": ParagraphStyle("h1", fontName="Helvetica-Bold", fontSize=16, leading=20, textColor=BLEU, spaceAfter=8),
-        "h2": ParagraphStyle("h2", fontName="Helvetica-Bold", fontSize=12, leading=15, textColor=BLEU, spaceBefore=8,
+        "h1": ParagraphStyle("h1", fontName=CH.BOLD, fontSize=18, leading=22, textColor=CH.NAVY, spaceAfter=8),
+        "h2": ParagraphStyle("h2", fontName=CH.TITRE, fontSize=12, leading=15, textColor=CH.BLUE, spaceBefore=9,
                              spaceAfter=4),
-        "p": ParagraphStyle("p", fontName="Helvetica", fontSize=9.5, leading=13, spaceAfter=5),
-        "c": ParagraphStyle("c", fontName="Helvetica", fontSize=8, leading=10),
-        "cb": ParagraphStyle("cb", fontName="Helvetica-Bold", fontSize=8, leading=10),
-        "note": ParagraphStyle("note", fontName="Helvetica-Oblique", fontSize=8, leading=10,
-                               textColor=(0.35, 0.35, 0.35)),
+        "p": ParagraphStyle("p", fontName=CH.REG, fontSize=9.5, leading=13.5, spaceAfter=5, textColor=CH.NAVY),
+        "c": ParagraphStyle("c", fontName=CH.REG, fontSize=8, leading=10, textColor=CH.NAVY),
+        "cb": ParagraphStyle("cb", fontName=CH.BOLD, fontSize=8, leading=10, textColor=CH.NAVY),
+        "cbw": ParagraphStyle("cbw", fontName=CH.BOLD, fontSize=8, leading=10, textColor=CH.WHITE),
+        "note": ParagraphStyle("note", fontName=CH.ITAL, fontSize=8, leading=10.5, textColor=CH.MUTED),
     }
 
 
@@ -347,20 +350,17 @@ def _doc(sortie, titre, projet, entete):
     W, H = A4
     _CTX.sigles = set()          # premiere mention des sigles : par document
 
+    from . import charte as CH
+    CH.polices()
+
     def page(c, doc):
         c.saveState()
-        c.setFont("Helvetica", 7)
-        c.setFillColorRGB(0.35, 0.35, 0.35)
-        c.drawString(40, 22, "%s - %s" % (entete, titre))
+        CH.entete(c, W, H, titre, entete)
+        CH.pied(c, W, "%s - %s" % (entete, titre))
         if projet:
-            c.setFillColorRGB(0.85, 0.1, 0.1)
-            c.setFillAlpha(0.12)
-            c.setFont("Helvetica-Bold", 110)
-            c.translate(W / 2, H / 2)
-            c.rotate(40)
-            c.drawCentredString(0, -40, "PROJET")
+            CH.filigrane(c, W, H)
         c.restoreState()
-    doc = SimpleDocTemplate(sortie, pagesize=A4, leftMargin=40, rightMargin=40, topMargin=40, bottomMargin=40,
+    doc = SimpleDocTemplate(sortie, pagesize=A4, leftMargin=40, rightMargin=40, topMargin=80, bottomMargin=50,
                             title=titre, author="Cockpit, module videoprotection")
     return doc, page
 
@@ -368,14 +368,89 @@ def _doc(sortie, titre, projet, entete):
 def _table(rows, largeurs, st, entete=True):
     from reportlab.lib import colors
     from reportlab.platypus import Paragraph, Table, TableStyle
-    data = [[Paragraph(_h(x), st["cb"] if (entete and i == 0) else st["c"]) for x in r] for i, r in enumerate(rows)]
+    from . import charte as CH
+    data = [[Paragraph(_h(x), st["cbw"] if (entete and i == 0) else st["c"]) for x in r] for i, r in enumerate(rows)]
     t = Table(data, colWidths=largeurs, repeatRows=1 if entete else 0)
-    style = [("GRID", (0, 0), (-1, -1), 0.4, colors.Color(0.7, 0.7, 0.7)), ("VALIGN", (0, 0), (-1, -1), "TOP"),
-             ("LEFTPADDING", (0, 0), (-1, -1), 3), ("RIGHTPADDING", (0, 0), (-1, -1), 3)]
+    # Charte : en-tete bleu marine, lignes alternees, filets fins
+    style = [("LINEBELOW", (0, 0), (-1, -1), 0.3, colors.Color(*CH.LINE)), ("VALIGN", (0, 0), (-1, -1), "TOP"),
+             ("LEFTPADDING", (0, 0), (-1, -1), 4), ("RIGHTPADDING", (0, 0), (-1, -1), 4),
+             ("TOPPADDING", (0, 0), (-1, -1), 3), ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
+             ("ROWBACKGROUNDS", (0, 1 if entete else 0), (-1, -1), [colors.Color(*CH.GREY_ROW), colors.white])]
     if entete:
-        style.append(("BACKGROUND", (0, 0), (-1, 0), colors.Color(0.9, 0.92, 0.96)))
+        style.append(("BACKGROUND", (0, 0), (-1, 0), colors.Color(*CH.NAVY)))
     t.setStyle(TableStyle(style))
     return t
+
+
+# Memes numeros que le bordereau ("Partie n")
+PARTIES = [("", "Bordereau des pièces"), ("1", "Cerfa 13806*04"), ("2", "Rapport de présentation"),
+           ("3", "Plans : masse, zones couvertes, détail par secteur"), ("4", "Changements depuis l'arrêté de référence"),
+           ("5", "Fiches des caméras et planches des vues"), ("6", "Affiche et procédure du droit d'accès"),
+           ("7", "Attestations"), ("8", "Annexes")]
+
+
+def rendre_couverture(src, sortie, projet):
+    """Couverture du dossier complet, charte du dossier des cameras."""
+    from reportlab.lib.pagesizes import A4
+    from reportlab.lib.utils import simpleSplit
+    from reportlab.pdfgen import canvas
+    from . import charte as CH
+    CH.polices()
+    W, H = A4
+    c = canvas.Canvas(sortie, pagesize=A4)
+    c.setTitle("Dossier de vidéoprotection")
+    c.setAuthor("Cockpit, module videoprotection")
+    p = c.beginPath()
+    p.moveTo(0, 0)
+    p.lineTo(0, H)
+    p.lineTo(W * 0.62, H)
+    p.lineTo(W * 0.18, 0)
+    p.close()
+    c.setFillColorRGB(*CH.GREY_BG)
+    c.drawPath(p, stroke=0, fill=1)
+    c.drawImage(CH._logo(), 56, H - 230, 150, 150, mask="auto")
+    y = H - 320
+    c.setFillColorRGB(*CH.NAVY)
+    for ln in simpleSplit("DEMANDE D'AUTORISATION D'UN SYSTÈME DE VIDÉOPROTECTION", CH.BOLD, 26, W - 112):
+        c.setFont(CH.BOLD, 26)
+        c.drawString(56, y, ln)
+        y -= 30
+    y -= 4
+    c.setFillColorRGB(*CH.BLUE)
+    c.setFont(CH.TITRE, 14)
+    c.drawString(56, y, "%s – Circuit des 24 Heures" % (src["campagne"].get("nom") or "Dossier"))
+    y -= 24
+    aut = src["autorisation"]
+    c.setFillColorRGB(*CH.NAVY)
+    c.setFont(CH.REG, 10)
+    c.drawString(56, y, "Arrêté de référence : %s" % (aut.get("numero") or "à compléter"))
+    y -= 14
+    c.drawString(56, y, "Code de la sécurité intérieure, articles L. 251-1 et suivants, R. 252-3")
+    y -= 40
+    c.setFont(CH.BOLD, 11)
+    c.drawString(56, y, "SOMMAIRE")
+    y -= 24
+    for num, t in PARTIES:
+        c.setFillColorRGB(*CH.NAVY)
+        c.circle(62, y + 3.5, 6.5, stroke=0, fill=1)
+        c.setFillColorRGB(1, 1, 1)
+        c.setFont(CH.BOLD, 7)
+        c.drawCentredString(62, y + 1.2, num or "-")
+        c.setStrokeColorRGB(0x1F / 255, 0x9E / 255, 0x89 / 255)
+        c.setLineWidth(0.8)
+        c.line(70, y + 3.5, 92, y + 3.5)
+        c.setFillColorRGB(*CH.NAVY)
+        c.setFont(CH.REG, 10)
+        c.drawString(100, y, t)
+        y -= 21
+    c.setFillColorRGB(*CH.MUTED)
+    c.setFont(CH.REG, 7)
+    c.drawString(56, 40, "Produit par Cockpit, module vidéoprotection, le %s%s" % (
+        datetime.now().strftime("%d/%m/%Y"), " - PROJET : dossier non déposé, à relire" if projet else ""))
+    CH.bandeau(c, W)
+    if projet:
+        CH.filigrane(c, W, H)
+    c.save()
 
 
 def rendre_bordereau(src, lignes, sortie, projet, entete):
@@ -394,7 +469,7 @@ def rendre_bordereau(src, lignes, sortie, projet, entete):
                    [60, 190, 55, 70, 140], st),
             Spacer(1, 8),
             Paragraph("Parties du dossier : 1 Cerfa ; 2 Rapport de présentation ; 3 Plans ; 4 Changements depuis "
-                      "l'arrêté de référence ; 5 Fiches des caméras ; 6 Affiche et droit d'accès ; 7 Attestations ; "
+                      "l'arrêté de référence ; 5 Fiches des caméras et planches des vues ; 6 Affiche et droit d'accès ; 7 Attestations ; "
                       "8 Annexes.", st["p"])]
     doc.build(els, onFirstPage=page, onLaterPages=page)
 
@@ -687,8 +762,13 @@ def _controle_pdf(chemin, type_doc, pages=None):
 
 # ================================================================ dossier complet
 ETAPES = ["Source et controles", "Bordereau", "Cerfa", "Rapport de presentation", "Plan de masse",
-          "Plan des zones", "Plans de secteur", "Fiches des cameras", "Affiche et droit d'acces", "Attestations",
-          "Annexes", "Assemblage et controle"]
+          "Plan des zones", "Plans de secteur", "Fiches des cameras", "Planches des vues", "Affiche et droit d'acces",
+          "Attestations", "Annexes", "Assemblage et controle"]
+
+
+def _pistes(d):
+    """Cles des vues de piste : jamais de capture dans une piece du dossier."""
+    return {f.get("cle") for f in d["vp_cameras"].find({"piste": True})}
 
 
 def assembler(d, root, camp, qui, progression=lambda i, msg: None):
@@ -717,6 +797,8 @@ def assembler(d, root, camp, qui, progression=lambda i, msg: None):
         return os.path.join(tmp, nom + ".pdf")
     try:
         progression(1, ETAPES[1])
+        rendre_couverture(src, f("00_couverture"), projet)
+        morceaux.append((f("00_couverture"), "texte"))
         rendre_bordereau(src, bordereau(src, cams), f("01_bordereau"), projet, ent)
         morceaux.append((f("01_bordereau"), "texte"))
         progression(2, ETAPES[2])
@@ -735,10 +817,16 @@ def assembler(d, root, camp, qui, progression=lambda i, msg: None):
         rendre_fiches(src, fiches_a_produire(src, cams), sect_de, f("07_fiches"), projet, ent)
         morceaux.append((f("07_fiches"), "texte"))
         progression(8, ETAPES[8])
+        from . import planches as PL
+        its = PL.items(cams, sect_de, os.path.join(root, "uploads", "camera_snapshots"), _pistes(d))
+        PL.rendre(its, f("07b_planches"), "Planches des vues des caméras",
+                  "%s – %s" % (src["campagne"].get("nom") or "Dossier", "Circuit des 24 Heures"), projet)
+        morceaux.append((f("07b_planches"), "texte"))
+        progression(9, ETAPES[9])
         for cle in ("affiche", "droit_acces"):
             generer(cle, src, rep_fonds, f("08_" + cle), projet)
             morceaux.append((f("08_" + cle), "texte"))
-        progression(9, ETAPES[9])
+        progression(10, ETAPES[10])
         for p in src["pieces"]:
             if p.get("rubrique") != "installateur" or p.get("etat") == "retiree":
                 continue
@@ -760,10 +848,10 @@ def assembler(d, root, camp, qui, progression=lambda i, msg: None):
                     pg.insert_image(pg.rect, stream=brut, keep_proportion=True)
                     img_doc.save(cible)
             morceaux.append((cible, "piece"))
-        progression(10, ETAPES[10])
+        progression(11, ETAPES[11])
         rendre_annexes(src, f("10_annexes"), projet, ent)
         morceaux.append((f("10_annexes"), "texte"))
-        progression(11, ETAPES[11])
+        progression(12, ETAPES[12])
         # Controle de confidentialite de chaque partie produite par le module
         for chemin, typ in morceaux:
             if typ in ("texte", "cerfa"):
@@ -775,9 +863,11 @@ def assembler(d, root, camp, qui, progression=lambda i, msg: None):
                     out.insert_pdf(part)
             n = len(out)
             for i, pg in enumerate(out):
-                pg.insert_text((pg.rect.width - 150, pg.rect.height - 12),
+                # Planches (paysage) : bandeau bleu marine en bas a droite, numero en blanc
+                paysage = pg.rect.width > pg.rect.height
+                pg.insert_text((pg.rect.width - 150, pg.rect.height - (4 if paysage else 12)),
                                "%sPage %d / %d" % ("PROJET - " if projet else "", i + 1, n), fontsize=7,
-                               color=(0.8, 0.1, 0.1) if projet else (0.3, 0.3, 0.3))
+                               color=(1, 1, 1) if paysage else (0.8, 0.1, 0.1) if projet else (0.3, 0.3, 0.3))
             out.set_metadata({"title": "Dossier de videoprotection - %s" % (src["campagne"].get("nom") or ""),
                               "author": "Cockpit, module videoprotection", "creationDate": "", "modDate": ""})
             out.save(final, garbage=3, deflate=True)
