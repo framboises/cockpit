@@ -29,15 +29,16 @@ from cameras_dossier import (BLUE, GREY_BG, LINE, MARGIN, MONTHS, MUTED, NAVY, O
                              WHITE, Doc, _logo, _poly, cardinal, cone_points, dest_point, dms, fit_view, lambert93,
                              scale_label)
 
+from . import charte as CH
 from . import modele as M
 
 MICRO = (468, 250)
 MACRO = (276, 150)
 SHOT = (228, 128)          # deux captures cote a cote sous la vue micro (16/9)
-PX = 2.0                   # pixels de fond de carte par point PDF (comme le dossier des cameras)
+PX = 1.6                   # pixels de fond de carte par point PDF (environ 115 dpi)
 INDEX_LIGNES = 22          # lignes de l'index par planche (un nom long passe sur deux lignes)
-SHOT_MAX_PX = (800, 450)
-QUALITE = {"shot": 66, "map": 62}
+SHOT_MAX_PX = (560, 315)   # capture posee sur 228 x 128 pt : environ 175 dpi
+QUALITE = {"shot": 60, "map": 55}
 GRIS = (0x94 / 255, 0xA3 / 255, 0xB8 / 255)
 
 CATEGORIES = {"voie_publique": "Voie publique", "exterieure": "Extérieure", "interieure": "Intérieure",
@@ -366,7 +367,9 @@ def page_vue(d, it, voisins):
 
         def macro(proj, k):
             for v in proches:
-                _pastille(d, proj, v["lat"], v["lng"])
+                px, py = vM.px(v["lat"], v["lng"])      # seulement dans le cadre (poids du PDF)
+                if -10 <= px <= vM.w + 10 and -10 <= py <= vM.h + 10:
+                    _pastille(d, proj, v["lat"], v["lng"])
             x, y = proj(it["lat"], it["lng"])
             d.c.setStrokeColorRGB(*RED)
             d.c.setLineWidth(1.4)
@@ -458,7 +461,7 @@ def page_vue(d, it, voisins):
 
 def rendre(its, sortie, titre, sous_titre, projet):
     """Planches des vues dans sortie (PDF A4 paysage). -> {pages}"""
-    CD._register_fonts()
+    CH.polices()
     now = datetime.now()
     n_index = max(1, math.ceil(len(its) / INDEX_LIGNES))
     o = {"title": titre[:90], "subtitle": sous_titre[:120], "indice": "A", "phase": "Dossier",

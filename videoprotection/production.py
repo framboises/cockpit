@@ -870,7 +870,8 @@ def assembler(d, root, camp, qui, progression=lambda i, msg: None):
                                color=(1, 1, 1) if paysage else (0.8, 0.1, 0.1) if projet else (0.3, 0.3, 0.3))
             out.set_metadata({"title": "Dossier de videoprotection - %s" % (src["campagne"].get("nom") or ""),
                               "author": "Cockpit, module videoprotection", "creationDate": "", "modDate": ""})
-            out.save(final, garbage=3, deflate=True)
+            # garbage=4 : un flux identique (logo, fond de plan repris d'un plan a l'autre) n'est garde qu'une fois
+            out.save(final, garbage=4, deflate=True)
         with open(final, "rb") as s:
             contenu = s.read()
         nom = nom_document("dossier", src, projet)

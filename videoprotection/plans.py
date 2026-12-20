@@ -28,6 +28,8 @@ URL_COUCHE = ("https://data.geopf.fr/wmts?SERVICE=WMTS&VERSION=1.0.0&REQUEST=Get
               "&LAYER=GEOGRAPHICALGRIDSYSTEMS.PLANIGNV2&STYLE=normal&TILEMATRIXSET=PM&FORMAT=image/png"
               "&TILEMATRIX={z}&TILEROW={y}&TILECOL={x}")
 ZOOMS = {"masse": 14, "zones": 15, "secteur": 16}
+PLAN_PX = 1.8              # pixels de fond par point PDF, au plus (A3 : environ 130 dpi)
+PLAN_QUALITE = 72          # JPEG du fond de plan
 TYPES_PLAN = {"masse": "Plan de masse", "secteurs": "Detail par secteur", "zones": "Zones couvertes"}
 
 
@@ -339,7 +341,6 @@ class Carte:
 
 
 def _fond_carte(c, carte, rep):
-    from reportlab.lib.utils import ImageReader
     img, (ox, oy), trouves, attendu = fond(carte.bbox_vue(), carte.z, rep)
     if img is None:
         c.setFillColorRGB(0.97, 0.97, 0.96)
@@ -349,7 +350,9 @@ def _fond_carte(c, carte, rep):
     l, t = carte.ax - ox, carte.ay - oy
     r, b = carte.bx - ox, carte.by - oy
     img = img.crop((int(l), int(t), int(math.ceil(r)), int(math.ceil(b))))
-    c.drawImage(ImageReader(img), carte.cx, carte.cy, carte.cw, carte.ch)
+    # JPEG, au plus PLAN_PX pixels par point (environ 130 dpi) : noms de rues lisibles
+    c.drawImage(CH.jpeg(img, PLAN_QUALITE, (int(carte.cw * PLAN_PX), int(carte.ch * PLAN_PX))),
+                carte.cx, carte.cy, carte.cw, carte.ch)
     c.setFillColorRGB(1, 1, 1)
     c.setFillAlpha(0.25)
     c.rect(carte.cx, carte.cy, carte.cw, carte.ch, stroke=0, fill=1)
