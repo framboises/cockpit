@@ -8,6 +8,7 @@ sans cache navigateur.
 import hashlib
 import io
 import os
+import re
 import tempfile
 import uuid
 
@@ -124,6 +125,117 @@ def secteur_maj(sid):
     d["vp_secteurs"].update_one({"_id": sid}, {"$set": maj})
     S.audit(d, _qui(), "secteur", cible=sid, avant={"nom": s["nom"], "etat": s["etat"]}, apres=maj)
     return jsonify({"ok": True})
+
+
+# ---------------------------------------------------------------- classement par secteur
+# Emplacement des vues a classer, secteur par secteur : cas douteux en tete
+# (aucune proposition, motif affiche), propositions "exterieure, a confirmer"
+# validables en lot dans le secteur. Vignette = DERNIERE capture deja
+# enregistree par Cockpit (uploads/camera_snapshots) : aucune camera n'est
+# contactee, jamais une camera de piste.
+SANS_SECTEUR = "_sans"
+_ID_CAM = re.compile(r"^[0-9a-f]{24}$")
+
+
+def _fichier_capture(cle):
+    cid, _, canal = str(cle).partition(":")
+    if not _ID_CAM.match(cid) or not canal.isdigit():
+        return None
+    n = int(canal)
+    nom = "%s_ch%d_latest.jpg" % (cid, n) if n != 1 else "%s_latest.jpg" % cid
+    chemin = os.path.join(current_app.root_path, "uploads", "camera_snapshots", nom)
+    return chemin if os.path.isfile(chemin) else None
+
+
+def _a_classer(d):
+    """-> (secteurs, {sid: [vue a classer]}) : perimetre circuit, pas hors
+    service, ni regime voie publique ni emplacement valide. Jamais de piste."""
+    vues, fiches = S.synchroniser(d, "Classement")
+    hors_piste = [v for v in vues if not v["piste"]]
+    faits = M.faits_inventaire(hors_piste, S.rapprochements_decores(d), S.lignes_2025(d))
+    secteurs = _secteurs(d)
+    sect_de = {cid: s["id"] for s in secteurs for cid in s["camera_ids"]}
+    out = {}
+    for v in hors_piste:
+        f = fiches.get(v["cle"]) or {}
+        ch = f.get("champs") or {}
+        if M.perimetre_de(ch) != "circuit" or (ch.get("en_service") or {}).get("v") is False:
+            continue
+        em = ch.get("emplacement") or {}
+        if (ch.get("regime") or {}).get("v") == "voie_publique" or em.get("etat") == "valide":
+            continue
+        prop = em if em.get("etat") == "propose" else None
+        doute = None if prop else M.indice_emplacement(v, faits.get(v["cle"], ()))[1]
+        vpc = ch.get("voie_publique_champ") or {}
+        out.setdefault(sect_de.get(v["camera_id"], SANS_SECTEUR), []).append({
+            "uuid": f.get("_id"), "nom": v["nom"], "appareil": v["appareil"], "canal": v["canal"],
+            "proposition": {"v": prop["v"], "lib": M.EMPLACEMENTS.get(prop["v"], prop["v"]), "src": prop.get("src", ""),
+                            "origine": prop.get("origine", "")} if prop else None,
+            "doute": doute,
+            "voie_publique_champ": {"v": vpc.get("v"), "lib": M.VOIE_CHAMP.get(vpc.get("v"), ""), "etat": vpc.get("etat"),
+                                    "src": vpc.get("src", "")} if vpc else None,
+            "capture": bool(_fichier_capture(v["cle"]))})
+    for liste in out.values():
+        liste.sort(key=lambda x: (x["proposition"] is not None, M.naturel(x["appareil"] + " " + x["nom"])))
+    return secteurs, out
+
+
+@vp_bp.route("/api/videoprotection/classement")
+@_acces("lecture")
+def classement():
+    d = S.db()
+    secteurs, par = _a_classer(d)
+    lignes = [{"id": s["id"], "nom": s["nom"], "etat": s["etat"]} for s in secteurs]
+    if par.get(SANS_SECTEUR):
+        lignes.append({"id": SANS_SECTEUR, "nom": "Sans secteur", "etat": ""})
+    for s in lignes:
+        vs = par.get(s["id"]) or []
+        s.update(vues=vs, doutes=sum(1 for v in vs if not v["proposition"]),
+                 propositions=sum(1 for v in vs if v["proposition"]))
+    return jsonify({"secteurs": lignes, "emplacements": M.EMPLACEMENTS})
+
+
+@vp_bp.route("/api/videoprotection/vues/<uuid_vue>/capture")
+@_acces("lecture")
+def vue_capture(uuid_vue):
+    """Derniere capture deja enregistree d'une vue du dossier, hors piste."""
+    d = S.db()
+    f = d["vp_cameras"].find_one({"_id": str(uuid_vue)}, {"cle": 1, "piste": 1})
+    chemin = _fichier_capture(f["cle"]) if f and not f.get("piste") else None
+    if not chemin:
+        return jsonify({"error": "Aucune capture enregistree"}), 404
+    r = send_file(chemin, mimetype="image/jpeg", max_age=0)
+    r.headers["Cache-Control"] = "no-store"
+    return r
+
+
+@vp_bp.route("/api/videoprotection/classement/valider", methods=["POST"])
+@_acces("saisie")
+def classement_valider():
+    """Valide en lot les propositions d'emplacement COCHEES d'un secteur. Une
+    vue sans proposition (cas douteux) ou hors du secteur n'est jamais
+    touchee ; une valeur deja validee non plus."""
+    d = S.db()
+    b = request.get_json(silent=True) or {}
+    sid = str(b.get("secteur") or "")
+    uuids = {str(u) for u in (b.get("uuids") or [])}
+    _, par = _a_classer(d)
+    if sid not in par or not uuids:
+        return jsonify({"error": "Secteur ou selection invalide"}), 400
+    permis = {v["uuid"] for v in par[sid] if v["proposition"]}
+    cibles = sorted(uuids & permis)
+    qui, quand, n = _qui(), S.maintenant(), 0
+    for f in d["vp_cameras"].find({"_id": {"$in": cibles}, "piste": {"$ne": True}}):
+        ch = dict(f.get("champs") or {})
+        em = ch.get("emplacement") or {}
+        if em.get("etat") != "propose":
+            continue
+        ch["emplacement"] = dict(em, etat="valide", by=qui, at=quand)
+        d["vp_cameras"].update_one({"_id": f["_id"]}, {"$set": {"champs": ch}})
+        n += 1
+    S.audit(d, qui, "classement_lot", cible=sid, detail={"demandees": len(uuids), "validees": n,
+                                                         "refusees": len(uuids) - len(cibles), "uuids": cibles})
+    return jsonify({"ok": True, "validees": n, "refusees": len(uuids) - len(cibles)})
 
 
 # ---------------------------------------------------------------- plans

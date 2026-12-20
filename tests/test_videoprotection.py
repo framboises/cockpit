@@ -115,10 +115,12 @@ def test_inventaire_masque_epreuves_et_multi_vues():
     assert pb["regime"] == ("voie_publique", pb["regime"][1], "inventaire_2025", False)
     assert pb["permanence"][0] == "temporaire" and pb["enregistrement"][0] is False
     assert pb["voie_publique_champ"][0] == "oui"
-    # Appareil multi-vues : TOUTES ses vues "a verifier"
+    # Appareil multi-vues (masque) : TOUTES ses vues "masquee, a verifier",
+    # vue a verifier (decision du 20/12/2026 ; avant : "a verifier")
     for cle in ("m:1", "m:2", "m:3"):
         pm = M.propositions(_vue(cle=cle, camera_id="m"), faits[cle])
-        assert pm["voie_publique_champ"][0] == "a_verifier" and pm["voie_publique_champ"][2] == "inventaire_2025"
+        assert pm["voie_publique_champ"][0] == "masquee" and pm["voie_publique_champ"][2] == "inventaire_2025"
+        assert pm["voie_publique_champ"][1].endswith("(appareil multi-vues : vue a verifier) : masquee, a verifier")
 
 
 def test_inventaire_prime_sur_le_nom():

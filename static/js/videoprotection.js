@@ -276,6 +276,63 @@
     }
 
     // ------------------------------------------------------------ synthese
+    // ------------------------------------------------------------ classement par secteur
+    function loadClassement() {
+        api("/api/videoprotection/classement").then(function (d) {
+            S.cl = d;
+            var sel = $("vp-cl-secteur");
+            if (!S.clSect || !d.secteurs.some(function (s) { return s.id === S.clSect; })) S.clSect = d.secteurs.length ? d.secteurs[0].id : "";
+            sel.innerHTML = d.secteurs.map(function (s) {
+                return '<option value="' + esc(s.id) + '">' + esc(s.nom) + " (" + s.doutes + " a classer, " + s.propositions + " proposees)</option>";
+            }).join("");
+            sel.value = S.clSect;
+            renderClassement();
+        }).catch(fail);
+    }
+
+    function carteClassement(v) {
+        var img = v.capture ? '<img class="vp-cl-img" loading="lazy" alt="" src="/api/videoprotection/vues/' + encodeURIComponent(v.uuid) + '/capture">'
+            : '<div class="vp-cl-noimg">Aucune capture enregistree</div>';
+        var vpc = v.voie_publique_champ && v.voie_publique_champ.v ? '<div title="' + esc(v.voie_publique_champ.src) + '">Voie publique dans le champ : ' +
+            esc(v.voie_publique_champ.lib) + (v.voie_publique_champ.etat === "valide" ? "" : ", a verifier") + "</div>" : "";
+        var bas = v.proposition
+            ? "<label>" + (EDIT ? '<input type="checkbox" data-uuid="' + esc(v.uuid) + '" checked>' : "") +
+              '<span class="vp-badge is-weak" title="' + esc(v.proposition.src) + '">' + esc(v.proposition.lib) + ", a confirmer</span></label>"
+            : '<div class="vp-cl-motif">A classer : ' + esc(v.doute || "aucune proposition") + "</div>";
+        return '<div class="vp-cl-carte' + (v.proposition ? "" : " is-doute") + '">' + img + '<div class="vp-cl-corps"><div class="vp-cl-nom">' +
+            esc(v.appareil) + "</div><div>" + esc(v.nom) + " (canal " + esc(v.canal) + ")</div>" + vpc + bas + "</div></div>";
+    }
+
+    function renderClassement() {
+        var s = (S.cl && S.cl.secteurs || []).filter(function (x) { return x.id === S.clSect; })[0];
+        if (!s) { $("vp-cl-liste").innerHTML = '<div class="vp-empty">Aucune vue a classer</div>'; $("vp-cl-valider").hidden = true; return; }
+        var doutes = s.vues.filter(function (v) { return !v.proposition; }), props = s.vues.filter(function (v) { return v.proposition; });
+        $("vp-cl-liste").innerHTML =
+            (doutes.length ? '<div class="vp-cl-sep">Cas douteux, a classer un par un (' + doutes.length + ")</div>" + doutes.map(carteClassement).join("") : "") +
+            (props.length ? '<div class="vp-cl-sep">Propositions a confirmer (' + props.length + ")</div>" + props.map(carteClassement).join("") : "") ||
+            '<div class="vp-empty">Aucune vue a classer dans ce secteur</div>';
+        $("vp-cl-valider").hidden = !EDIT || !props.length;
+        compterClassement();
+    }
+
+    function compterClassement() {
+        var n = document.querySelectorAll('#vp-cl-liste input[data-uuid]:checked').length;
+        $("vp-cl-count").textContent = n + " proposition(s) cochee(s)";
+        $("vp-cl-valider").disabled = !n;
+    }
+
+    function validerClassement() {
+        var uuids = Array.prototype.map.call(document.querySelectorAll('#vp-cl-liste input[data-uuid]:checked'), function (i) { return i.dataset.uuid; });
+        if (!uuids.length) return;
+        showConfirmToast("Valider l'emplacement propose de " + uuids.length + " vue(s) de ce secteur ? Les cas douteux et les vues decochees ne sont pas touches.", { okLabel: "Valider", cancelLabel: "Annuler" }).then(function (ok) {
+            if (!ok) return;
+            return api("/api/videoprotection/classement/valider", { secteur: S.clSect, uuids: uuids }).then(function (r) {
+                showToast("success", r.validees + " vue(s) validee(s)" + (r.refusees ? ", " + r.refusees + " refusee(s)" : ""));
+                loadClassement();
+                load();
+            });
+        }).catch(fail);
+    }
     function renderComparaison() {
         var c = S.d.comparaison || {}, box = $("vp-comparaison");
         if (!box) {
@@ -1073,6 +1130,7 @@
                 document.querySelectorAll(".vp-pane").forEach(function (p) { p.hidden = p.id !== "vp-pane-" + S.tab; });
                 if (S.tab === "rapp" && !S.rapp) loadRapp();
                 if (S.tab === "comptes") loadComptes();
+                if (S.tab === "classement") loadClassement();
                 if (S.tab === "campagne" && !S.camp) loadCamp();
                 if (S.tab === "controles") loadCtl();
                 if (S.tab === "plans") { loadPlans(); loadDossier(); }
@@ -1090,6 +1148,12 @@
             if (b) decider(b.closest("tr").dataset.id, b.dataset.decision, b.closest("tr").dataset.motif === "1");
         });
         $("vp-ev-statut").addEventListener("change", renderEvolDetail);
+        // Classement par secteur
+        $("vp-cl-secteur").addEventListener("change", function () { S.clSect = this.value; renderClassement(); });
+        $("vp-cl-liste").addEventListener("change", function (e) {
+            if (e.target.matches("input[data-uuid]")) compterClassement();
+        });
+        $("vp-cl-valider").addEventListener("click", validerClassement);
         // Liens "corriger" des controles
         $("vp-pane-controles").addEventListener("click", function (e) {
             var b = e.target.closest("button[data-lien]");

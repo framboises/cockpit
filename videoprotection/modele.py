@@ -59,6 +59,15 @@ NON_PUBLIC_RE = re.compile(r"\b(bureaux?|local|locaux|technique|stock|stockage|r
 # Commentaires de l'inventaire 2025 (feuille "Inventaire 2025 (205)")
 COMMENTAIRE_MASQUE = "masque pour la voie publique"
 COMMENTAIRE_EPREUVES = "uniquement posee pour les epreuves"
+# Classement interieure / exterieure (20/12/2026) : "exterieure, a confirmer"
+# proposee SEULEMENT sans aucun indice ; un indice d'interieur ou de voie
+# publique laisse la vue a classer, en tete de liste avec son motif
+INTERIEUR_RE = re.compile(r"\b(interieure?s?|indoor|hall|bureaux?|salles?|couloirs?|galeries?|caisses?|dab|"
+                          r"restau\w*|accueil|vestiaires?|escaliers?|ascenseurs?|plafonniers?|boutiques?|magasins?|"
+                          r"cuisines?|locaux|local|reserves?|stocks?|ateliers?|serveurs?|baies?|sas|toilettes|wc|"
+                          r"sanitaires?|loges?|bars?|salons?|lobby|infirmerie|entrepots?|expo\w*|showroom|"
+                          r"boxe?s?|siege|batiments?|tunnel)\b")
+VOIE_INDICE_RE = re.compile(r"\b(voie publique|trottoirs?|parvis|passerelles?|n ?\d{2,3})\b")
 # Decision sur une ligne 2025 sans correspondance
 SORTS_2025 = {"retiree": "Retiree", "renommee": "Renommee", "deplacee": "Deplacee", "jamais_posee": "Jamais posee",
               "remplacee": "Remplacee par une camera actuelle", "doublon": "Doublon d'une autre ligne 2025",
@@ -289,10 +298,11 @@ def propositions(vue, faits=(), decisions=None):
     for f in faits:
         ref = "Ligne 2025 n. %s%s" % (f["ligne"], "" if f.get("decision") == "confirme" else " (rapprochement propose)")
         if f["type"] == "masque":
+            # Decision du 20/12/2026 : masquee, a verifier (la vue reste a
+            # verifier sur un appareil multi-vues)
             p.setdefault("voie_publique_champ", _p(
-                "a_verifier" if f["multi"] else "masquee",
-                "%s : \"Masque pour la voie publique\"%s, a verifier" % (
-                    ref, " (appareil multi-vues : laquelle ?)" if f["multi"] else ""), "inventaire_2025"))
+                "masquee", "%s : \"Masque pour la voie publique\"%s : masquee, a verifier" % (
+                    ref, " (appareil multi-vues : vue a verifier)" if f["multi"] else ""), "inventaire_2025"))
         else:
             if not f["multi"]:
                 p.setdefault("regime", _p("voie_publique", "%s : \"Uniquement posee pour les epreuves\"" % ref,
@@ -316,11 +326,38 @@ def propositions(vue, faits=(), decisions=None):
     if site in SITES_OUVERTS and not vue.get("alerte_nom") and not m:
         p.setdefault("regime", _p("ouvert_public", "Site %s ouvert au public : a confirmer" % vue["site"],
                                   "site", faible=True))
+    # 4. Emplacement : exterieure, a confirmer, sans aucun indice contraire
+    if "emplacement" not in p and (p.get("regime") or (None,))[0] != "voie_publique":
+        prop, motif = indice_emplacement(vue, faits)
+        if prop:
+            p["emplacement"] = _p(prop, motif, "nom", faible=True)
     if vue["cellulaire"]:
         p.setdefault("permanence", _p("temporaire", "Liaison 4G", "cockpit"))
     elif not vue["piste"]:
         p.setdefault("permanence", _p("permanente", "Liaison au reseau ACO", "cockpit"))
     return p
+
+
+def indice_emplacement(vue, faits=()):
+    """-> ("exterieure", motif) sans aucun indice d'interieur ni de voie
+    publique ; (None, motif du doute) sinon. Ne regarde que le nom, les
+    commentaires de l'inventaire 2025 et la liaison : rien n'est devine."""
+    nom = sans_accent(vue["nom"] + " " + vue["appareil"])
+    m = INTERIEUR_RE.search(nom)
+    if m:
+        return None, "Nom evoquant un interieur : \"%s\"" % m.group(0)
+    m = VOIE_RE.search(nom) or VOIE_INDICE_RE.search(nom)
+    if m:
+        return None, "Nom evoquant la voie publique : \"%s\"" % m.group(0)
+    for f in faits or ():
+        if f["type"] == "masque":
+            return None, "Inventaire 2025 : masque pour la voie publique (exterieure ou voie publique ?)"
+        if f["type"] == "epreuves":
+            return None, "Inventaire 2025 : camera posee pour les epreuves (voie publique possible)"
+    if vue.get("cellulaire"):
+        return None, "Camera 4G (epreuves : voie publique possible)"
+    return "exterieure", "Exterieure, a confirmer : aucun indice d'interieur ni de voie publique dans le nom"
+
 
 def fusionner(champs, props, quand, qui="Proposition automatique"):
     """Applique les propositions sans jamais toucher a une valeur validee ;

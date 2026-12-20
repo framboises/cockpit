@@ -342,3 +342,9 @@ annexe. Signature et cachet jamais remplis.
 
 - Decision `emplacement` (`vp_decisions.py`, cle `emplacements`) : propose une valeur "interieure, a confirmer" sur la fiche ; jamais validee par le script, jamais ecrasant une valeur validee.
 - `declaration_precedente` (cle du meme script) : chiffres de la declaration precedente, portes par l'autorisation courante. Onglet Synthese : Cerfa precedent, arrete, module (valeurs validees) et module (propositions comprises), en comparaison seulement. Le Cerfa ne reprend que les valeurs validees (`nombres_cerfa`, `avec_propositions=False`).
+
+## Classement par secteur (20/12/2026)
+
+- `modele.indice_emplacement` : "exterieure, a confirmer" (proposition faible, origine nom) SEULEMENT sans indice d'interieur (INTERIEUR_RE), de voie publique (VOIE_RE, VOIE_INDICE_RE), sans masque ni epreuves 2025, hors 4G. Sinon aucune proposition : la vue reste a classer, motif affiche, en tete de liste. Jamais sur une vue a regime voie publique.
+- Masque 2025 ("Masque pour la voie publique") : `voie_publique_champ` = masquee, "a verifier", appareil multi-vues compris (vue a verifier).
+- Onglet "Classement par secteur" : GET `/api/videoprotection/classement`, POST `/api/videoprotection/classement/valider` (role saisie ; seulement les propositions cochees du secteur, jamais un cas douteux, trace `classement_lot`), GET `/api/videoprotection/vues/<uuid>/capture` = derniere capture DEJA enregistree (`uploads/camera_snapshots`), jamais la piste, aucune camera contactee.
