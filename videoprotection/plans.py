@@ -21,13 +21,20 @@ from . import modele as M
 TUILE = 256
 COULEURS = {"voie_publique": (0.80, 0.10, 0.12), "exterieure": (0.04, 0.40, 0.78),
             "interieure": (0.10, 0.55, 0.25), "a_classer": (0.45, 0.45, 0.45)}
-CATEGORIES = {"voie_publique": "Voie publique", "exterieure": "Exterieure", "interieure": "Interieure",
-              "a_classer": "A classer"}
+CATEGORIES = {"voie_publique": "Voie publique", "exterieure": "Extérieure", "interieure": "Intérieure",
+              "a_classer": "À classer"}
 COUCHE = "planign"
 URL_COUCHE = ("https://data.geopf.fr/wmts?SERVICE=WMTS&VERSION=1.0.0&REQUEST=GetTile"
               "&LAYER=GEOGRAPHICALGRIDSYSTEMS.PLANIGNV2&STYLE=normal&TILEMATRIXSET=PM&FORMAT=image/png"
               "&TILEMATRIX={z}&TILEROW={y}&TILECOL={x}")
 ZOOMS = {"masse": 14, "zones": 15, "secteur": 16}
+URL_OSM = "https://tile.openstreetmap.org/{z}/{x}/{y}.png"
+ATTRIBUTION = {"planign": "Plan IGN, Geoplateforme IGN", "osm": "(c) contributeurs OpenStreetMap",
+               "ortho": "Orthophotographie IGN, Geoplateforme IGN"}
+# Couleurs des secteurs (plan de masse), distinctes et lisibles sur OSM
+PALETTE = [(0.04, 0.44, 0.81), (0.87, 0.36, 0.05), (0.13, 0.58, 0.30), (0.56, 0.24, 0.68), (0.80, 0.10, 0.32),
+           (0.00, 0.58, 0.62), (0.86, 0.62, 0.00), (0.47, 0.31, 0.18), (0.27, 0.33, 0.78), (0.48, 0.62, 0.06),
+           (0.84, 0.36, 0.66), (0.33, 0.36, 0.40)]
 PLAN_PX = 1.8              # pixels de fond par point PDF, au plus (A3 : environ 130 dpi)
 PLAN_QUALITE = 72          # JPEG du fond de plan
 TYPES_PLAN = {"masse": "Plan de masse", "secteurs": "Detail par secteur", "zones": "Zones couvertes"}
@@ -270,11 +277,26 @@ def repartir(cams, secteurs):
 
 
 # ---------------------------------------------------------------- fond de plan
-def chemin_tuile(rep, z, x, y):
-    return os.path.join(rep, COUCHE, str(z), str(x), "%d.png" % y)
+def chemin_tuile(rep, z, x, y, couche=COUCHE):
+    return os.path.join(rep, couche, str(z), str(x), "%d.png" % y)
 
 
-def fond(bbox, z, rep):
+def _lire(couche, rep, z, x, y):
+    """Tuile du cache local, aucun telechargement (scripts/vp_fonds.py remplit
+    les caches). ortho : cache du dossier des cameras, repli sur un zoom
+    inferieur agrandi."""
+    from PIL import Image
+    if couche == "ortho":
+        from . import planches as PL
+        return PL._tuile_cache(z, x, y)
+    p = chemin_tuile(rep, z, x, y, couche)
+    try:
+        return Image.open(p).convert("RGB") if os.path.exists(p) else None
+    except OSError:
+        return None
+
+
+def fond(bbox, z, rep, couche=COUCHE):
     """Image PIL du fond (cache local) couvrant la bbox au zoom z, et son
     origine en pixels Mercator. -> (image | None, (ox, oy), tuiles trouvees, tuiles attendues)"""
     from PIL import Image
@@ -285,15 +307,29 @@ def fond(bbox, z, rep):
     trouves = 0
     for x in range(x0, x1 + 1):
         for y in range(y0, y1 + 1):
-            p = chemin_tuile(rep, z, x, y)
-            if os.path.exists(p):
-                try:
-                    img.paste(Image.open(p).convert("RGB"), ((x - x0) * TUILE, (y - y0) * TUILE))
-                    trouves += 1
-                except OSError:
-                    pass
+            t = _lire(couche, rep, z, x, y)
+            if t is not None:
+                img.paste(t, ((x - x0) * TUILE, (y - y0) * TUILE))
+                trouves += 1
     attendu = (x1 - x0 + 1) * (y1 - y0 + 1)
     return (img if trouves else None), (x0 * TUILE, y0 * TUILE), trouves, attendu
+
+
+def zoom_auto(bb, cadre, zmin, zmax, cible=1.4):
+    """Plus petit zoom donnant au moins `cible` pixels de fond par point de
+    la page (fond net sans tuiles inutiles)."""
+    for z in range(zmin, zmax + 1):
+        k = Carte(bb, z, cadre)
+        if (k.bx - k.ax) / k.cw >= cible:
+            return z
+    return zmax
+
+
+def tuiles_carte(bb, z, cadre):
+    """Tuiles (z, x, y) d'une carte (pour le remplissage du cache)."""
+    k = Carte(bb, z, cadre)
+    x0, y0, x1, y1 = tuiles_bbox(k.bbox_vue(), z)
+    return {(z, x, y) for x in range(x0, x1 + 1) for y in range(y0, y1 + 1)}
 
 
 # ---------------------------------------------------------------- dessin
@@ -340,8 +376,8 @@ class Carte:
         return slat, wlng, nlat, elng
 
 
-def _fond_carte(c, carte, rep):
-    img, (ox, oy), trouves, attendu = fond(carte.bbox_vue(), carte.z, rep)
+def _fond_carte(c, carte, rep, couche=COUCHE, voile=0.25):
+    img, (ox, oy), trouves, attendu = fond(carte.bbox_vue(), carte.z, rep, couche)
     if img is None:
         c.setFillColorRGB(0.97, 0.97, 0.96)
         c.rect(carte.cx, carte.cy, carte.cw, carte.ch, stroke=0, fill=1)
@@ -353,10 +389,11 @@ def _fond_carte(c, carte, rep):
     # JPEG, au plus PLAN_PX pixels par point (environ 130 dpi) : noms de rues lisibles
     c.drawImage(CH.jpeg(img, PLAN_QUALITE, (int(carte.cw * PLAN_PX), int(carte.ch * PLAN_PX))),
                 carte.cx, carte.cy, carte.cw, carte.ch)
-    c.setFillColorRGB(1, 1, 1)
-    c.setFillAlpha(0.25)
-    c.rect(carte.cx, carte.cy, carte.cw, carte.ch, stroke=0, fill=1)
-    c.setFillAlpha(1)
+    if voile:
+        c.setFillColorRGB(1, 1, 1)
+        c.setFillAlpha(voile)
+        c.rect(carte.cx, carte.cy, carte.cw, carte.ch, stroke=0, fill=1)
+        c.setFillAlpha(1)
     return trouves == attendu
 
 
@@ -490,13 +527,18 @@ def _enveloppe(c, carte, contour, nom, police=8):
     c.drawCentredString(cx, cy, nom)
 
 
-def _echelle(c, carte, x, y):
+def _echelle(c, carte, x, y, fond_blanc=False):
     lat = (carte.bbox_vue()[0] + carte.bbox_vue()[2]) / 2
     mpp = carte.m_par_point(lat)
     cible = mpp * 120
     pas = [10, 20, 50, 100, 200, 250, 500, 1000, 2000, 5000]
     m = max(p for p in pas if p <= cible) if cible >= 10 else 10
     long = m / mpp
+    if fond_blanc:          # lisible sur une orthophoto
+        c.setFillColorRGB(1, 1, 1)
+        c.setFillAlpha(0.85)
+        c.roundRect(x - 6, y - 8, long + 70, 30, 3, stroke=0, fill=1)
+        c.setFillAlpha(1)
     c.setStrokeColorRGB(0, 0, 0)
     c.setFillColorRGB(0, 0, 0)
     c.setLineWidth(1.2)
@@ -536,6 +578,217 @@ def _legende(c, x, y, avec_cones=False):
         c.drawString(x, yy, "Cercle pointille : camera orientable (PTZ), zone atteignable")
         yy -= 10
     return yy
+
+
+# ---------------------------------------------------------------- plan de masse et pages de secteur (20/12/2026)
+COL_SECTEUR = 520          # colonne de droite d'une page de secteur (tableau + legende), en points
+
+
+def carte_masse(gard, W, H):
+    """-> (bbox, zoom, cadre) du plan de masse, fond OSM."""
+    bb = bbox_points([(a["lat"], a["lng"]) for a in gard], 200)
+    cadre = (24, 30, W - 24 - 262 - 14, H - 74)
+    return bb, (zoom_auto(bb, cadre, 13, 17) if bb else None), cadre
+
+
+def carte_secteur(cs, W, H):
+    """-> (bbox, zoom, cadre) d'une page de secteur, orthophoto."""
+    bb = bbox_points([(a["lat"], a["lng"]) for a in cs if a.get("lat") is not None], 90)
+    cadre = (24, 30, W - 24 - COL_SECTEUR - 14 - 24, H - 74)
+    return bb, (zoom_auto(bb, cadre, 15, 19) if bb else None), cadre
+
+
+def tuiles_fonds(cams, secteurs, W=1190.55, H=841.89):
+    """Tuiles des plans a mettre en cache -> {"osm": {(z, x, y)}, "ortho": {...}}."""
+    gard, _ = filtrer_eloignes(cams)
+    out = {"osm": set(), "ortho": set()}
+    bb, z, cad = carte_masse(gard, W, H)
+    if bb:
+        out["osm"] = tuiles_carte(bb, z, cad)
+    par, _ = repartir(gard, secteurs)
+    for cs in par.values():
+        if cs:
+            bb, z, cad = carte_secteur(cs, W, H)
+            if bb:
+                out["ortho"] |= tuiles_carte(bb, z, cad)
+    return out
+
+
+def numero_secteur(s):
+    m = re.match(r"\s*secteur\s+(\w+)", s.get("nom") or "", re.I)
+    return m.group(1) if m else (s.get("nom") or "?")[:3]
+
+
+def couleurs_secteurs(secteurs):
+    return {s["id"]: PALETTE[i % len(PALETTE)] for i, s in enumerate(secteurs)}
+
+
+def _zone_secteur(c, carte, contour, col, numero):
+    """Secteur colore sur le plan de masse : aplat leger, contour plein, numero."""
+    from shapely.geometry import Polygon
+    if not contour:
+        return
+    pts = [carte.p(a, b) for a, b in contour]
+    c.setFillColorRGB(*col)
+    c.setStrokeColorRGB(*col)
+    c.setFillAlpha(0.18)
+    c.setLineWidth(1.8)
+    _poly(c, pts)
+    c.setFillAlpha(1)
+    ctr = Polygon(pts).representative_point()
+    c.setFillColorRGB(*col)
+    c.setStrokeColorRGB(1, 1, 1)
+    c.setLineWidth(1.5)
+    c.circle(ctr.x, ctr.y, 11, stroke=1, fill=1)
+    c.setFillColorRGB(1, 1, 1)
+    c.setFont(CH.BOLD, 11 if len(numero) < 3 else 8)
+    c.drawCentredString(ctr.x, ctr.y - 3.8, numero)
+
+
+def _points_couleur(c, carte, cams, col_de, taille=2.4, police=4.6):
+    """Cameras du plan de masse : pastille a la couleur de leur secteur, numero."""
+    for a in cams:
+        if a.get("lat") is None:
+            continue
+        x, y = carte.p(a["lat"], a["lng"])
+        c.setStrokeColorRGB(1, 1, 1)
+        c.setLineWidth(0.6)
+        c.setFillColorRGB(*col_de.get(a["id"], (0.3, 0.3, 0.3)))
+        c.circle(x, y, taille, stroke=1, fill=1)
+        c.setFont(CH.BOLD, police)
+        w = c.stringWidth(a["numero"], CH.BOLD, police)
+        c.setFillColorRGB(1, 1, 1)
+        c.setFillAlpha(0.8)
+        c.rect(x + taille + 0.6, y - police * 0.35, w + 1.2, police * 1.05, stroke=0, fill=1)
+        c.setFillAlpha(1)
+        c.setFillColorRGB(*CH.NAVY)
+        c.drawString(x + taille + 1.2, y - police * 0.2, a["numero"])
+
+
+def _legende_secteurs(c, x, y, w, secteurs, couleurs, par_sect, nm, notes):
+    """Legende du plan de masse : un secteur par ligne, pastille de couleur."""
+    from reportlab.lib.utils import simpleSplit
+    c.setFillColorRGB(*CH.NAVY)
+    c.setFont(CH.BOLD, 11)
+    c.drawString(x, y, "LÉGENDE")
+    c.setStrokeColorRGB(*CH.BLUE)
+    c.setLineWidth(1.2)
+    c.line(x, y - 5, x + w, y - 5)
+    y -= 24
+    for s in secteurs:
+        col = couleurs[s["id"]]
+        c.setFillColorRGB(*col)
+        c.circle(x + 9, y + 3, 9, stroke=0, fill=1)
+        num = numero_secteur(s)
+        c.setFillColorRGB(1, 1, 1)
+        c.setFont(CH.BOLD, 9 if len(num) < 3 else 6.5)
+        c.drawCentredString(x + 9, y, num)
+        nom = re.sub(r"^\s*secteur\s+\w+\s*-\s*", "", nm(s["nom"]), flags=re.I)
+        n = len(par_sect.get(s["id"], []))
+        lignes = simpleSplit(nom, CH.BOLD, 8.5, w - 26)
+        c.setFillColorRGB(*CH.NAVY)
+        c.setFont(CH.BOLD, 8.5)
+        for k, l in enumerate(lignes):
+            c.drawString(x + 24, y + 1 - k * 10, l)
+        c.setFillColorRGB(*CH.MUTED)
+        c.setFont(CH.REG, 7.5)
+        c.drawString(x + 24, y - 9 - (len(lignes) - 1) * 10, "%d caméra%s" % (n, "s" if n > 1 else ""))
+        y -= 26 + (len(lignes) - 1) * 10
+    y -= 6
+    c.setFillColorRGB(*CH.NAVY)
+    c.setFont(CH.REG, 7.5)
+    for t in notes:
+        for l in simpleSplit(t, CH.REG, 7.5, w):
+            if y < 40:
+                return
+            c.drawString(x, y, l)
+            y -= 10
+
+
+def _legende_secteur(c, x, y_bas, w, angles, total, mesurer=False):
+    """Legende d'une page de secteur, en bas de la colonne de droite. -> hauteur."""
+    lignes = [("cat", k, lib) for k, lib in CATEGORIES.items()] + [
+        ("creux", None, "Point creux : catégorie proposée, non validée"),
+        ("cone", None, "Triangle : angle de vue (azimut, ouverture, portée)"),
+        ("ptz", None, "Cercle pointillé : caméra orientable (PTZ), zone atteignable"),
+        ("txt", None, "Angles dessinés : %d vue(s) sur %d" % (angles, total))]
+    h = 30 + 11 * ((len(CATEGORIES) + 1) // 2) + 11 * 4 + 6
+    if mesurer:
+        return h
+    c.setFillColorRGB(*CH.GREY_BG)
+    c.roundRect(x, y_bas, w, h, 4, stroke=0, fill=1)
+    y = y_bas + h - 16
+    c.setFillColorRGB(*CH.NAVY)
+    c.setFont(CH.BOLD, 9)
+    c.drawString(x + 10, y, "LÉGENDE")
+    y -= 15
+    cats = [l for l in lignes if l[0] == "cat"]
+    for i, (_, k, lib) in enumerate(cats):          # categories sur deux colonnes
+        cx, cy = x + 10 + (i % 2) * (w / 2), y - (i // 2) * 11
+        c.setFillColorRGB(*COULEURS[k])
+        c.circle(cx + 4, cy + 2.5, 3, stroke=0, fill=1)
+        c.setFillColorRGB(*CH.NAVY)
+        c.setFont(CH.REG, 7.5)
+        c.drawString(cx + 12, cy, lib)
+    y -= 11 * ((len(cats) + 1) // 2)
+    for kind, _, lib in [l for l in lignes if l[0] != "cat"]:
+        if kind == "creux":
+            c.setStrokeColorRGB(0.3, 0.3, 0.3)
+            c.setFillColorRGB(1, 1, 1)
+            c.circle(x + 14, y + 2.5, 3, stroke=1, fill=1)
+        elif kind == "cone":
+            c.setFillColorRGB(*COULEURS["exterieure"])
+            c.setFillAlpha(0.5)
+            _poly(c, [(x + 10, y), (x + 20, y + 6), (x + 20, y - 1)], stroke=False)
+            c.setFillAlpha(1)
+        elif kind == "ptz":
+            c.setStrokeColorRGB(0.3, 0.3, 0.3)
+            c.setDash(1.5, 1.5)
+            c.circle(x + 14, y + 2.5, 4, stroke=1, fill=0)
+            c.setDash()
+        c.setFillColorRGB(*CH.NAVY)
+        c.setFont(CH.REG, 7.5)
+        c.drawString(x + 26, y, lib)
+        y -= 11
+    return h
+
+
+def _tableau_colonne(c, cams, x, y_haut, w, y_bas, nm):
+    """Tableau des cameras du secteur dans la colonne de droite, du haut vers
+    la legende ; police reduite si besoin. -> cameras qui n'y tiennent pas."""
+    from reportlab.lib.styles import ParagraphStyle
+    from reportlab.platypus import Paragraph, Table, TableStyle
+    entete = ["N°", "Caméra", "Vues", "Catégorie", "Voie publique", "Masques", "Validée", "Angles"]
+    parts = [0.07, 0.33, 0.10, 0.12, 0.12, 0.11, 0.07, 0.08]
+    from xml.sax.saxutils import escape
+    lignes = [[l[0], nm(re.sub(r"^\s*\d+[a-zA-Z]?\s*-\s*", "", a["nom"]))] + l[2:]
+              for l, a in zip(lignes_tableau(cams), cams)]
+    lignes = [[escape(str(v)) for v in l] for l in lignes]
+    dispo = y_haut - y_bas
+    for taille in (7.5, 7, 6.5, 6, 5.5):
+        st = ParagraphStyle("c", fontName=CH.REG, fontSize=taille, leading=taille + 1.6, textColor=CH.NAVY)
+        sh = ParagraphStyle("h", parent=st, fontName=CH.BOLD, textColor=CH.WHITE)
+        n = len(lignes)
+        while n > 0:
+            t = Table([[Paragraph(h, sh) for h in entete]] +
+                      [[Paragraph(v, st) for v in l] for l in lignes[:n]],
+                      colWidths=[w * p for p in parts], repeatRows=1)
+            t.setStyle(TableStyle([
+                ("BACKGROUND", (0, 0), (-1, 0), CH.NAVY), ("ROWBACKGROUNDS", (0, 1), (-1, -1), [CH.GREY_ROW, CH.WHITE]),
+                ("LINEBELOW", (0, 0), (-1, -1), 0.3, CH.LINE), ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+                ("TOPPADDING", (0, 0), (-1, -1), 1.6), ("BOTTOMPADDING", (0, 0), (-1, -1), 1.6),
+                ("LEFTPADDING", (0, 0), (-1, -1), 3), ("RIGHTPADDING", (0, 0), (-1, -1), 2)]))
+            _, h = t.wrap(w, dispo)
+            if h <= dispo:
+                break
+            if taille > 5.5:
+                n = 0          # police suivante
+                break
+            n -= 1
+        if n:
+            t.drawOn(c, x, y_haut - h)
+            return list(cams[n:])
+    return list(cams)
 
 
 def _cartouche(c, page, titre, sous_titre, projet, pied):
@@ -626,37 +879,73 @@ def rendre(type_plan, cams, secteurs, rep_fonds, entete, sortie, projet=True):
         return y
 
     entete_txt = "%s%s" % (entete.get("site", ""), (" - autorisation %s" % entete["numero"]) if entete.get("numero") else "")
+
+    def pied(couche):
+        return base_pied.replace("Plan IGN, Geoplateforme IGN", ATTRIBUTION[couche])
+
     if type_plan == "masse":
-        info = ["%d cameras (appareils) du perimetre circuit en service, %d secteurs." % (len(cams), len(secteurs)),
-                "Numero = numero de l'appareil dans Cockpit."]
-        if sans_pos:
-            info.append("Sans position sur le plan (%d) : %s" % (len(sans_pos), ", ".join(a["numero"] for a in sans_pos)))
-        if rattachees:
-            info.append("%d camera(s) rattachee(s) au secteur le plus proche (secteurs a mettre a jour)." % len(rattachees))
-        page_carte("Plan de masse du systeme de videoprotection", entete_txt, gard, ZOOMS["masse"], True, False, True, info)
+        # Fond OpenStreetMap, secteurs en couleur, legende des secteurs dans la colonne de droite
+        bb, z, cad = carte_masse(gard, W, H)
+        if bb is not None:
+            carte = Carte(bb, z, cad)
+            c.saveState()
+            _clip(c, carte)
+            complet = _fond_carte(c, carte, rep_fonds, "osm", voile=0.1) and complet
+            couleurs = couleurs_secteurs(secteurs)
+            for s in secteurs:
+                _zone_secteur(c, carte, limites.get(s["id"]), couleurs[s["id"]], numero_secteur(s))
+            col_de = {a["id"]: couleurs[sid] for sid, cs in par_sect.items() for a in cs}
+            _points_couleur(c, carte, gard, col_de)
+            c.restoreState()
+            c.setStrokeColorRGB(*CH.NAVY)
+            c.setLineWidth(0.8)
+            c.rect(*cad, stroke=1, fill=0)
+            _echelle(c, carte, cad[0] + 10, cad[1] + 10)
+            notes = ["%d caméras (appareils) du périmètre circuit en service." % len(cams),
+                     "Numéro sur le plan = numéro de l'appareil."]
+            if sans_pos:
+                notes.append("Sans position sur le plan (%d) : %s" % (len(sans_pos), ", ".join(a["numero"] for a in sans_pos)))
+            if rattachees:
+                notes.append("%d caméra(s) rattachée(s) au secteur le plus proche." % len(rattachees))
+            _legende_secteurs(c, W - 262, H - 62, 240, secteurs, couleurs, par_sect, nm, notes)
+            _cartouche(c, page, "Plan de masse du système de vidéoprotection", entete_txt, projet, pied("osm"))
+            c.showPage()
+            pages += 1
     elif type_plan == "zones":
         info = ["Angles de vue dessines : %d vue(s) sur %d." % (dessines, total_vues),
                 "Une vue sans angle n'apparait pas : la zone couverte reelle est plus large que ce plan.",
                 "Voie publique : en rouge. Masques non representes."]
         page_carte("Zones couvertes", entete_txt, gard, ZOOMS["zones"], False, "fusion", False, info)
-        for s in secteurs:
-            cs = par_sect.get(s["id"], [])
-            if cs:
-                n = sum(1 for a in cs for v in a["vues"] if v.get("cone"))
-                page_carte(nm("Zones couvertes - %s" % s["nom"]), entete_txt, cs, ZOOMS["secteur"], True, "fusion", False,
-                           ["Angles dessines : %d vue(s) sur %d." % (n, sum(len(a["vues"]) for a in cs))])
     else:
+        # Une page par secteur : orthophoto, tableau des cameras en haut a droite, legende en bas a droite
         for s in secteurs:
-            cs = par_sect.get(s["id"], [])
+            cs = sorted(par_sect.get(s["id"], []), key=lambda a: M.naturel(a["numero"]))
             if not cs:
                 continue
-            # Colonne de droite : numero et nom de chaque camera du plan
-            page_carte(nm("Detail par secteur - %s" % s["nom"]), entete_txt, cs, ZOOMS["secteur"], True, True, False,
-                       ["%d camera(s) sur ce plan, detail dans le tableau suivant :" % len(cs)] +
-                       ["%s  %s" % (a["numero"], nm(re.sub(r"^\s*\d+[a-zA-Z]?\s*-\s*", "", a["nom"])))
-                        for a in sorted(cs, key=lambda a: M.naturel(a["numero"]))])
-            _tableau(c, page, cs, nm("Detail par secteur - %s (tableau)" % s["nom"]), entete_txt, projet, base_pied, nm)
+            bb, z, cad = carte_secteur(cs, W, H)
+            carte = Carte(bb, z, cad)
+            c.saveState()
+            _clip(c, carte)
+            complet = _fond_carte(c, carte, rep_fonds, "ortho", voile=0.08) and complet
+            _cones(c, carte, cs, alpha=0.36)
+            _points(c, carte, cs, taille=3, police=6.5)
+            c.restoreState()
+            c.setStrokeColorRGB(*CH.NAVY)
+            c.setLineWidth(0.8)
+            c.rect(*cad, stroke=1, fill=0)
+            _echelle(c, carte, cad[0] + 10, cad[1] + 10, fond_blanc=True)
+            x_col = cad[0] + cad[2] + 14
+            w_col = W - 24 - x_col
+            n_angles = sum(1 for a in cs for v in a["vues"] if v.get("cone"))
+            haut_leg = _legende_secteur(c, x_col, 34, w_col, n_angles, sum(len(a["vues"]) for a in cs), mesurer=True)
+            _legende_secteur(c, x_col, 34, w_col, n_angles, sum(len(a["vues"]) for a in cs))
+            reste = _tableau_colonne(c, cs, x_col, H - 52, w_col, 34 + haut_leg + 14, nm)
+            _cartouche(c, page, nm(s["nom"]), entete_txt, projet, pied("ortho"))
+            c.showPage()
             pages += 1
+            if reste:          # secteur tres dense : suite du tableau sur la page suivante
+                _tableau(c, page, reste, nm("%s (suite du tableau)" % s["nom"]), entete_txt, projet, pied("ortho"), nm)
+                pages += 1
     if not pages:
         c.setFont(CH.REG, 12)
         c.drawString(40, H / 2, "Aucune camera positionnee dans le perimetre circuit.")
@@ -669,8 +958,8 @@ def rendre(type_plan, cams, secteurs, rep_fonds, entete, sortie, projet=True):
             "angles": {"dessines": dessines, "total": total_vues}}
 
 
-VPC = dict(M.VOIE_CHAMP)
-MSQ = {"a_refaire": "A refaire", "a_verifier": "A verifier", "conforme": "Conformes", "sans_objet": "Sans objet"}
+VPC = dict(M.VOIE_CHAMP, masquee="Masquée", a_verifier="À vérifier")
+MSQ = {"a_refaire": "À refaire", "a_verifier": "À vérifier", "conforme": "Conformes", "sans_objet": "Sans objet"}
 
 
 def lignes_tableau(cams):

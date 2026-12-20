@@ -200,8 +200,9 @@ def test_dossier_complet_projet(tmp_path, monkeypatch):
     for attendu in ("Bordereau des pièces", "Rapport de présentation", "Changements depuis l'arrêté",
                     "Fiches des caméras", "SITE SOUS VIDÉOPROTECTION", "Procédure d'exercice du droit d'accès",
                     "Annexes", "PROJET - Page 1 /", "Planches des vues des caméras", "Index des vues"):
-        # Charte : titres de page en capitales
-        assert attendu.lower() in texte.lower(), attendu
+        # Charte : titres de page en capitales, parfois sur deux lignes (affiche)
+        assert attendu.lower() in " ".join(texte.split()).lower(), attendu
+    assert "Personnes habilitées à accéder aux images" in texte
 
 
 # ---------------------------------------------------------------- C2 bordereau

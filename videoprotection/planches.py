@@ -36,7 +36,6 @@ MICRO = (468, 250)
 MACRO = (276, 150)
 SHOT = (228, 128)          # deux captures cote a cote sous la vue micro (16/9)
 PX = 1.6                   # pixels de fond de carte par point PDF (environ 115 dpi)
-INDEX_LIGNES = 22          # lignes de l'index par planche (un nom long passe sur deux lignes)
 SHOT_MAX_PX = (560, 315)   # capture posee sur 228 x 128 pt : environ 175 dpi
 QUALITE = {"shot": 60, "map": 55}
 GRIS = (0x94 / 255, 0xA3 / 255, 0xB8 / 255)
@@ -68,22 +67,19 @@ def captures_de(rep_snap, camera_id, canal):
 
 
 def emplacements_captures(caps):
-    """Les deux emplacements de capture de la planche : [(libelle, chemin,
-    date) ou (libelle, None, None)]. Avec et sans masques s'ils existent ;
-    sinon la derniere capture, et l'autre emplacement dit ce qui manque."""
+    """Les deux emplacements de capture de la planche, TOUJOURS a gauche sans
+    masques, a droite avec masques : [(libelle, chemin, date) ou (libelle,
+    None, None)]. Aucune capture classee : la derniere capture a gauche,
+    libellee "masques non releves" (son etat des masques est inconnu)."""
     m, s, d = caps.get("masque"), caps.get("sansmasque"), caps.get("derniere")
-    if m and s:
-        return [("Avec masques", m[0], m[1]), ("Sans masques", s[0], s[1])]
-    if m or s:
-        lib, x = ("Avec masques", m) if m else ("Sans masques", s)
-        autre = "Sans masques" if m else "Avec masques"
-        # Derniere capture plus recente que la capture classee : etat des masques non releve
-        if d and d[1] and x[1] and (d[1] - x[1]).total_seconds() > 60:
-            return [(lib, x[0], x[1]), ("Dernière capture", d[0], d[1])]
-        return [(lib, x[0], x[1]), (autre, None, None)]
-    if d:
-        return [("Dernière capture", d[0], d[1]), ("Avec / sans masques", None, None)]
-    return [("Dernière capture", None, None), ("Avec / sans masques", None, None)]
+    gauche = ("Sans masques", s[0], s[1]) if s else ("Sans masques", None, None)
+    droite = ("Avec masques", m[0], m[1]) if m else ("Avec masques", None, None)
+    if not m and not s and d:
+        gauche = (NON_RELEVES, d[0], d[1])
+    return [gauche, droite]
+
+
+NON_RELEVES = "Dernière capture, masques non relevés"
 
 
 def items(cams, sect_de, rep_snap, pistes=()):
@@ -123,13 +119,41 @@ def items(cams, sect_de, rep_snap, pistes=()):
 
 
 # ---------------------------------------------------------------- fonds (cache seul)
-def _tuile_cache(z, x, y):
-    """Tuile d'orthophoto deja en cache, sinon None : aucun telechargement."""
+def _lire_tuile(z, x, y):
     chemin = os.path.join(CD.TILE_DIR, str(z), str(x), "%d.jpg" % y)
     try:
         return Image.open(chemin).convert("RGB") if os.path.isfile(chemin) else None
     except OSError:
         return None
+
+
+def _tuile_cache(z, x, y):
+    """Tuile d'orthophoto du cache (scripts/vp_fonds.py --ortho le remplit),
+    aucun telechargement ici. Absente : la tuile d'un zoom inferieur en cache,
+    decoupee et agrandie (image moins fine plutot qu'un trou gris)."""
+    img = _lire_tuile(z, x, y)
+    if img is not None:
+        return img
+    for k in range(1, 5):
+        p = _lire_tuile(z - k, x >> k, y >> k)
+        if p is None:
+            continue
+        n = 1 << k
+        cote = 256 / n
+        ox, oy = (x % n) * cote, (y % n) * cote
+        return p.crop((int(ox), int(oy), int(ox + cote), int(oy + cote))).resize((256, 256), Image.BICUBIC)
+    return None
+
+
+def tuiles_ortho(its):
+    """Tuiles d'orthophoto des planches (vue micro, situation) -> {(z, x, y)}."""
+    out = set()
+    for it in its:
+        if it.get("lat") is None:
+            continue
+        for v in (_vue_micro(it), _vue_macro(it)):
+            out.update((z, x % 2 ** z, y) for (z, x, y) in v.tiles())
+    return out
 
 
 def _fond(vue, qualite):
@@ -256,12 +280,23 @@ class PlDoc(Doc):
         self.text(x + w - 28, y + h / 2 + 1, "%d/%d" % (self.page_no, self.total), "Barlow-Bold", 10.5, WHITE, "center")
         self.text(x + w - 28, y + h / 2 - 9, "PLANCHE", "Barlow-Bold", 4.2, WHITE, "center")
 
+    def cartouche_mini(self, titre):
+        """Cartouche reduit (pages d'index) : une bande, sous le tableau."""
+        c = self.c
+        w, h = 300, MINI_H
+        x, y = PAGE_W - MARGIN - w, 34
+        c.setFillColorRGB(*NAVY)
+        c.roundRect(x, y, w, h, 3, stroke=0, fill=1)
+        c.drawImage(_logo(), x + 4, y + 3, h - 6, h - 6, mask="auto")
+        self.text(x + h + 4, y + 8, ("%s · %s" % (titre, self.o["short"])).upper()[:60], "Barlow-Bold", 7, WHITE)
+        self.text(x + w - 8, y + 8, "%d/%d" % (self.page_no, self.total), "Barlow-Bold", 8, WHITE, "right")
+
 
 def _stats(its):
     return {"n": len(its), "app": len({i["appareil"] for i in its}), "ptz": sum(1 for i in its if i["ptz"]),
             "angle": sum(1 for i in its if i.get("view")), "pos": sum(1 for i in its if i.get("lat") is not None),
             "cap": sum(1 for i in its if any(x[1] for x in i["captures"])),
-            "deux": sum(1 for i in its if all(x[1] for x in i["captures"]) and i["captures"][0][0] == "Avec masques")}
+            "deux": sum(1 for i in its if all(x[1] for x in i["captures"]) and i["captures"][0][0] == "Sans masques")}
 
 
 def page_couverture(d, its):
@@ -312,26 +347,53 @@ def page_couverture(d, its):
     d._swoosh()
 
 
-def pages_index(d, its):
-    x = MARGIN + 6
+INDEX_HAUT = PAGE_H - 82
+MINI_H = 22                # cartouche reduit des pages d'index
+INDEX_BAS = 34 + MINI_H + 10
+INDEX_TAILLE, INDEX_RANG = 7, 13
+
+
+def _cols_index():
     W = PAGE_W - 2 * MARGIN - 12
-    fixe = 40 + 40 + 120 + 150 + 80 + 90 + 50
-    cols = [("Rep.", 40, "left"), ("Caméra / vue", W - fixe, "left"), ("Type", 40, "left"), ("Site", 120, "left"),
-            ("Secteur", 150, "left"), ("Catégorie", 80, "left"), ("Captures", 90, "left"), ("Planche", 50, "center")]
-    morceaux = [its[i:i + INDEX_LIGNES] for i in range(0, len(its), INDEX_LIGNES)] or [[]]
+    fixe = 40 + 40 + 120 + 150 + 80 + 110 + 50
+    return [("Rep.", 40, "left"), ("Caméra / vue", W - fixe, "left"), ("Type", 40, "left"), ("Site", 120, "left"),
+            ("Secteur", 150, "left"), ("Catégorie", 80, "left"), ("Captures", 110, "left"), ("Planche", 50, "center")]
+
+
+def _ligne_index(it, page):
+    caps = [x for x in it["captures"] if x[1]]
+    return (it["rep"], titre_vue(it), "PTZ" if it["ptz"] else "Fixe", it["site"] or "–", it["secteur"] or "–",
+            CATEGORIES.get(it["categorie"], "?"),
+            " + ".join("dernière" if x[0] == NON_RELEVES else x[0].lower() for x in caps) or "aucune", str(page))
+
+
+def index_morceaux(its):
+    """Decoupe de l'index d'apres la hauteur REELLE des lignes (un nom long
+    passe sur deux lignes) : le tableau s'arrete au-dessus du cartouche."""
+    cols = _cols_index()
+    dispo = INDEX_HAUT - INDEX_BAS - INDEX_RANG
+    morceaux, cur, h = [], [], 0
+    for it in its:
+        row = _ligne_index(it, "000")
+        n = max(len(simpleSplit(str(v), "Barlow-Regular", INDEX_TAILLE, w - 8) or [""]) for v, (_, w, _) in zip(row, cols))
+        rh = INDEX_RANG + (n - 1) * INDEX_TAILLE * 1.25
+        if cur and h + rh > dispo:
+            morceaux.append(cur)
+            cur, h = [], 0
+        cur.append(it)
+        h += rh
+    return morceaux + [cur] if cur or not morceaux else morceaux
+
+
+def pages_index(d, its, morceaux):
+    x = MARGIN + 6
+    cols = _cols_index()
     for k, m in enumerate(morceaux):
         d.new_page("index")
         d.frame("Index des vues" + (" (%d/%d)" % (k + 1, len(morceaux)) if len(morceaux) > 1 else ""))
-        lignes = []
-        for it in m:
-            caps = [x for x in it["captures"] if x[1]]
-            lignes.append((it["rep"], titre_vue(it),
-                           "PTZ" if it["ptz"] else "Fixe", it["site"] or "–", it["secteur"] or "–",
-                           CATEGORIES.get(it["categorie"], "?"),
-                           " + ".join(x[0].replace("Dernière capture", "dernière").lower() for x in caps) or "aucune",
-                           str(it["page"])))
-        d.table(x, PAGE_H - 82, cols, lignes, size=7, row_h=13, zebra=0)
-        d.cartouche("Index des vues", "–")
+        d.table(x, INDEX_HAUT, cols, [_ligne_index(it, it["page"]) for it in m], size=INDEX_TAILLE, row_h=INDEX_RANG,
+                zebra=0)
+        d.cartouche_mini("Index des vues")
 
 
 def titre_vue(it):
@@ -366,10 +428,7 @@ def page_vue(d, it, voisins):
             _pastille(d, proj, it["lat"], it["lng"], label=it["numero"], principal=True, sans_angle=not it.get("view"))
 
         def macro(proj, k):
-            for v in proches:
-                px, py = vM.px(v["lat"], v["lng"])      # seulement dans le cadre (poids du PDF)
-                if -10 <= px <= vM.w + 10 and -10 <= py <= vM.h + 10:
-                    _pastille(d, proj, v["lat"], v["lng"])
+            # Situation : la seule camera de la planche (les voisines la rendaient illisible)
             x, y = proj(it["lat"], it["lng"])
             d.c.setStrokeColorRGB(*RED)
             d.c.setLineWidth(1.4)
@@ -385,11 +444,12 @@ def page_vue(d, it, voisins):
         d.c.rect(x0, haut - 8 - MICRO[1], MICRO[0], MICRO[1], stroke=0, fill=1)
         d.text(x0 + MICRO[0] / 2, haut - 8 - MICRO[1] / 2, "Caméra sans position sur la carte", "Barlow-Medium", 9,
                MUTED, "center")
-    # Captures : avec et sans masques
+    # Captures : TOUJOURS sans masques a gauche, avec masques a droite, date de chaque capture
     yb = haut - 8 - MICRO[1] - 18
     for k, (lib, chemin, quand) in enumerate(it["captures"]):
         sx = x0 + k * (SHOT[0] + 12)
-        d.label(sx, yb, lib + (" – %s" % _date(quand) if quand else ""))
+        inconnu = lib == NON_RELEVES
+        d.label(sx, yb, lib)
         sy = yb - 8 - SHOT[1]
         d.c.setFillColorRGB(*GREY_BG)
         d.c.rect(sx, sy, SHOT[0], SHOT[1], stroke=0, fill=1)
@@ -399,12 +459,25 @@ def page_vue(d, it, voisins):
             iw, ih = taille[0] * r, taille[1] * r
             d.c.drawImage(img, sx + (SHOT[0] - iw) / 2, sy + (SHOT[1] - ih) / 2, iw, ih)
         else:
-            d.text(sx + SHOT[0] / 2, sy + SHOT[1] / 2, "Aucune capture enregistrée", "Barlow-Medium", 8, MUTED, "center")
+            d.text(sx + SHOT[0] / 2, sy + SHOT[1] / 2 + 2, "Aucune capture %s enregistrée" % lib.lower(),
+                   "Barlow-Medium", 8, MUTED, "center")
+            d.text(sx + SHOT[0] / 2, sy + SHOT[1] / 2 - 9, "Enregistrée à la prochaine bascule des masques "
+                   "(page Caméras)", "Barlow-Regular", 6, MUTED, "center")
+        # Pastille sur l'image : on voit d'un coup d'oeil de quelle capture il s'agit
+        badge = "MASQUES NON RELEVÉS" if inconnu else lib.upper()
+        coul = ORANGE if inconnu else (RED if k == 0 else TEAL)
+        from reportlab.pdfbase import pdfmetrics
+        bw = pdfmetrics.stringWidth(badge, "Barlow-Bold", 6.5) + 10
+        d.c.setFillColorRGB(*coul)
+        d.c.roundRect(sx + 5, sy + SHOT[1] - 17, bw, 12, 3, stroke=0, fill=1)
+        d.text(sx + 10, sy + SHOT[1] - 13.5, badge, "Barlow-Bold", 6.5, WHITE)
         d.c.setStrokeColorRGB(*LINE)
         d.c.setLineWidth(0.6)
         d.c.rect(sx, sy, SHOT[0], SHOT[1], stroke=1, fill=0)
+        d.text(sx, sy - 9, ("Capture du %s" % _date(quand).replace(" ", " à ")) if quand else "Pas de capture",
+               "Barlow-SemiBold", 7, NAVY)
     if it["ptz"]:
-        d.text(x0, yb - 8 - SHOT[1] - 9, "Vue au moment de la capture : une caméra PTZ n'est pas forcément sur sa "
+        d.text(x0, yb - 8 - SHOT[1] - 18, "Vue au moment de la capture : une caméra PTZ n'est pas forcément sur sa "
                "position d'origine.", "Barlow-Regular", 5.2, MUTED)
     # Colonne de droite
     rx = x0 + MICRO[0] + 26
@@ -463,7 +536,8 @@ def rendre(its, sortie, titre, sous_titre, projet):
     """Planches des vues dans sortie (PDF A4 paysage). -> {pages}"""
     CH.polices()
     now = datetime.now()
-    n_index = max(1, math.ceil(len(its) / INDEX_LIGNES))
+    morceaux = index_morceaux(its)
+    n_index = len(morceaux)
     o = {"title": titre[:90], "subtitle": sous_titre[:120], "indice": "A", "phase": "Dossier",
          "date": now.strftime("%d/%m/%Y"), "month": "%s %d" % (MONTHS[now.month - 1], now.year),
          "author_line": "Cockpit, module vidéoprotection", "short": "Planches des vues", "projet": projet,
@@ -486,7 +560,7 @@ def rendre(its, sortie, titre, sous_titre, projet):
     d = PlDoc(o)
     d.total = 1 + n_index + len(its)
     page_couverture(d, its)
-    pages_index(d, its)
+    pages_index(d, its, morceaux)
     for it in its:
         page_vue(d, it, list(voisins.values()))
     d.c.showPage()
