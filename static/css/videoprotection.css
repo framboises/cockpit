@@ -165,3 +165,16 @@ a.vp-btn { text-decoration: none; }
 .vp-texte-blocs dd { margin: 2px 0 0; color: #334155; }
 .vp-texte-blocs .is-warn { color: #b91c1c; font-weight: 600; }
 #vp-table-sect input[type="text"] { width: 100%; max-width: 360px; }#vp-table-dec .vp-badge { white-space: nowrap; }
+
+/* Comparaison des nombres (Synthese) et classement par secteur */
+.vp-comparaison { margin: 0 0 16px; }
+.vp-cl-liste { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 10px; }
+.vp-cl-sep { grid-column: 1 / -1; font-weight: 600; color: #334155; margin-top: 8px; }
+.vp-cl-carte { border: 1px solid #e2e8f0; border-radius: 8px; background: #fff; overflow: hidden; display: flex; flex-direction: column; }
+.vp-cl-carte.is-doute { border-color: #fdba74; background: #fff7ed; }
+.vp-cl-img { width: 100%; aspect-ratio: 16 / 9; object-fit: cover; background: #f1f5f9; display: block; }
+.vp-cl-noimg { width: 100%; aspect-ratio: 16 / 9; display: flex; align-items: center; justify-content: center; color: #94a3b8; background: #f8fafc; font-size: 12px; }
+.vp-cl-corps { padding: 6px 8px; font-size: 12px; display: flex; flex-direction: column; gap: 3px; }
+.vp-cl-nom { font-weight: 600; color: #0f172a; }
+.vp-cl-motif { color: #7c2d12; }
+.vp-cl-carte label { display: flex; gap: 6px; align-items: center; cursor: pointer; }

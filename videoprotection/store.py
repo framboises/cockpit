@@ -188,7 +188,7 @@ def decisions_par_app(d):
     (non rejetees). "exploitant" : exploitant de la camera a confirmer, porte
     par la proposition d'entite (hors liste des decisions a valider)."""
     out = {}
-    for x in decisions(d, ("exclusion", "remplacement", "exploitant")):
+    for x in decisions(d, ("exclusion", "remplacement", "exploitant", "emplacement")):
         out.setdefault(x["camera_id"], {})[x["type"]] = x
     return out
 

@@ -47,6 +47,7 @@
       <button class="vp-tab is-on" data-tab="tri" type="button">Tri des vues</button>
       <button class="vp-tab" data-tab="rapp" type="button">Rapprochement 2025</button>
       <button class="vp-tab" data-tab="synth" type="button">Synthese</button>
+      <button class="vp-tab" data-tab="classement" type="button">Classement par secteur</button>
       <button class="vp-tab" data-tab="angles" type="button">Angles a dessiner</button>
       <button class="vp-tab" data-tab="comptes" type="button">Comptes</button>
       <button class="vp-tab" data-tab="piste" type="button">Cameras de piste</button>
@@ -159,6 +160,13 @@
         </table></div>
       </section>
 
+      {# ---------------- Classement par secteur ---------------- #}
+      <section class="vp-pane" id="vp-pane-classement" hidden>
+        <p class="vp-hint">Vues a classer (interieure / exterieure), secteur par secteur. En tete : les cas douteux, sans proposition, avec leur motif ; ils se classent un par un dans le Tri des vues. Ensuite : les propositions <span class="vp-badge is-weak">exterieure, a confirmer</span>, cochees par defaut ; decochez celles que la vignette contredit, puis validez. Vignette : derniere capture deja enregistree par Cockpit, aucune camera n'est contactee. Les nombres du Cerfa ne reprennent que les valeurs validees.</p>
+        <div class="vp-filters"><select id="vp-cl-secteur"></select><span class="vp-count" id="vp-cl-count"></span>
+          <button class="vp-btn vp-btn-primary" id="vp-cl-valider" type="button" hidden>Valider les propositions cochees</button></div>
+        <div class="vp-cl-liste" id="vp-cl-liste"></div>
+      </section>
       {# ---------------- Comptes ---------------- #}
       <section class="vp-pane" id="vp-pane-comptes" hidden>
         <h3 class="vp-h3">Decisions a valider</h3>

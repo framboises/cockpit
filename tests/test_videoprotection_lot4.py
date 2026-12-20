@@ -371,3 +371,19 @@ def test_exploitant_a_confirmer_bloque_jusqu_a_validation():
     assert p["entite"][0] == "a_confirmer" and p["entite"][2] == "decision"
     champs, _ = M.fusionner({"entite": {"v": "aco", "etat": "valide"}}, p, "t")
     assert champs["entite"]["v"] == "aco"      # une valeur validee n'est jamais remplacee
+
+
+def test_emplacement_propose_par_decision_jamais_dans_le_cerfa():
+    vue = {"site": "Enceinte Générale", "nom": "300 - Caisse", "appareil": "300 - Caisse", "actif": True,
+           "cellulaire": False, "piste": False, "cle": "a:1", "camera_id": "a"}
+    p = M.propositions(vue, (), {"emplacement": {"valeur": "interieure", "motif": "nom"}})
+    assert p["emplacement"][0] == "interieure" and "a confirmer" in p["emplacement"][1].lower()
+    champs, _ = M.fusionner({}, p, "t")
+    champs.update(perimetre={"v": "circuit", "etat": "valide"}, en_service={"v": True, "etat": "valide"})
+    assert champs["emplacement"]["etat"] == "propose"
+    n = M.nombres_cerfa([vue], {"a:1": champs}, "appareil")
+    assert n["nombres"]["total"] is None and n["provisoires"]["interieures"] == 0   # Cerfa : validees seulement
+    n2 = M.nombres_cerfa([vue], {"a:1": champs}, "appareil", avec_propositions=True)
+    assert n2["provisoires"]["interieures"] == 1                                  # ecran : indicatif
+    champs2, _ = M.fusionner({"emplacement": {"v": "exterieure", "etat": "valide"}}, p, "t")
+    assert champs2["emplacement"]["v"] == "exterieure"                           # jamais ecrase

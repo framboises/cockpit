@@ -211,6 +211,14 @@ def etat():
                      "unite_compte": camp.get("unite_compte", "vue"), "etats": etats} if camp else None,
         "evolutions": _evolutions(dossier, champs_par_cle, rapp, d, camp.get("unite_compte", "vue")),
         "nombres": M.nombres_cerfa(dossier, champs_par_cle, camp.get("unite_compte", "vue")),
+        # Comparaison affichee, jamais reprise dans le Cerfa : declaration
+        # precedente (saisie par commande), arrete, module (valide / propose)
+        "comparaison": {
+            "declaration_precedente": aut.get("declaration_precedente"),
+            "arrete": aut.get("totaux"), "arrete_numero": aut.get("numero"),
+            "module_valide": M.nombres_cerfa(dossier, champs_par_cle, camp.get("unite_compte", "vue"))["provisoires"],
+            "module_propose": M.nombres_cerfa(dossier, champs_par_cle, camp.get("unite_compte", "vue"),
+                                              avec_propositions=True)},
         "listes": dict(_listes(), unites=M.UNITES, statuts_reference=M.STATUT_REFERENCE, origines=M.ORIGINES,
                        sorts_2025=M.SORTS_2025),
         "roles": sorted(request.vp_roles),
