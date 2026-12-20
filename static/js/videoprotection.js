@@ -197,8 +197,25 @@
         var all = rows.length && rows.every(function (v) { return S.sel[v.cle]; });
         $("vp-chk-all").checked = !!all;
         $("vp-chk-all").disabled = !EDIT;
+        $("vp-table-tri").classList.toggle("is-edit", !!EDIT);
         $("vp-sub").dataset.count = rows.length;
         updateBar(rows.length);
+    }
+
+    // Met a jour cases, surlignage et barre d'actions sans reconstruire le tableau
+    // (le defilement reste en place).
+    function majSelTri() {
+        var rows = $("vp-table-tri").tBodies[0].rows, tous = rows.length > 0;
+        for (var i = 0; i < rows.length; i++) {
+            var tr = rows[i], cle = tr.dataset.cle;
+            if (!cle) { tous = false; continue; }
+            var on = !!S.sel[cle], c = tr.querySelector("td.vp-col-chk input");
+            tr.classList.toggle("is-sel", on);
+            if (c) c.checked = on;
+            if (!on) tous = false;
+        }
+        $("vp-chk-all").checked = tous;
+        updateBar(Number($("vp-sub").dataset.count || 0));
     }
 
     function updateBar(shown) {
@@ -1238,13 +1255,26 @@
             document.querySelectorAll("#vp-filters select, #vp-filters input").forEach(function (e) { e.value = ""; });
             renderTri();
         });
-        $("vp-table-tri").addEventListener("change", function (e) {
-            var tr = e.target.closest("tr[data-cle]");
-            if (!tr || e.target.type !== "checkbox") return;
-            if (e.target.checked) S.sel[tr.dataset.cle] = 1; else delete S.sel[tr.dataset.cle];
-            tr.classList.toggle("is-sel", e.target.checked);
-            $("vp-sel-count").textContent = Object.keys(S.sel).length;
-            $("vp-actionbar").hidden = !Object.keys(S.sel).length;
+        // Selection : clic sur la ligne (ou sa case) = bascule ; Maj + clic = toute la plage
+        // depuis la derniere ligne cliquee (lignes affichees, dans l'ordre affiche).
+        $("vp-table-tri").addEventListener("mousedown", function (e) {
+            if (e.shiftKey && e.target.closest("tbody tr[data-cle]")) e.preventDefault();  // pas de selection de texte
+        });
+        $("vp-table-tri").addEventListener("click", function (e) {
+            if (!EDIT) return;
+            var tr = e.target.closest("tbody tr[data-cle]");
+            if (!tr || e.target.closest("a, button, select, label, textarea")) return;
+            var cle = tr.dataset.cle, chk = e.target.type === "checkbox";
+            var on = chk ? e.target.checked : !S.sel[cle];
+            var cles = [cle];
+            if (e.shiftKey && S.ancreTri && S.ancreTri !== cle) {
+                var ordre = visibleTri().map(function (v) { return v.cle; });
+                var i = ordre.indexOf(S.ancreTri), j = ordre.indexOf(cle);
+                if (i >= 0 && j >= 0) cles = ordre.slice(Math.min(i, j), Math.max(i, j) + 1);
+            }
+            cles.forEach(function (k) { if (on) S.sel[k] = 1; else delete S.sel[k]; });
+            S.ancreTri = cle;
+            majSelTri();
         });
         $("vp-chk-all").addEventListener("change", function (e) {
             visibleTri().forEach(function (v) { if (e.target.checked) S.sel[v.cle] = 1; else delete S.sel[v.cle]; });

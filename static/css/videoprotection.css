@@ -43,6 +43,9 @@
   border-bottom: 1px solid #e2e8f0; z-index: 1; white-space: nowrap; }
 .vp-table td { padding: 6px 8px; border-bottom: 1px solid #f1f5f9; vertical-align: top; }
 .vp-table tr.is-sel td { background: #eff6ff; }
+#vp-table-tri.is-edit tbody tr[data-cle] { cursor: pointer; }
+#vp-table-tri.is-edit tbody tr[data-cle]:hover td { background: #f8fafc; }
+#vp-table-tri.is-edit tbody tr.is-sel:hover td { background: #dbeafe; }
 .vp-table .num { text-align: right; font-variant-numeric: tabular-nums; }
 .vp-table tfoot td { font-weight: 600; background: #f8fafc; }
 .vp-col-chk { width: 28px; }
