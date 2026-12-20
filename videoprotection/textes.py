@@ -170,39 +170,110 @@ def _pictogramme(c, x, y, s):
     c.restoreState()
 
 
+def _affiche(c, W, H, blocs, projet):
+    """Affiche A4 PAYSAGE, lisible de loin en exterieur : panneau bleu marine
+    a gauche (pictogramme camera, SITE SOUS VIDEOPROTECTION en tres gros),
+    informations a droite en cartes numerotees, texte ajuste a la place."""
+    from reportlab.lib.styles import ParagraphStyle
+    from reportlab.platypus import Paragraph
+    from . import charte as CH
+    gauche = W * 0.40
+    # Panneau gauche
+    c.setFillColorRGB(*CH.NAVY)
+    c.rect(0, 0, gauche, H, stroke=0, fill=1)
+    c.setFillColorRGB(*CH.BLUE)
+    c.rect(gauche - 6, 0, 6, H, stroke=0, fill=1)     # filet bleu de la charte
+    c.drawImage(CH._logo(), 28, H - 74, 46, 46, mask="auto")
+    r = gauche * 0.30
+    cx, cy = gauche / 2, H * 0.58
+    c.setFillColorRGB(1, 1, 1)
+    c.circle(cx, cy, r, stroke=0, fill=1)
+    c.setStrokeColorRGB(*CH.BLUE)
+    c.setLineWidth(6)
+    c.circle(cx, cy, r + 7, stroke=1, fill=0)
+    _pictogramme(c, cx - r * 0.72, cy - r * 0.62, r * 1.6)
+    c.setFillColorRGB(1, 1, 1)
+    y = cy - r - 52
+    for ligne, taille in (("SITE SOUS", 34), ("VIDÉOPROTECTION", 34)):
+        tw = c.stringWidth(ligne, CH.BOLD, taille)
+        t = min(taille, taille * (gauche - 50) / tw)
+        c.setFont(CH.BOLD, t)
+        c.drawCentredString(cx, y, ligne)
+        y -= t + 4
+    c.setFont(CH.TITRE, 12)
+    c.setFillColorRGB(0.75, 0.85, 1)
+    c.drawCentredString(cx, y - 8, "Circuit des 24 Heures du Mans")
+    # Colonne de droite : informations, taille ajustee pour tenir sur la page
+    x0, w = gauche + 34, W - gauche - 34 - 30
+    haut, bas = H - 34, 48
+    for taille in (13, 12, 11, 10, 9.5, 9, 8.5, 8):
+        st_t = ParagraphStyle("t", fontName=CH.TITRE, fontSize=taille + 1.5, leading=taille + 4, textColor=CH.BLUE)
+        st = ParagraphStyle("p", fontName=CH.REG, fontSize=taille, leading=taille * 1.28, textColor=CH.NAVY)
+        rendus = []
+        total = 0
+        for t, texte in blocs:
+            pt = Paragraph(_rouge(_html(t.upper())), st_t)
+            pp = Paragraph(_rouge(_html(texte)), st)
+            ht = pt.wrap(w - 30, H)[1]
+            hp = pp.wrap(w - 30, H)[1]
+            rendus.append((pt, ht, pp, hp))
+            total += ht + hp + 2 + taille * 0.9
+        if total <= haut - bas:
+            break
+    y = haut - max(0, (haut - bas - total) / 3)
+    for i, (pt, ht, pp, hp) in enumerate(rendus, 1):
+        c.setFillColorRGB(*CH.NAVY)
+        c.circle(x0 + 9, y - ht / 2 - 1, 9, stroke=0, fill=1)
+        c.setFillColorRGB(1, 1, 1)
+        c.setFont(CH.BOLD, 9)
+        c.drawCentredString(x0 + 9, y - ht / 2 - 4, str(i))
+        pt.drawOn(c, x0 + 30, y - ht)
+        pp.drawOn(c, x0 + 30, y - ht - 2 - hp)
+        y -= ht + hp + 2
+        if i < len(rendus):
+            c.setStrokeColorRGB(*CH.LINE)
+            c.setLineWidth(0.6)
+            c.line(x0 + 30, y - taille * 0.45, x0 + w, y - taille * 0.45)
+        y -= taille * 0.9
+    c.setFont(CH.REG, 6.5)
+    c.setFillColorRGB(*CH.MUTED)
+    c.drawString(x0, 22, FONDEMENTS["affiche"] + (" · PROJET : texte à relire" if projet else ""))
+    CH.bandeau(c, W)
+    if projet:
+        CH.filigrane(c, W, H)
+
+
+def _html(t):
+    return t.replace("&", "&amp;").replace("<", "&lt;").replace("\n", "<br/>")
+
+
 def rendre(cle, don, sortie, relu=False):
-    """PDF A4 portrait. -> {"projet": bool, "manques": [...]}"""
-    from reportlab.lib.pagesizes import A4
+    """PDF A4 (affiche en paysage). -> {"projet": bool, "manques": [...]}"""
+    from reportlab.lib.pagesizes import A4, landscape
     from reportlab.pdfgen import canvas
     from . import charte as CH
     CH.polices()
     titre, fn = MODELES[cle]
     blocs, manques = fn(don)
     projet = bool(manques) or not relu
+    if cle == "affiche":
+        W, H = landscape(A4)
+        c = canvas.Canvas(sortie, pagesize=(W, H))
+        c.setTitle(titre)
+        c.setAuthor("Cockpit, module videoprotection")
+        _affiche(c, W, H, blocs, projet)
+        c.save()
+        return {"projet": projet, "manques": manques}
     W, H = A4
     c = canvas.Canvas(sortie, pagesize=A4)
     c.setTitle(titre)
     c.setAuthor("Cockpit, module videoprotection")
-    if cle == "affiche":
-        c.setFillColorRGB(*CH.NAVY)
-        c.rect(0, H - 230, W, 230, stroke=0, fill=1)
-        c.drawImage(CH._logo(), 30, H - 78, 50, 50, mask="auto")
-        c.setFillColorRGB(1, 1, 1)
-        c.circle(W / 2, H - 105, 72, stroke=0, fill=1)
-        _pictogramme(c, W / 2 - 52, H - 160, 120)
-        c.setFont(CH.BOLD, 28)
-        c.setFillColorRGB(1, 1, 1)
-        c.drawCentredString(W / 2, H - 212, "SITE SOUS VIDÉOPROTECTION")
-        y = H - 262
-    else:
-        CH.entete(c, W, H, titre)
-        y = H - 90
+    CH.entete(c, W, H, titre)
+    y = H - 90
     from reportlab.lib.styles import ParagraphStyle
     from reportlab.platypus import Paragraph
-    st_t = ParagraphStyle("t", fontName=CH.TITRE if cle != "affiche" else CH.BOLD,
-                          fontSize=12 if cle == "affiche" else 11.5, leading=15,
-                          textColor=CH.BLUE if cle != "affiche" else CH.NAVY)
-    st = ParagraphStyle("p", fontName=CH.REG, fontSize=11 if cle == "affiche" else 10, leading=14, textColor=CH.NAVY)
+    st_t = ParagraphStyle("t", fontName=CH.TITRE, fontSize=11.5, leading=15, textColor=CH.BLUE)
+    st = ParagraphStyle("p", fontName=CH.REG, fontSize=10, leading=14, textColor=CH.NAVY)
     for t, texte in blocs:
         for txt, sty in ((t, st_t), (texte, st)):
             html = txt.replace("&", "&amp;").replace("<", "&lt;").replace("\n", "<br/>")

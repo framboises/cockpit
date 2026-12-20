@@ -77,8 +77,12 @@ def source_de_contenu(contenu):
     don = camp.get("donnees") or {}
     personnes = [{k: x.get(k, "") for k in ("nom", "prenom", "fonction")} for x in contenu.get("personnes") or []
                  if x.get("type") == "nominative" and x.get("etat") != "retiree"]
+    # Liste nominative complete (annexe, Cerfa rubrique 6 : le formulaire n'en porte que quatre)
+    habilites = sorted((x for x in contenu.get("personnes") or []
+                        if x.get("type") == "nominative" and x.get("etat") != "retiree"), key=lambda x: x.get("ordre", 0))
     nb = contenu.get("nombres") or {}
     return {"campagne": camp, "don": don, "don_cerfa": dict(don, personnes=personnes, cameras=nb.get("nombres")),
+            "habilites": habilites,
             "nombres": nb, "dossier": dossier, "champs": champs,
             "secteurs": [dict(s, id=s["id"]) for s in contenu.get("secteurs") or []],
             "textes": contenu.get("textes") or {}, "faits": contenu.get("faits") or {"imports": [], "lignes": []},
@@ -342,6 +346,12 @@ def _h(s):
         s = M.developper(M.public(s), vus)
     s = str(s if s is not None else "").replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\n", "<br/>")
     return re.sub(r"\[(?:à|À) (?:compléter|COMPLÉTER)[^\]]*\]", lambda m: '<font color="#c0392b">%s</font>' % m.group(0), s)
+
+
+def _date_fr(s):
+    """'2026-03-14' -> '14/03/2026' ; vide -> '-'."""
+    m = re.match(r"^(\d{4})-(\d{2})-(\d{2})", str(s or ""))
+    return "%s/%s/%s" % (m.group(3), m.group(2), m.group(1)) if m else (str(s) if s else "-")
 
 
 def _doc(sortie, titre, projet, entete):
@@ -614,6 +624,22 @@ def rendre_annexes(src, sortie, projet, entete):
     st = _styles()
     doc, page = _doc(sortie, "Annexes", projet, entete)
     els = [Paragraph("Annexes", st["h1"])]
+    # Liste nominative des personnes habilitees (le Cerfa n'en porte que quatre)
+    hab = src.get("habilites") or []
+    els.append(Paragraph("Personnes habilitées à accéder aux images (Cerfa, rubrique 6)", st["h2"]))
+    if hab:
+        def droits(p):
+            return ", ".join(x for x, k in (("direct", "direct"), ("relecture", "enregistrements"), ("export", "export"))
+                             if p.get(k)) or "-"
+        els += [Paragraph(_h("Liste nominative complète : %d personne%s." % (len(hab), "s" if len(hab) > 1 else "")),
+                          st["note"]),
+                _table([["N°", "Nom", "Prénom", "Fonction", "Employeur", "Accès aux images", "Habilitation", "Formation"]] +
+                       [[str(i), p.get("nom", ""), p.get("prenom", ""), p.get("fonction", ""), p.get("employeur", ""),
+                         droits(p), _date_fr(p.get("date_habilitation")), _date_fr(p.get("date_formation"))]
+                        for i, p in enumerate(hab, 1)],
+                       [22, 70, 62, 95, 75, 62, 52, 52], st), Spacer(1, 10)]
+    else:
+        els.append(Paragraph("[à compléter : aucune personne habilitée saisie]", st["note"]))
     lignes = src["faits"].get("lignes") or []
     if lignes:
         imps = src["faits"].get("imports") or []
@@ -870,7 +896,8 @@ def assembler(d, root, camp, qui, progression=lambda i, msg: None):
                                color=(1, 1, 1) if paysage else (0.8, 0.1, 0.1) if projet else (0.3, 0.3, 0.3))
             out.set_metadata({"title": "Dossier de videoprotection - %s" % (src["campagne"].get("nom") or ""),
                               "author": "Cockpit, module videoprotection", "creationDate": "", "modDate": ""})
-            out.save(final, garbage=3, deflate=True)
+            # garbage=4 : un flux identique (logo, fond de plan repris d'un plan a l'autre) n'est garde qu'une fois
+            out.save(final, garbage=4, deflate=True)
         with open(final, "rb") as s:
             contenu = s.read()
         nom = nom_document("dossier", src, projet)

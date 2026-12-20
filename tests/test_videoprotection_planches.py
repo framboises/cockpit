@@ -23,24 +23,22 @@ def test_emplacements_avec_et_sans_masques(tmp_path):
     _jpg(tmp_path / (CID + "_ch2_sansmasque.jpg"), 200)
     _jpg(tmp_path / (CID + "_ch2_latest.jpg"), 100)
     e = PL.emplacements_captures(PL.captures_de(str(tmp_path), CID, 2))
-    assert [x[0] for x in e] == ["Avec masques", "Sans masques"] and all(x[1] for x in e)
+    # Toujours : sans masques a gauche, avec masques a droite, chacun date
+    assert [x[0] for x in e] == ["Sans masques", "Avec masques"] and all(x[1] and x[2] for x in e)
 
 
 def test_emplacements_une_seule_capture_classee(tmp_path):
     _jpg(tmp_path / (CID + "_masque.jpg"), 3600)
-    _jpg(tmp_path / (CID + "_latest.jpg"), 3600)
+    _jpg(tmp_path / (CID + "_latest.jpg"), 0)
     e = PL.emplacements_captures(PL.captures_de(str(tmp_path), CID, 1))
-    assert e[0][0] == "Avec masques" and e[1] == ("Sans masques", None, None)
-    _jpg(tmp_path / (CID + "_latest.jpg"), 0)          # capture plus recente, masques non releves
-    e = PL.emplacements_captures(PL.captures_de(str(tmp_path), CID, 1))
-    assert e[1][0] == "Dernière capture" and e[1][1]
+    assert e[0] == ("Sans masques", None, None) and e[1][0] == "Avec masques" and e[1][1]
 
 
 def test_emplacements_sans_capture_classee(tmp_path):
     _jpg(tmp_path / (CID + "_latest.jpg"))
     e = PL.emplacements_captures(PL.captures_de(str(tmp_path), CID, 1))
-    assert e[0][0] == "Dernière capture" and e[0][1] and e[1][1] is None
-    assert PL.emplacements_captures({}) == [("Dernière capture", None, None), ("Avec / sans masques", None, None)]
+    assert e[0][0] == PL.NON_RELEVES and e[0][1] and e[1] == ("Avec masques", None, None)
+    assert PL.emplacements_captures({}) == [("Sans masques", None, None), ("Avec masques", None, None)]
 
 
 def _cams():
@@ -73,4 +71,6 @@ def test_rendu_sans_ip_et_controle_de_confidentialite(tmp_path):
     assert info["pages"] == 1 + 1 + 3
     PR._controle_pdf(sortie, "texte")                         # leve Refus si IP, identifiant...
     texte = PR.texte_pdf(sortie)
-    assert "PLANCHE 002" in texte.upper() and "Avec / sans masques" in texte
+    plat = " ".join(texte.split())
+    assert "Avec masques" in plat and "masques non relevés" in plat and "Capture du" in plat
+    assert "INDEX DES VUES" in plat.upper()

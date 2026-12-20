@@ -191,12 +191,20 @@ def personne_enregistrer():
 @vp_bp.route("/api/videoprotection/personnes/<pid>/<action>", methods=["POST"])
 @_acces("saisie")
 def personne_action(pid, action):
-    """retirer (fin d'habilitation, la ligne est gardee), retablir, monter, descendre."""
+    """retirer (fin d'habilitation, la ligne est gardee), retablir, monter,
+    descendre, supprimer (ligne effacee de la liste : erreur de saisie,
+    personne en trop ; la fiche complete reste dans le journal vp_audit)."""
     d = S.db()
     camp = _camp(d)
     p = d["vp_personnes"].find_one({"_id": pid, "campagne_id": camp["_id"]})
-    if not p or action not in ("retirer", "retablir", "monter", "descendre"):
+    if not p or action not in ("retirer", "retablir", "monter", "descendre", "supprimer"):
         return jsonify({"error": "Requete invalide"}), 400
+    if action == "supprimer":
+        if S.verrouillee(camp):
+            return jsonify({"error": "Campagne deposee : la liste ne se modifie plus"}), 409
+        d["vp_personnes"].delete_one({"_id": pid, "campagne_id": camp["_id"]})
+        S.audit(d, _qui(), "personne_supprimee", cible=pid, avant={k: v for k, v in p.items() if k != "_id"})
+        return jsonify({"ok": True})
     if action == "retirer":
         d["vp_personnes"].update_one({"_id": pid}, {"$set": {"etat": "retiree", "retiree_le": S.maintenant()}})
     elif action == "retablir":

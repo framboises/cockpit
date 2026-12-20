@@ -10,9 +10,32 @@ REG, MED, BOLD, ITAL, TITRE = "Barlow-Regular", "Barlow-Medium", "Barlow-Bold", 
 ROUGE = (0.85, 0.1, 0.1)
 
 
+def compact():
+    """Images en binaire, sans l'encodage ASCII85 de ReportLab (+25 % de poids,
+    inutile pour un fichier telecharge)."""
+    from reportlab import rl_config
+    rl_config.useA85 = 0
+
+
+def jpeg(img, qualite, max_px=None):
+    """Image PIL -> ImageReader JPEG (un fond de plan en RGB brut pese 5 a 10 fois plus)."""
+    import io
+
+    from PIL import Image
+    from reportlab.lib.utils import ImageReader
+    img = img.convert("RGB")
+    if max_px and (img.width > max_px[0] or img.height > max_px[1]):
+        img.thumbnail(max_px, Image.LANCZOS)
+    buf = io.BytesIO()
+    img.save(buf, "JPEG", quality=qualite, optimize=True)
+    buf.seek(0)
+    return ImageReader(buf)
+
+
 def polices():
     """Polices de la charte, famille Barlow pour les <b> / <i> des paragraphes."""
     from reportlab.lib.fonts import addMapping
+    compact()
     CD._register_fonts()
     addMapping("Barlow", 0, 0, REG)
     addMapping("Barlow", 1, 0, BOLD)

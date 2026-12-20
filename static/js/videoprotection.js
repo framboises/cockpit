@@ -725,7 +725,8 @@
                     '</td><td><span class="vp-badge ' + (ret ? "is-rej" : ETAT_CLS[p.etat] || "is-prop") + '">' + esc(ret ? "retiree" : (S.camp.etats_lib[p.etat] || p.etat)) + "</span></td><td>" +
                     (EDIT ? (ret ? '<button class="vp-mini" data-pact="retablir" type="button">retablir</button>'
                         : '<button class="vp-mini" data-pedit="1" type="button">modifier</button> <button class="vp-mini" data-pact="monter" type="button" title="Monter">&#8593;</button>' +
-                        '<button class="vp-mini" data-pact="descendre" type="button" title="Descendre">&#8595;</button> <button class="vp-mini is-ko" data-pact="retirer" type="button">fin</button>') : "") + "</td></tr>";
+                        '<button class="vp-mini" data-pact="descendre" type="button" title="Descendre">&#8595;</button> <button class="vp-mini is-ko" data-pact="retirer" type="button" title="Fin d\'habilitation : la ligne reste, marquee retiree">fin</button>') +
+                        ' <button class="vp-mini is-ko" data-pact="supprimer" type="button" title="Supprimer de la liste (erreur de saisie, personne en trop)"><span class="material-symbols-outlined" style="font-size:14px;vertical-align:middle">delete</span></button>' : "") + "</td></tr>";
             }).join("") + "</tbody></table></div>" +
             (EDIT ? '<button class="vp-btn" type="button" id="vp-pers-add"><span class="material-symbols-outlined">person_add</span>Ajouter une personne</button>' : "") +
             (rappels.length ? '<h3 class="vp-h3">A nommer (rappels, pas des habilitations)</h3><ul class="vp-list">' + rappels.map(function (p) {
@@ -1225,9 +1226,10 @@
                 : b.dataset.eact ? "/api/videoprotection/epreuves/" + encodeURIComponent(tr.dataset.eid) + "/" + b.dataset.eact
                     : b.dataset.dret ? "/api/videoprotection/documents/" + encodeURIComponent(tr.dataset.did) + "/retirer" : null;
             if (!url) return;
-            var grave = /retirer$/.test(url);
-            (grave ? showConfirmToast(b.dataset.dret ? "Retirer cette piece ? Le fichier est conserve, marque retire." : "Retirer cette ligne ? Elle reste conservee, marquee retiree.",
-                { okLabel: "Retirer", cancelLabel: "Annuler" }) : Promise.resolve(true)).then(function (ok) {
+            var grave = /(retirer|supprimer)$/.test(url), supp = /supprimer$/.test(url);
+            (grave ? showConfirmToast(supp ? "Supprimer cette personne de la liste ? Elle disparait du dossier (trace gardee dans le journal du module)."
+                : b.dataset.dret ? "Retirer cette piece ? Le fichier est conserve, marque retire." : "Retirer cette ligne ? Elle reste conservee, marquee retiree.",
+                { okLabel: supp ? "Supprimer" : "Retirer", cancelLabel: "Annuler" }) : Promise.resolve(true)).then(function (ok) {
                 if (ok) return api(url, {}).then(loadCamp);
             }).catch(fail);
         });
