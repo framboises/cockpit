@@ -201,3 +201,19 @@ a.vp-btn { text-decoration: none; }
 .vp-cl-nom { font-weight: 600; color: #0f172a; }
 .vp-cl-motif { color: #7c2d12; }
 .vp-cl-carte label { display: flex; gap: 6px; align-items: center; cursor: pointer; }
+
+/* Atelier de l'affichette : saisie a gauche, apercu a droite (colle en haut) */
+.vp-aff { display: grid; grid-template-columns: minmax(340px, 460px) 1fr; gap: 20px; align-items: start; }
+.vp-aff-form { display: flex; flex-direction: column; gap: 10px; }
+.vp-aff-bloc { border: 1px solid #e2e8f0; border-radius: 8px; padding: 8px 12px 10px; background: #fff; margin: 0; }
+.vp-aff-bloc.is-perso { border-color: #fcd34d; background: #fffdf5; }
+.vp-aff-bloc legend { font-weight: 600; color: #131e41; padding: 0 4px; font-size: 13px; }
+.vp-aff-lib { display: block; font-size: 11px; color: #64748b; margin: 6px 0 2px; }
+.vp-aff-bloc input, .vp-aff-bloc textarea { width: 100%; box-sizing: border-box; font: inherit; font-size: 13px; padding: 5px 7px; border: 1px solid #cbd5e1; border-radius: 6px; resize: vertical; }
+.vp-aff-bloc .vp-mini { margin-top: 6px; }
+.vp-aff-actions { display: flex; gap: 8px; flex-wrap: wrap; position: sticky; bottom: 0; background: #f8fafc; padding: 8px 0; }
+.vp-aff-view { position: sticky; top: 0; }
+.vp-aff-etat { margin-bottom: 8px; font-size: 13px; }
+#vp-aff-img { width: 100%; border: 1px solid #e2e8f0; border-radius: 6px; box-shadow: 0 4px 14px rgba(19, 30, 65, .12); background: #fff; min-height: 200px; transition: opacity .2s; }
+#vp-aff-img.is-busy { opacity: .55; }
+@media (max-width: 1100px) { .vp-aff { grid-template-columns: 1fr; } .vp-aff-view { position: static; } }

@@ -277,7 +277,7 @@ def contenu_version(d, camp):
     sans = lambda x, *k: {a: b for a, b in x.items() if a not in k}
     textes = {}
     for cle in T.MODELES:
-        emp = T.empreinte_modele(cle)
+        emp = T.empreinte_modele(cle, camp.get("donnees") or {})
         r = d["vp_textes"].find_one({"cle": cle, "empreinte": emp}, sort=[("relu_le", -1)])
         textes[cle] = {"empreinte": emp, "relu": bool(r), "relu_par": (r or {}).get("relu_par", ""),
                        "relu_le": _iso((r or {}).get("relu_le"))}

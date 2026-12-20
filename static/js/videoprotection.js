@@ -1144,8 +1144,94 @@
         });
     }
 
+    // ------------------------------------------------------------ atelier de l'affichette
+    function loadAffiche() {
+        return api("/api/videoprotection/affiche").then(function (a) {
+            S.aff = a;
+            renderAffiche();
+            apercuAffiche();
+        }).catch(fail);
+    }
+
+    function renderAffiche() {
+        var a = S.aff, ro = !EDIT || a.verrouillee, dis = ro ? " disabled" : "";
+        var champ = function (id, lib, v, modele, long) {
+            return '<label class="vp-aff-lib" for="' + id + '">' + esc(lib) + "</label>" +
+                (long ? '<textarea id="' + id + '" rows="3"' + dis + ' data-modele="' + esc(modele) + '">' + esc(v) + "</textarea>"
+                    : '<input type="text" id="' + id + '" value="' + esc(v) + '"' + dis + ' data-modele="' + esc(modele) + '">');
+        };
+        $("vp-aff-form").innerHTML =
+            '<fieldset class="vp-aff-bloc"><legend>Panneau de gauche</legend>' +
+            champ("vp-aff-l1", "Ligne 1", a.entete.l1, a.entete_modele.l1) + champ("vp-aff-l2", "Ligne 2", a.entete.l2, a.entete_modele.l2) +
+            champ("vp-aff-lieu", "Lieu", a.entete.lieu, a.entete_modele.lieu) + "</fieldset>" +
+            a.blocs.map(function (b, i) {
+                var modifie = !!(b.titre || b.texte);
+                return '<fieldset class="vp-aff-bloc' + (modifie ? " is-perso" : "") + '" data-cle="' + esc(b.cle) + '"><legend>' + (i + 1) + ". " + esc(b.titre_modele) +
+                    (modifie ? ' <span class="vp-badge is-prop">modifie</span>' : "") + "</legend>" +
+                    champ("vp-aff-t" + i, "Titre", b.titre || b.titre_modele, b.titre_modele) +
+                    champ("vp-aff-x" + i, "Texte", b.texte || b.texte_modele, b.texte_modele, true) +
+                    (ro ? "" : '<button class="vp-mini" type="button" data-aff-modele="' + i + '">Revenir au modele</button>') + "</fieldset>";
+            }).join("") +
+            '<div class="vp-aff-actions">' +
+            (ro ? "" : '<button class="vp-btn vp-btn-primary" type="submit"><span class="material-symbols-outlined">save</span>Enregistrer</button>' +
+                '<button class="vp-btn" type="button" id="vp-aff-relu"><span class="material-symbols-outlined">task_alt</span>Marquer relue</button>') +
+            '<a class="vp-btn vp-btn-ghost" href="/api/videoprotection/textes/affiche.pdf"><span class="material-symbols-outlined">download</span>PDF</a></div>';
+        $("vp-aff-etat").innerHTML = (a.verrouillee ? '<span class="vp-badge is-rej">Campagne deposee : lecture seule</span> ' : "") +
+            (a.relu ? '<span class="vp-badge is-val">Relue</span> par ' + esc(a.relu_par) + " le " + esc(a.relu_le)
+                : '<span class="vp-badge is-prop">A relire</span> l\'affichette porte la mention PROJET') +
+            (a.manques && a.manques.length ? '<div class="vp-sub2 is-warn">Donnees manquantes : ' + esc(a.manques.join(", ")) + "</div>" : "");
+    }
+
+    function saisieAffiche() {
+        var a = S.aff, out = { blocs: {}, entete: { l1: $("vp-aff-l1").value, l2: $("vp-aff-l2").value, lieu: $("vp-aff-lieu").value } };
+        a.blocs.forEach(function (b, i) { out.blocs[b.cle] = { titre: $("vp-aff-t" + i).value, texte: $("vp-aff-x" + i).value }; });
+        return out;
+    }
+
+    function apercuAffiche() {
+        var n = (S.affN = (S.affN || 0) + 1);
+        $("vp-aff-img").classList.add("is-busy");
+        return api("/api/videoprotection/affiche/apercu", saisieAffiche()).then(function (r) {
+            if (n !== S.affN) return;                   // une saisie plus recente est en cours
+            $("vp-aff-img").src = "data:image/png;base64," + r.png;
+            $("vp-aff-img").classList.remove("is-busy");
+        }).catch(fail);
+    }
+
+    function bindAffiche() {
+        var f = $("vp-aff-form");
+        f.addEventListener("input", function () {
+            clearTimeout(S.affT);
+            S.affT = setTimeout(apercuAffiche, 600);
+        });
+        f.addEventListener("click", function (e) {
+            var b = e.target.closest("button[data-aff-modele]");
+            if (b) {
+                var i = b.dataset.affModele;
+                $("vp-aff-t" + i).value = $("vp-aff-t" + i).dataset.modele;
+                $("vp-aff-x" + i).value = $("vp-aff-x" + i).dataset.modele;
+                apercuAffiche();
+                return;
+            }
+            if (e.target.closest("#vp-aff-relu")) {
+                showConfirmToast("Marquer l'affichette comme relue, telle qu'elle est enregistree ? Enregistrez d'abord vos modifications.",
+                    { okLabel: "Marquer relue", cancelLabel: "Annuler" }).then(function (ok) {
+                    if (ok) return api("/api/videoprotection/textes/affiche/relu", {}).then(function () { showToast("success", "Affichette relue"); return loadAffiche(); });
+                }).catch(fail);
+            }
+        });
+        f.addEventListener("submit", function (e) {
+            e.preventDefault();
+            api("/api/videoprotection/affiche", saisieAffiche()).then(function (r) {
+                showToast("success", "Affichette enregistree (" + r.modifies + " element(s) modifie(s)) : a relire");
+                return loadAffiche();
+            }).catch(fail);
+        });
+    }
+
     // ------------------------------------------------------------ evenements
     function bind() {
+        bindAffiche();
         bindPlans();
         document.querySelectorAll(".vp-tab").forEach(function (b) {
             b.addEventListener("click", function () {
@@ -1159,6 +1245,7 @@
                 if (S.tab === "controles") loadCtl();
                 if (S.tab === "plans") { loadPlans(); loadDossier(); }
                 if (S.tab === "ref") loadVersions();
+                if (S.tab === "affiche") loadAffiche();
                 if (history.replaceState) history.replaceState(null, "", "#" + S.tab);
             });
         });
