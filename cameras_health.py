@@ -12,7 +12,8 @@ JAMAIS dans le process Flask (pas de tache cachee dans Cockpit).
   en ligne au premier succes. Une coupure d'une seule releve ne compte pas.
 - cameras_health (un document par appareil, _id = camera_id) : etat confirme
   `ok`, `since` (debut de cet etat), `fails`, `last_ok_at`, `last_check_at`,
-  `lapi_last_at` (derniere lecture de plaque si un canal a l'usage LAPI).
+  `lapi_last_at` (derniere lecture de plaque si un canal a l'usage LAPI),
+  `hb_last_at` (dernier heartBeat recu par le recepteur, hik_heartbeats).
 - cameras_health_log : chaque changement d'etat confirme (TTL LOG_TTL_DAYS),
   sert a la disponibilite sur 24 h / 7 j de la fiche.
 - Les alertes sont creees par la centrale (alert_engine.py, type
@@ -152,6 +153,8 @@ def run(db, dry_run=False, now=None, prober=probe):
     with ThreadPoolExecutor(max_workers=PROBE_WORKERS) as pool:
         results = list(pool.map(prober, devices))
     prev = {h["_id"]: h for h in db["cameras_health"].find()}
+    # Dernier heartBeat recu par le recepteur, par chemin d'envoi (ecoutehik2.py)
+    beats = {b["_id"]: _utc(b.get("last_at")) for b in db["hik_heartbeats"].find({}, {"last_at": 1})}
     ops, logs, changes = [], [], []
     for d, raw_ok in zip(devices, results):
         p = prev.get(d["_id"]) or {}
@@ -160,6 +163,9 @@ def run(db, dry_run=False, now=None, prober=probe):
         lapi = lapi_last(db, d)
         if lapi:
             fields["lapi_last_at"] = lapi
+        hb = beats.get(d.get("camera_path") or "")
+        if hb:
+            fields["hb_last_at"] = hb
         ops.append((d["_id"], fields))
         if change is not None:
             changes.append((d, change, fields["since"]))

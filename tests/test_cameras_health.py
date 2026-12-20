@@ -154,3 +154,32 @@ def test_lapi_sans_lecture():
     out = _eval(db, T0 + timedelta(minutes=90), d)
     assert len(out) == 1 and out[0]["title"] == "LAPI SANS LECTURE"
     assert _eval(db, T0 + timedelta(minutes=92), d) == []
+
+
+def test_camera_muette_une_seule_alerte():
+    now = T0 + timedelta(minutes=10)
+    db = FakeDb(cameras_health=[
+        _health(True, T0, now, hb_last_at=T0),                                    # muette depuis 10 min
+        _health(True, T0, now, _id="c2", ip="10.34.3.1", hb_last_at=now),          # recepteur vivant
+    ])
+    out = _eval(db, now)
+    assert [a["title"] for a in out] == ["CAMERA MUETTE"] and out[0]["actionData"]["camera_id"] == "c1"
+    assert _eval(db, now + timedelta(minutes=1)) == []
+    db["cameras_health"].docs[0]["hb_last_at"] = now + timedelta(minutes=2)    # revenue
+    assert _eval(db, now + timedelta(minutes=2)) == []
+
+
+def test_sans_heartbeat_jamais_muette():
+    db = FakeDb(cameras_health=[_health(True, T0, T0 + timedelta(minutes=60))])
+    assert _eval(db, T0 + timedelta(minutes=60)) == []
+
+
+def test_recepteur_muet_une_alerte_globale():
+    now = T0 + timedelta(minutes=10)
+    db = FakeDb(cameras_health=[
+        _health(True, T0, now, hb_last_at=T0),
+        _health(True, T0, now, _id="c2", ip="10.34.3.1", hb_last_at=T0 + timedelta(minutes=1)),
+    ])
+    out = _eval(db, now)
+    assert [a["title"] for a in out] == ["RECEPTEUR CAMERAS MUET"]
+    assert _eval(db, now + timedelta(minutes=1)) == []
