@@ -156,3 +156,14 @@ def test_fichier_capture_refuse_une_cle_hors_format(client, tmp_path):
         assert RD._fichier_capture("../../secret:1") is None
         assert RD._fichier_capture(CID + ":x") is None
         assert RD._fichier_capture(CID + ":1").endswith(CID + "_latest.jpg")
+
+
+def test_date_capture_pour_l_icone_du_tri(client, tmp_path):
+    import os
+    import re
+    app = Flask(__name__, root_path=str(tmp_path))
+    with app.app_context():
+        assert re.fullmatch(r"\d\d/\d\d/\d{4} \d\d:\d\d", RD.date_capture({"cle": CID + ":1", "piste": False}))
+        assert RD.date_capture({"cle": CID + ":2", "piste": False}) is None         # aucune capture
+        assert RD.date_capture({"cle": PISTE + ":1", "piste": True}) is None        # piste : jamais, fichier ou non
+        assert os.path.isfile(str(tmp_path / "uploads" / "camera_snapshots" / (PISTE + "_latest.jpg")))

@@ -167,12 +167,13 @@ def etat():
         if r.get("vue_cle") and r.get("ligne") is not None and r.get("decision") != "rejete":
             ids_par_cle.setdefault(r["vue_cle"], []).append(r["ligne"])
     champs_par_cle = {c: (f.get("champs") or {}) for c, f in fiches.items()}
+    from .routes_documents import date_capture  # import tardif : routes_documents importe ce module
     lignes = []
     for v in dossier:
         f = fiches.get(v["cle"]) or {}
         lignes.append(dict({k: v[k] for k in ("cle", "appareil", "nom", "canal", "site", "ptz", "cellulaire", "actif",
                                                "angle", "hors_seetec", "canal_non_declare", "piste", "alerte_nom")},
-                           uuid=f.get("_id"), champs=_champs_json(f.get("champs")),
+                           uuid=f.get("_id"), champs=_champs_json(f.get("champs")), capture=date_capture(v),
                            presence=presence.get(v["cle"], ""), ids_2025=sorted(ids_par_cle.get(v["cle"], []))))
     piste = []
     for v in vues:
