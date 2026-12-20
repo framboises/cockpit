@@ -218,8 +218,10 @@ def test_secteurs_deterministes_et_points_eloignes():
     assert [c["id"] for c in ecartes] == ["paris"]
 
 
-def test_plan_pdf_sans_fond(tmp_path):
-    cams = [{"id": "a", "numero": "001", "nom": "001 - A", "lat": 47.95, "lng": 0.21, "categorie": "voie_publique",
+def test_plan_pdf_sans_fond(tmp_path, monkeypatch):
+    import cameras_dossier as CD
+    monkeypatch.setattr(CD, "TILE_DIR", str(tmp_path / "ortho_vide"))     # pages de secteur : orthophotos
+    cams =[{"id": "a", "numero": "001", "nom": "001 - A", "lat": 47.95, "lng": 0.21, "categorie": "voie_publique",
              "valide": False, "vues": [{"nom": "a", "ptz": False, "cone": {"az": 10, "fov": 50, "range": 40},
                                         "categorie": "voie_publique", "valide": False, "vpc": "oui", "masques": None}]},
             {"id": "b", "numero": "002", "nom": "002 - B", "lat": None, "lng": None, "categorie": "a_classer",
