@@ -109,6 +109,7 @@ INTERDITS = [
     ("immatriculation", re.compile(r"\b[A-HJ-NP-TV-Z]{2}[- ]?\d{3}[- ]?[A-HJ-NP-TV-Z]{2}\b")),
     ("element de patrouille", re.compile(r"(?i)\b(patrouilles?|itin[ée]raires?|rondes?|effectifs?)\b")),
     ("secteur sans camera", re.compile(r"(?i)\b(hors couverture|sans cam[ée]ra|non couverts?)\b")),
+    ("code technique", M.CODE_TECHNIQUE),
 ]
 
 
@@ -334,7 +335,8 @@ _CTX = threading.local()
 def _h(s):
     vus = getattr(_CTX, "sigles", None)
     if vus is not None:
-        s = M.developper(s, vus)
+        # Piece du dossier : codes techniques retires, sigles developpes
+        s = M.developper(M.public(s), vus)
     s = str(s if s is not None else "").replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\n", "<br/>")
     return re.sub(r"\[(?:à|À) (?:compléter|COMPLÉTER)[^\]]*\]", lambda m: '<font color="#c0392b">%s</font>' % m.group(0), s)
 
@@ -498,8 +500,10 @@ def rendre_fiches(src, fiches, sect_de, sortie, projet, entete):
     st = _styles()
     doc, page = _doc(sortie, "Fiches des caméras", projet, entete)
     els = [Paragraph("Fiches des caméras", st["h1"]),
-           Paragraph("Caméras ajoutées, modifiées ou remplacées depuis l'arrêté de référence, et toute caméra dont une "
-                     "vue porte sur la voie publique. Positions et angles : voir les plans (partie 3).", st["note"])]
+           Paragraph(_h("Caméras ajoutées, modifiées ou remplacées depuis l'arrêté de référence, et toute caméra dont une "
+                        "vue porte sur la voie publique. Positions et angles : voir les plans (partie 3). Type : caméra "
+                        "fixe ou PTZ. Les codes de zones (P1A à P9C, T34, C9, HOU...) sont des désignations internes des "
+                        "zones."), st["note"])]
     for c, e, voit in fiches:
         nom = _propre(c["nom"])
         titre = nom if nom.startswith(c["numero"]) else "%s - %s" % (c["numero"], nom)
@@ -540,9 +544,8 @@ def rendre_annexes(src, sortie, projet, entete):
         imps = src["faits"].get("imports") or []
         per = [i.get("periode") for i in imps if i.get("periode")]
         periode = (" Période : %s." % " ; ".join("%s à %s" % tuple(p) for p in per if len(p) == 2)) if per else ""
-        els.append(Paragraph(_h("Chiffres agrégés et anonymes, sur toute la période. Dans chaque colonne, les types de "
-                                "moins de 3 faits sont regroupés en « Autres types » ; un regroupement encore inférieur "
-                                "à 3 est indiqué « < 3 »." + periode), st["note"]))
+        els.append(Paragraph(_h("Chiffres agrégés et anonymes, sur toute la période ; chaque fait n'est compté "
+                                "qu'une fois." + periode), st["note"]))
         for titre, axe, larg in (("Faits constatés par type et par année", "annee", 60),
                                  ("Faits constatés par type et par secteur", "secteur", None)):
             x = F.croiser(lignes, axe)
@@ -555,7 +558,7 @@ def rendre_annexes(src, sortie, projet, entete):
             if axe == "secteur":
                 # Libelle court de l'import ("Secteur 9") -> nom du secteur du plan
                 noms = {s["nom"].split(" - ")[0]: s["nom"] for s in src["secteurs"]}
-                els.append(Paragraph(_h("Colonnes : " + " ; ".join("%s = %s" % (_court(c), noms.get(c, c)) for c in x["colonnes"]) + ". « regr. » : faits du type comptés dans « Autres types » de la colonne ; les totaux par type ne les comprennent pas."),
+                els.append(Paragraph(_h("Colonnes : " + " ; ".join("%s = %s" % (_court(c), noms.get(c, c)) for c in x["colonnes"]) + "."),
                                      st["note"]))
     else:
         els.append(Paragraph("Faits constatés : facultatif, aucun tableau agrégé validé.", st["note"]))
@@ -676,7 +679,7 @@ def _controle_pdf(chemin, type_doc, pages=None):
     trouve = verifier_confidentialite(texte)
     if type_doc == "cerfa":
         trouve = [t for t in trouve if t[0] in ("adresse IP", "adresse MAC", "identifiant technique (UUID)",
-                                                "identifiant technique (base)", "flux video")]
+                                                "identifiant technique (base)", "flux video", "code technique")]
     if trouve:
         raise Refus("Element confidentiel dans le document (%s) : generation arretee. %s" % (
             trouve[0][0], "; ".join(sorted({t[0] for t in trouve}))))

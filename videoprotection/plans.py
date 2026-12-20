@@ -528,7 +528,7 @@ def _legende(c, x, y, avec_cones=False):
     if avec_cones:
         c.drawString(x, yy, "Triangle : angle de vue dessine (azimut, ouverture, portee)")
         yy -= 10
-        c.drawString(x, yy, "Cercle pointille : PTZ, zone atteignable a portee nominale")
+        c.drawString(x, yy, "Cercle pointille : camera orientable (PTZ), zone atteignable")
         yy -= 10
     return yy
 
@@ -581,7 +581,8 @@ def rendre(type_plan, cams, secteurs, rep_fonds, entete, sortie, projet=True):
     vus = set()                  # sigles : nom complet a la premiere mention du document
 
     def nm(t):
-        return M.developper(t, vus)
+        # Piece du dossier : codes techniques retires, sigles developpes
+        return M.developper(M.public(t), vus)
 
     def page_carte(titre, sous, cams_page, z, etiquettes, cones, enveloppes, info):
         nonlocal complet, pages

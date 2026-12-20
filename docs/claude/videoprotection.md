@@ -152,9 +152,26 @@ personnelles et de securite) : seul `videoprotection/cerfa_13806.py` en vient.
   n'est servi par aucune route generique.
 - Generation du dossier : processus detache en priorite basse (environ 11 s
   pour 83 pages en recette), jamais dans un fil de Waitress.
-- Sigles : `modele.SIGLES` (sens CONFIRME seulement, jamais devine) ; nom
-  complet suivi du sigle a la premiere mention de chaque document
-  (`production._h` par document, `plans.rendre` titres et tableaux).
+- Sigles : `modele.SIGLES` (sens CONFIRME seulement, jamais devine : PEC,
+  PTZ, VL, LAPI, MB, routes RD / D) ; nom complet suivi du sigle a la
+  premiere mention de chaque document (`production._h` par document,
+  `plans.rendre` titres et tableaux). `SIGLES_A_PRECISER` (CIK, EPNT, CMP,
+  CMS, DSE, DAB, BPO, LMEM, GPX) : laisses tels quels, jamais developpes.
+- Codes techniques JAMAIS dans une piece (decision du 20/12/2026) : `[F]`,
+  `[F180]`, `FX-`, `TH-`, `QNV-`, marques. `modele.public` les retire dans
+  `_h` et dans les plans ; `production.INTERDITS` ("code technique") arrete
+  la generation si un code passe quand meme (Cerfa compris). Chaque camera
+  garde son repere (numero, sinon `X<n>`) et son nom de lieu. Correspondance
+  repere / nom Cockpit : `scripts/vp_correspondance.py` (CSV hors depot,
+  jamais joint ni servi ; a refaire a chaque version, `X<n>` depend de la
+  source).
+- Annexe des faits : VRAIS NOMBRES (`faits.croiser`, decision du
+  20/12/2026 : totaux agreges, personne n'est identifiable), ni seuil ni
+  regroupement ; `faits.regrouper` (seuil 3) reste pour un usage futur.
+- Exploitant a confirmer : decision `exploitant` (`vp_decisions.py`, cle
+  `exploitants`) -> entite proposee `a_confirmer`, controle bloquant tant
+  qu'une personne n'a pas valide l'entite de la vue (cameras du batiment du
+  PEC, `decisions_2026-12-20c.json`). Hors liste des decisions a valider.
 - Texte des risques : `{N_AJOUTEES}` remplace au rendu par le nombre de
   cameras ajoutees depuis l'arrete (`production.variables`), fige au verrou.
 - Rejeu : `vp_decisions.py` accepte `"etat"` par champ de campagne

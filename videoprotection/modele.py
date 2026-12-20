@@ -19,7 +19,8 @@ from datetime import date, datetime
 REGIMES = {"ouvert_public": "Ouvert au public", "voie_publique": "Voie publique",
            "non_ouvert_public": "Non ouvert au public"}
 VOIE_CHAMP = {"oui": "Oui", "non": "Non", "masquee": "Masquee", "a_verifier": "A verifier"}
-ENTITES = {"aco": "ACO", "musee": "Musee", "technoparc": "Technoparc", "autre": "Autre"}
+ENTITES = {"aco": "ACO", "musee": "Musee", "technoparc": "Technoparc", "autre": "Autre",
+           "a_confirmer": "Exploitant a confirmer"}
 PERMANENCES = {"permanente": "Permanente", "temporaire": "Temporaire"}
 EN_SERVICE = {True: "En service", False: "Hors service"}
 ENREGISTREMENT = {True: "Avec enregistrement", False: "Sans enregistrement"}
@@ -266,7 +267,13 @@ def propositions(vue, faits=(), decisions=None):
     if not vue.get("hors_seetec"):
         p["en_service"] = _p(vue["actif"], "Appareil et canal actifs" if vue["actif"]
                              else "Appareil ou canal desactive", "cockpit")
-    if site in ENTITE_PAR_SITE:
+    xp = decisions.get("exploitant") or {}
+    if xp.get("motif"):
+        # Exploitant a confirmer (ex. batiment du PEC) : bloque le dossier
+        # tant qu'une personne n'a pas valide l'entite de la vue
+        p["entite"] = _p("a_confirmer", "Exploitant a confirmer : %s%s" % (
+            xp["motif"], " (%s)" % xp["source"] if xp.get("source") else ""), "decision")
+    elif site in ENTITE_PAR_SITE:
         p["entite"] = _p(ENTITE_PAR_SITE[site], "Site %s" % vue["site"], "site")
     rp = decisions.get("remplacement") or {}
     if rp.get("travaux") == "termine":
@@ -767,7 +774,12 @@ def ecarts_versions(a, b):
 # Sens CONFIRME par le responsable du dossier, jamais devine (un sigle absent
 # d'ici reste tel quel). A la premiere mention de chaque document : nom
 # complet suivi du sigle ; ensuite le sigle seul.
-SIGLES = {"PEC": "Porsche Experience Center"}
+SIGLES = {"PEC": "Porsche Experience Center", "PTZ": "caméra orientable", "VL": "véhicules légers",
+          "LAPI": "lecture automatisée des plaques d'immatriculation", "MB": "Maison Blanche"}
+# Routes : RD92, D140BIS -> "route departementale 92 (RD92)" a la premiere mention
+_ROUTE = re.compile(r"(?<![\w(])(R?D)(\d{2,3})(\s?BIS)?\b")
+# Sigles laisses tels quels, sens a preciser par le responsable du dossier
+SIGLES_A_PRECISER = ["CIK", "EPNT", "CMP", "CMS", "DSE", "DAB", "BPO", "LMEM", "GPX"]
 
 
 def developper(texte, vus):
@@ -780,5 +792,35 @@ def developper(texte, vus):
         vus.add(sigle)
         if "%s (%s)" % (nom, sigle) in s:
             continue
-        s = re.sub(r"(?<!\()\b%s\b" % sigle, "%s (%s)" % (nom, sigle), s, count=1)
+        s = re.sub(r"(?<!\()\b%s\b" % sigle, lambda m: "%s (%s)" % (nom, sigle), s, count=1)
+    if "RD" not in vus and _ROUTE.search(s):
+        vus.add("RD")
+        s = _ROUTE.sub(lambda m: "route départementale %s%s (%s)" % (
+            m.group(2), " bis" if m.group(3) else "", m.group(0)), s, count=1)
     return s
+
+
+# ---------------------------------------------------------------- codes techniques
+# Jamais dans une piece du dossier (decision du 20/12/2026) : repere de
+# l'export ([F], [F180]), numero d'appareil du fabricant (FX-, TH-), modele
+# (QNV-), marque. Chaque camera garde son repere (numero) et son nom de lieu ;
+# correspondance avec le nom Cockpit : scripts/vp_correspondance.py (hors PDF).
+_CODES_TECHNIQUES = [re.compile(r"\[F\d*\]"), re.compile(r"\b(?:FX|TH)-?\d+\b"), re.compile(r"\bQNV-?\w+\b"),
+                     re.compile(r"\b(?:HIK|Hikvision|Hanwha)\b", re.I)]
+CODE_TECHNIQUE = re.compile(r"\[F\d*\]|\b(?:FX|TH)-\d+|\bQNV-\w+|\b(?:HIK|Hikvision|Hanwha)\b")
+
+
+def public(texte):
+    """Texte d'une piece du dossier : codes techniques retires, separateurs
+    orphelins nettoyes."""
+    s = str(texte if texte is not None else "")
+    if not CODE_TECHNIQUE.search(s) and not re.search(r"\b(?:FX|TH)\d+\b|\[F\d*\]", s):
+        return s
+    for rx in _CODES_TECHNIQUES:
+        s = rx.sub(" ", s)
+    s = re.sub(r"[ \t]*-[ \t]*(?:-[ \t]*)+", " - ", s)      # "091 - [F] - Porte" -> "091 - Porte"
+    s = re.sub(r"(?<=\w)-(?=[ \t]|$|\))", "", s)            # "CMP-FX31" -> "CMP"
+    s = re.sub(r"\([ \t]*-[ \t]*", "(", s)
+    s = re.sub(r"[ \t]+-[ \t]*(?=\)|$)", "", s)
+    s = re.sub(r"[ \t]{2,}", " ", s)
+    return re.sub(r"^[ \t]*-[ \t]*", "", s).strip()

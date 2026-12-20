@@ -184,9 +184,11 @@ def decisions(d, types=TYPES_DECISION, actives=True):
 
 
 def decisions_par_app(d):
-    """{camera_id: {"exclusion": {...}, "remplacement": {...}}} (non rejetees)."""
+    """{camera_id: {"exclusion": {...}, "remplacement": {...}, "exploitant": {...}}}
+    (non rejetees). "exploitant" : exploitant de la camera a confirmer, porte
+    par la proposition d'entite (hors liste des decisions a valider)."""
     out = {}
-    for x in decisions(d, ("exclusion", "remplacement")):
+    for x in decisions(d, ("exclusion", "remplacement", "exploitant")):
         out.setdefault(x["camera_id"], {})[x["type"]] = x
     return out
 

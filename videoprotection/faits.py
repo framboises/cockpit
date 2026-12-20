@@ -185,7 +185,6 @@ def regrouper(lignes, seuil=SEUIL_CASE):
 
 
 ORDRE_TYPES = ["vol", "agression", "degradation", "rixe", "intrusion"]
-REGROUPE = "regr."
 
 
 def _rang_type(t):
@@ -196,12 +195,13 @@ def _rang_type(t):
     return len(ORDRE_TYPES)
 
 
-def croiser(lignes, axe, seuil=SEUIL_CASE):
-    """Tableau croise type x axe ("annee" ou "secteur") sur toute la periode.
-    Aucune case inferieure au seuil : dans chaque colonne, les types sous le
-    seuil sont regroupes en "Autres types" ; un regroupement encore sous le
-    seuil s'affiche "< 3". Types dans l'ordre vols, agressions,
-    degradations, rixes, puis intrusions.
+def croiser(lignes, axe):
+    """Tableau croise type x axe ("annee" ou "secteur") sur toute la periode,
+    en VRAIS NOMBRES (decision du 20/12/2026 : ces totaux agreges n'identifient
+    personne ; aucun seuil, aucun regroupement, les totaux par type sont
+    exacts). Case vide : "-". Types dans l'ordre vols, agressions,
+    degradations, rixes, puis intrusions ; "Lieu non precise" en derniere
+    colonne.
     -> {"colonnes": [...], "lignes": [{"type", "cases": [lib, ...], "total": lib}], "total": n}"""
     cle = (lambda x: x["mois"][:4]) if axe == "annee" else (lambda x: x["secteur"])
     par = {}
@@ -211,28 +211,12 @@ def croiser(lignes, axe, seuil=SEUIL_CASE):
             par[cle(x)][x["type"]] += x["nombre"]
     cols = sorted(par, key=lambda c: (M.sans_accent(c).lower().startswith("lieu non"), M.naturel(c)))
     types = sorted({t for c in par.values() for t in c}, key=lambda t: (_rang_type(t), t))
-    grille, autres = {}, {}
-    for c in cols:
-        for t, n in par[c].items():
-            if n >= seuil:
-                grille[(t, c)] = n
-            else:
-                autres[c] = autres.get(c, 0) + n
-    lib = lambda n: "-" if not n else (str(n) if n >= seuil else "< %d" % seuil)
-    # Case d'un type present mais sous le seuil : "regr." (compte dans "Autres types")
-    case = lambda t, c: lib(grille[(t, c)]) if (t, c) in grille else (REGROUPE if par[c].get(t) else "-")
-    out = []
-    for t in types:
-        if any((t, c) in grille for c in cols):
-            tot = sum(grille.get((t, c), 0) for c in cols)
-            out.append({"type": t, "cases": [case(t, c) for c in cols], "total": lib(tot)})
-    if any(autres.values()):
-        out.append({"type": AUTRES_TYPES, "cases": [lib(autres.get(c, 0)) for c in cols],
-                    "total": lib(sum(autres.values()))})
+    lib = lambda n: str(n) if n else "-"
+    out = [{"type": t, "cases": [lib(par[c].get(t, 0)) for c in cols],
+            "total": lib(sum(par[c].get(t, 0) for c in cols))} for t in types]
     totaux = [sum(par[c].values()) for c in cols]
     out.append({"type": "Total", "cases": [lib(n) for n in totaux], "total": lib(sum(totaux))})
     return {"colonnes": cols, "lignes": out, "total": sum(totaux)}
-
 
 def synthese(lignes):
     """Totaux par annee et type (pour le rapport de presentation)."""

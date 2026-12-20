@@ -272,21 +272,18 @@ def test_croiser_type_annee_et_secteur():
     a = F.croiser(lignes, "annee")
     assert a["colonnes"] == ["2024", "2025"]
     cases = {r["type"]: r["cases"] for r in a["lignes"]}
+    # Vrais nombres : aucun seuil, aucun regroupement, totaux par type exacts
     assert cases["Vol"] == ["5", "-"] and cases["Agression"] == ["-", "4"]
-    # Rixe (1) en 2024 et Intrusion (1) en 2025 : regroupes, reste < 3
-    assert cases[F.AUTRES_TYPES] == ["< 3", "< 3"]
-    assert "Rixe" not in cases and "Intrusion" not in cases
+    assert cases["Rixe"] == ["1", "-"] and cases["Intrusion"] == ["-", "1"]
     tot = {r["type"]: r["total"] for r in a["lignes"]}
-    assert tot["Total"] == "11"
-    s = F.croiser(lignes, "secteur")
-    assert s["colonnes"] == ["S1", "S2"]
-    # Vol present partout ; Agression seulement en S2 ; une case sous le seuil est "regr."
-    s2 = F.croiser(lignes + [{"mois": "2025-08", "secteur": "S2", "type": "Vol", "nombre": 1}], "secteur")
-    assert {r["type"]: r["cases"] for r in s2["lignes"]}["Vol"] == ["5", F.REGROUPE]
+    assert tot["Total"] == "11" and tot["Rixe"] == "1"
+    s = F.croiser(lignes + [{"mois": "2025-08", "secteur": "Lieu non précisé", "type": "Vol", "nombre": 1}], "secteur")
+    assert s["colonnes"] == ["S1", "S2", "Lieu non précisé"]
+    assert {r["type"]: r["total"] for r in s["lignes"]}["Vol"] == "6"
     for r in a["lignes"] + s["lignes"]:
-        for v in r["cases"]:
-            assert v in ("-", "< 3", F.REGROUPE) or int(v) >= 3
-
+        for v in r["cases"] + [r["total"]]:
+            assert v == "-" or int(v) >= 1
+    assert sum(int(r["total"]) for r in s["lignes"] if r["type"] != "Total") == s["total"] == 12
 
 def test_limites_secteurs_et_rattachement():
     cams = [{"id": "a%d" % i, "lat": 47.950 + i * 0.0001, "lng": 0.200} for i in range(3)] + \
@@ -336,3 +333,41 @@ def test_page_web_facultative_et_procedure_multiligne():
     blocs, manques = T.contenu_droit_acces(DONNEES)
     assert dict(blocs)["Procédure"] == "1. Reception.\n2. Mise de cote."
     assert "Un mois" in dict(blocs)["Délai de réponse"]
+
+
+# ---------------------------------------------------------------- sigles et codes techniques
+def test_codes_techniques_retires_des_pieces():
+    cas = {"091 - [F] - Porte Karting VL": "091 - Porte Karting VL",
+           "X201 - FX-50 PEC Expo voitures  QNV-7080R": "X201 - PEC Expo voitures",
+           "068 - [F180] Maison Blanche - Gué Gilet": "068 - Maison Blanche - Gué Gilet",
+           "152 ([F] - Porte CIK), 153 (Porte Sud)": "152 (Porte CIK), 153 (Porte Sud)",
+           "X203 - GPX 150 - MB HIK Camera 26": "X203 - GPX 150 - MB Camera 26",
+           "Du 2024-03 au 2026-12 - texte sans code": "Du 2024-03 au 2026-12 - texte sans code"}
+    for brut, attendu in cas.items():
+        assert M.public(brut) == attendu
+        assert not M.CODE_TECHNIQUE.search(M.public(brut))
+    # Un code oublie arrete la generation (controle de confidentialite)
+    assert any(m == "code technique" for m, _ in PR.verifier_confidentialite("Vue FX-52 PEC Hall"))
+
+
+def test_sigles_premiere_mention_par_document():
+    vus = set()
+    a = M.developper("Porte Sud - Voie 6 LAPI, 1 PTZ", vus)
+    assert a == ("Porte Sud - Voie 6 lecture automatisée des plaques d'immatriculation (LAPI), "
+                 "1 caméra orientable (PTZ)")
+    assert M.developper("Voie 5 LAPI, 2 PTZ", vus) == "Voie 5 LAPI, 2 PTZ"
+    r = set()
+    assert M.developper("071 - RD92/D140BIS", r) == "071 - route départementale 92 (RD92)/D140BIS"
+    assert M.developper("082 - RD92", r) == "082 - RD92"
+    # Sigle au sens non confirme : jamais developpe
+    for s in M.SIGLES_A_PRECISER:
+        assert M.developper("Porte %s" % s, set()) == "Porte %s" % s
+
+
+def test_exploitant_a_confirmer_bloque_jusqu_a_validation():
+    vue = {"site": "Enceinte Générale", "nom": "FX-50 PEC Expo", "appareil": "FX-50 PEC Expo", "actif": True,
+           "cellulaire": False, "piste": False}
+    p = M.propositions(vue, (), {"exploitant": {"motif": "batiment du PEC"}})
+    assert p["entite"][0] == "a_confirmer" and p["entite"][2] == "decision"
+    champs, _ = M.fusionner({"entite": {"v": "aco", "etat": "valide"}}, p, "t")
+    assert champs["entite"]["v"] == "aco"      # une valeur validee n'est jamais remplacee

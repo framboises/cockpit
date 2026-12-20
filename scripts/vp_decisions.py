@@ -15,6 +15,8 @@ qui corrigent une proposition precedente :
   campagne            [{"chemin", "valeur", "provenance", "etat"?}] : champ repris
                        (etat : a_confirmer par defaut, confirme, a_fournir)
                        "a confirmer" (jamais un champ deja confirme)
+  exploitants         [{"appareil", "motif"}] : exploitant a confirmer (entite
+                       proposee "a confirmer", bloquante jusqu'a validation)
   reparer_doublons_2025 : true -> lignes 2025 a ID en double
 Chaque nom d'appareil doit designer UN appareil hors piste, sinon rien n'est
 ecrit.
@@ -62,6 +64,8 @@ def cle_identite(doc):
         return {"type": t, "camera_id": doc["camera_id"], "travaux": doc["travaux"], "lignes": doc["lignes"]}
     if t == "remplacement_libre":
         return {"type": t, "devis": doc["devis"]}
+    if t == "exploitant":
+        return {"type": t, "camera_id": doc["camera_id"], "motif": doc["motif"]}
     return {"type": t, "ligne": doc["ligne"], "sort": doc["sort"]}
 
 
@@ -99,6 +103,10 @@ def preparer(d, src):
             raise Refus("Lignes 2025 inconnues : %s" % inconnues)
         ops.append({"type": "remplacement", "camera_id": a["id"], "appareil": a["nom"], "travaux": r["travaux"],
                     "date": r.get("date"), "lignes": lg, "source": r.get("source", source), "note": r.get("note", "")})
+    for e in src.get("exploitants") or []:
+        a = resoudre(apps, e.get("appareil"), e.get("appareil_commence"))
+        ops.append({"type": "exploitant", "camera_id": a["id"], "appareil": a["nom"], "motif": e["motif"],
+                    "source": e.get("source", source)})
     for r in src.get("remplacements_non_rapproches") or []:
         ops.append({"type": "remplacement_libre", "devis": r["devis"], "note": r.get("note", ""),
                     "source": r.get("source", source)})
