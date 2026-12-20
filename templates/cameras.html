@@ -101,6 +101,11 @@
             <span class="material-symbols-outlined">menu_book</span><span><b>Dossier cameras</b><small>Existant, une planche par vue (admins)</small></span>
           </button>
           {% endif %}
+          {% if vp_autorise() %}
+          <a class="cm-menu-item" href="/videoprotection" role="menuitem">
+            <span class="material-symbols-outlined">policy</span><span><b>Dossier videoprotection</b><small>Prefecture : tri, rapprochement, Cerfa</small></span>
+          </a>
+          {% endif %}
           <div class="cm-menu-sec">Reglages</div>
           <button class="cm-menu-item" id="cm-models-btn" type="button" role="menuitem">
             <span class="material-symbols-outlined">inventory_2</span><span><b>Modeles</b><small>Objectifs et fiches techniques</small></span>
