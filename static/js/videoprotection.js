@@ -276,8 +276,33 @@
     }
 
     // ------------------------------------------------------------ synthese
+    function renderComparaison() {
+        var c = S.d.comparaison || {}, box = $("vp-comparaison");
+        if (!box) {
+            box = document.createElement("div");
+            box.id = "vp-comparaison";
+            box.className = "vp-comparaison";
+            $("vp-table-synth").parentNode.insertBefore(box, $("vp-table-synth"));
+        }
+        var dp = c.declaration_precedente || {}, ar = c.arrete || {}, mv = c.module_valide || {},
+            mp = (c.module_propose || {}).provisoires || {}, mq = (c.module_propose || {}).manques || {};
+        var n = function (x) { return x == null ? "-" : esc(x); };
+        var lignes = [["interieures", "Interieures"], ["exterieures", "Exterieures"], ["voie_publique", "Voyant la voie publique"], ["total", "Total"]];
+        box.innerHTML = '<h3 class="vp-h3">Nombres de cameras : declaration precedente, arrete et module</h3>' +
+            '<table class="vp-table vp-table-compact"><thead><tr><th>Categorie</th><th class="num">Cerfa' + (dp.date ? " du " + esc(frDate(dp.date)) : "") +
+            '</th><th class="num">Arrete' + (c.arrete_numero ? " n. " + esc(c.arrete_numero) : "") +
+            '</th><th class="num">Module, valeurs validees</th><th class="num">Module, propositions comprises</th></tr></thead><tbody>' +
+            lignes.map(function (l) {
+                return "<tr" + (l[0] === "total" ? ' class="vp-tot-aco-row"' : "") + "><td>" + l[1] + '</td><td class="num">' + n(dp[l[0]]) +
+                    '</td><td class="num">' + n(ar[l[0]]) + '</td><td class="num">' + n(mv[l[0]]) + '</td><td class="num">' + n(mp[l[0]]) + "</td></tr>";
+            }).join("") + "</tbody></table>" +
+            '<div class="vp-sub2">Comparaison seulement : le Cerfa ne reprend que les valeurs validees, une fois toutes les vues classees.' +
+            (mq.categorie ? " Encore a classer (propositions comprises) : " + mq.categorie + " camera(s)." : "") + "</div>";
+    }
+
     function renderSynth() {
         renderEvol();
+        renderComparaison();
         var t = S.d.tableau, tb = $("vp-table-synth");
         tb.tBodies[0].innerHTML = t.map(function (r) {
             return '<tr class="vp-per-' + esc(r.perimetre) + '"><td>' + esc(r.perimetre_lib) + "</td><td>" + esc(r.site) + "</td><td>" + esc(r.type) + "</td><td>" + esc(r.cockpit) + "</td><td>" + esc(r.inventaire_2025) +

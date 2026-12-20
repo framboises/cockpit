@@ -267,6 +267,11 @@ def propositions(vue, faits=(), decisions=None):
     if not vue.get("hors_seetec"):
         p["en_service"] = _p(vue["actif"], "Appareil et canal actifs" if vue["actif"]
                              else "Appareil ou canal desactive", "cockpit")
+    em = decisions.get("emplacement") or {}
+    if em.get("valeur") in EMPLACEMENTS:
+        # Emplacement propose par une decision (ex. "interieure, a confirmer")
+        p["emplacement"] = _p(em["valeur"], "%s, a confirmer : %s%s" % (
+            EMPLACEMENTS[em["valeur"]], em.get("motif", ""), " (%s)" % em["source"] if em.get("source") else ""), "decision")
     xp = decisions.get("exploitant") or {}
     if xp.get("motif"):
         # Exploitant a confirmer (ex. batiment du PEC) : bloque le dossier
@@ -689,15 +694,17 @@ def evolutions(vues, champs_par_cle, rapprochements, remplacements, lignes=None,
 
 
 # ---------------------------------------------------------------- nombres du Cerfa (rubrique 4-1)
-def nombres_cerfa(vues, champs_par_cle, unite="appareil"):
+def nombres_cerfa(vues, champs_par_cle, unite="appareil", avec_propositions=False):
     """Nombres de cameras par categorie, calcules sur les valeurs VALIDEES
     seulement : perimetre circuit, en service, puis voie publique (regime)
     sinon emplacement. Par appareil : voie publique si une de ses vues l'est,
     sinon exterieure si une vue l'est, sinon interieure. Tant qu'une valeur
-    manque, les nombres restent vides (None) et les manques sont comptes."""
+    manque, les nombres restent vides (None) et les manques sont comptes.
+    avec_propositions : comptes INDICATIFS de l'ecran (valeurs proposees
+    comprises), jamais repris dans le Cerfa."""
     def val(cle, champ):
         c = (champs_par_cle.get(cle) or {}).get(champ) or {}
-        return c.get("v") if c.get("etat") == "valide" else None
+        return c.get("v") if c.get("etat") == "valide" or (avec_propositions and c.get("etat") == "propose") else None
     manques = {"perimetre": 0, "en_service": 0, "categorie": 0}
     retenues = []
     for v in vues:

@@ -17,6 +17,13 @@ qui corrigent une proposition precedente :
                        "a confirmer" (jamais un champ deja confirme)
   exploitants         [{"appareil", "motif"}] : exploitant a confirmer (entite
                        proposee "a confirmer", bloquante jusqu'a validation)
+  emplacements        [{"appareil", "valeur" (interieure|exterieure), "motif"}] :
+                       emplacement PROPOSE (a confirmer, jamais valide ici ;
+                       le Cerfa ne compte que les valeurs validees)
+  declaration_precedente {"date", "interieures", "exterieures", "voie_publique",
+                       "total", "provenance"} : chiffres de la declaration
+                       precedente, affiches a cote de ceux du module (jamais
+                       repris dans le Cerfa)
   reparer_doublons_2025 : true -> lignes 2025 a ID en double
 Chaque nom d'appareil doit designer UN appareil hors piste, sinon rien n'est
 ecrit.
@@ -66,6 +73,8 @@ def cle_identite(doc):
         return {"type": t, "devis": doc["devis"]}
     if t == "exploitant":
         return {"type": t, "camera_id": doc["camera_id"], "motif": doc["motif"]}
+    if t == "emplacement":
+        return {"type": t, "camera_id": doc["camera_id"], "valeur": doc["valeur"]}
     return {"type": t, "ligne": doc["ligne"], "sort": doc["sort"]}
 
 
@@ -107,6 +116,12 @@ def preparer(d, src):
         a = resoudre(apps, e.get("appareil"), e.get("appareil_commence"))
         ops.append({"type": "exploitant", "camera_id": a["id"], "appareil": a["nom"], "motif": e["motif"],
                     "source": e.get("source", source)})
+    for e in src.get("emplacements") or []:
+        if e.get("valeur") not in M.EMPLACEMENTS:
+            raise Refus("Emplacement inconnu : %r" % e)
+        a = resoudre(apps, e.get("appareil"), e.get("appareil_commence"))
+        ops.append({"type": "emplacement", "camera_id": a["id"], "appareil": a["nom"], "valeur": e["valeur"],
+                    "motif": e.get("motif", ""), "source": e.get("source", source)})
     for r in src.get("remplacements_non_rapproches") or []:
         ops.append({"type": "remplacement_libre", "devis": r["devis"], "note": r.get("note", ""),
                     "source": r.get("source", source)})
@@ -244,6 +259,16 @@ def main():
             camp = S.campagne_courante(d)
             S.audit(d, QUI, "campagne_champ", cible=camp["_id"], avant=cur, apres=valeur,
                     detail={"chemin": chemin, "etat": "a_confirmer"})
+    dp = src.get("declaration_precedente")
+    if dp:
+        cles = ("interieures", "exterieures", "voie_publique")
+        if not all(isinstance(dp.get(k), int) and dp[k] >= 0 for k in cles) or dp.get("total") != sum(dp[k] for k in cles):
+            sys.exit("Refus, declaration precedente incoherente : %r" % dp)
+        aut = S.autorisation_courante(d) or {}
+        print(" - declaration precedente du %s : %s" % (dp.get("date"), ", ".join("%s %s" % (k, dp[k]) for k in cles + ("total",))))
+        if o.apply and aut and aut.get("declaration_precedente") != dp:
+            d["vp_autorisations"].update_one({"_id": aut["_id"]}, {"$set": {"declaration_precedente": dp}})
+            S.audit(d, QUI, "declaration_precedente", cible=aut["_id"], avant=aut.get("declaration_precedente"), apres=dp)
     if src.get("unite_compte") in M.UNITES:
         print(" - unite de compte : %s" % src["unite_compte"])
         if o.apply:

@@ -337,3 +337,8 @@ annexe. Signature et cachet jamais remplis.
   meme point (normal, pas une anomalie).
 - `source.seetec` (ligne d'export brute) n'est jamais lue : seule son
   existence est testee.
+
+## Emplacement a confirmer et comparaison des nombres (20/12/2026)
+
+- Decision `emplacement` (`vp_decisions.py`, cle `emplacements`) : propose une valeur "interieure, a confirmer" sur la fiche ; jamais validee par le script, jamais ecrasant une valeur validee.
+- `declaration_precedente` (cle du meme script) : chiffres de la declaration precedente, portes par l'autorisation courante. Onglet Synthese : Cerfa precedent, arrete, module (valeurs validees) et module (propositions comprises), en comparaison seulement. Le Cerfa ne reprend que les valeurs validees (`nombres_cerfa`, `avec_propositions=False`).
