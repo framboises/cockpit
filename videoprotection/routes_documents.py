@@ -244,7 +244,9 @@ def dossier_generer():
     script = os.path.join(current_app.root_path, "scripts", "vp_dossier.py")
     drapeaux = 0
     if os.name == "nt":
-        drapeaux = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW
+        # Priorite basse : la generation ne prend jamais le pas sur Cockpit
+        drapeaux = (subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW
+                    | subprocess.BELOW_NORMAL_PRIORITY_CLASS)
     journal = os.path.join(current_app.root_path, "uploads", "videoprotection", "productions")
     os.makedirs(journal, exist_ok=True)
     with open(os.path.join(journal, "vp_dossier.log"), "ab") as sortie:

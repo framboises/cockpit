@@ -75,7 +75,7 @@ def contenu_affiche(don):
         ("Conservation des images", ("%s jours au plus, puis destruction automatique" % jours) if jours not in (None, "")
          else "[à compléter : durée de conservation]"),
         ("Vos droits", "Accès aux images vous concernant (visionnage ou copie), rectification, effacement et "
-                       "limitation : adressez-vous à " + contact + ((" - tel. %s" % tel) if tel else "") + "."),
+                       "limitation : adressez-vous au service suivant : " + contact + ((" - tel. %s" % tel) if tel else "") + "."),
         ("Réclamation", "Vous pouvez introduire une réclamation auprès de la CNIL (www.cnil.fr). Toute difficulté "
                         "de fonctionnement du système peut être portée devant la commission départementale de "
                         "vidéoprotection."),
@@ -88,7 +88,7 @@ def contenu_affiche(don):
     # sont donnees par le service du droit d'acces, sans "a completer".
     page_web = R.lire(don, "affichage.page_web")
     blocs.append(("Informations complètes", page_web if page_web else
-                  "Sur simple demande auprès de " + v("droit_acces.service", "service du droit d'accès") + "."))
+                  "Sur simple demande auprès du service suivant : " + v("droit_acces.service", "service du droit d'accès") + "."))
     return blocs, manques
 
 

@@ -30,6 +30,7 @@ import hashlib
 import os
 import re
 import tempfile
+import threading
 import uuid
 from datetime import datetime
 
@@ -327,7 +328,13 @@ def _styles():
     }
 
 
+_CTX = threading.local()
+
+
 def _h(s):
+    vus = getattr(_CTX, "sigles", None)
+    if vus is not None:
+        s = M.developper(s, vus)
     s = str(s if s is not None else "").replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\n", "<br/>")
     return re.sub(r"\[(?:à|À) (?:compléter|COMPLÉTER)[^\]]*\]", lambda m: '<font color="#c0392b">%s</font>' % m.group(0), s)
 
@@ -336,6 +343,7 @@ def _doc(sortie, titre, projet, entete):
     from reportlab.lib.pagesizes import A4
     from reportlab.platypus import SimpleDocTemplate
     W, H = A4
+    _CTX.sigles = set()          # premiere mention des sigles : par document
 
     def page(c, doc):
         c.saveState()
@@ -418,6 +426,15 @@ def _valeur_lisible(chemin, v):
     return str(v)
 
 
+def variables(texte, chg):
+    """Remplace les nombres calcules par le module dans un texte saisi :
+    {N_AJOUTEES} = cameras ajoutees depuis l'arrete de reference. Le texte
+    d'une campagne verrouillee est rendu depuis la version figee : le nombre
+    ne bouge plus apres le verrou."""
+    tot = (chg or {}).get("totaux") or {}
+    return str(texte).replace("{N_AJOUTEES}", str(tot.get("ajoutee", 0)))
+
+
 def rendre_rapport(src, chg, sortie, projet, entete):
     from reportlab.platypus import PageBreak, Paragraph, Spacer
     st = _styles()
@@ -448,7 +465,7 @@ def rendre_rapport(src, chg, sortie, projet, entete):
             lib = R.CHAMPS[c]["libelle"] if c in R.CHAMPS else c
             if len(chemins) > 1:
                 els.append(Paragraph(_h(lib), st["cb"]))
-            els.append(Paragraph(_h(_valeur_lisible(c, v)), st["p"]))
+            els.append(Paragraph(_h(variables(_valeur_lisible(c, v), chg)), st["p"]))
         if titre.startswith("5."):
             fins = T._finalites(don)
             if fins:
@@ -465,7 +482,7 @@ def rendre_rapport(src, chg, sortie, projet, entete):
     if chg["cameras"]:
         els.append(_table([["N°", "Caméra", "Changement", "Motifs", "Ligne(s) de l'arrêté", "Catégorie"]] +
                           [[x["numero"], x["nom"], x["statut_lib"], x["motifs"], x["lignes"] or "-", x["categorie"]]
-                           for x in chg["cameras"]], [30, 140, 55, 100, 135, 55], st))
+                           for x in chg["cameras"]], [28, 126, 62, 86, 118, 95], st))
     ss = (chg["lignes_2025"] or {}).get("sans_suite") or []
     if ss:
         lib = {"retiree": "Retirée", "a_reposer": "4G reposée aux épreuves", "a_decider": "À décider"}
@@ -499,12 +516,18 @@ def rendre_fiches(src, fiches, sect_de, sortie, projet, entete):
                            [[_propre(v["nom"]), "PTZ" if v["ptz"] else "Fixe", CATEGORIES[v["categorie"]],
                              M.VOIE_CHAMP.get(v.get("vpc"), "-"), M.MASQUES.get(v.get("masques"), "-"),
                              "Dessiné" if v.get("cone") else "À dessiner"] for v in c["vues"]],
-                           [165, 35, 65, 90, 110, 50], st))
+                           [150, 32, 95, 80, 103, 55], st))
         bloc.append(Spacer(1, 6))
         els.append(KeepTogether(bloc))
     if not fiches:
         els.append(Paragraph("Aucune caméra concernée.", st["p"]))
     doc.build(els, onFirstPage=page, onLaterPages=page)
+
+
+def _court(col):
+    """En-tete de colonne : "Secteur 9" -> "S9", "Lieu non precise" -> "NP"."""
+    m = re.match(r"Secteur (\d+)", col)
+    return ("S" + m.group(1)) if m else ("NP" if M.sans_accent(col).lower().startswith("lieu non") else col)
 
 
 def rendre_annexes(src, sortie, projet, entete):
@@ -525,12 +548,15 @@ def rendre_annexes(src, sortie, projet, entete):
             x = F.croiser(lignes, axe)
             n = len(x["colonnes"])
             lc = larg or max(28, int(395 / max(1, n)))
-            entete = ["Type de fait"] + [c if axe == "annee" else c.split(" - ")[0] for c in x["colonnes"]] + ["Total"]
+            entete = ["Type de fait"] + [c if axe == "annee" else _court(c) for c in x["colonnes"]] + ["Total"]
             els += [Paragraph(_h(titre), st["h2"]),
                     _table([entete] + [[r["type"]] + r["cases"] + [r["total"]] for r in x["lignes"]],
                            [90] + [lc] * n + [40], st)]
             if axe == "secteur":
-                els.append(Paragraph(_h("Secteurs : " + " ; ".join(x["colonnes"]) + "."), st["note"]))
+                # Libelle court de l'import ("Secteur 9") -> nom du secteur du plan
+                noms = {s["nom"].split(" - ")[0]: s["nom"] for s in src["secteurs"]}
+                els.append(Paragraph(_h("Colonnes : " + " ; ".join("%s = %s" % (_court(c), noms.get(c, c)) for c in x["colonnes"]) + ". « regr. » : faits du type comptés dans « Autres types » de la colonne ; les totaux par type ne les comprennent pas."),
+                                     st["note"]))
     else:
         els.append(Paragraph("Faits constatés : facultatif, aucun tableau agrégé validé.", st["note"]))
     ep = [e for e in src["epreuves"] if e.get("etat") != "retiree"]

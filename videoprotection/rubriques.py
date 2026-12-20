@@ -34,11 +34,11 @@ RUBRIQUES = [
         _c("rapport_presentation.changements", "Resume des changements", "l"),
     ]},
     {"id": "declarant", "titre": "Declarant et responsable", "cerfa": "2", "ref": "", "champs": [
-        _c("declarant.nom", "Nom"), _c("declarant.prenom", "Prenom"), _c("declarant.fonction", "Fonction"),
+        _c("declarant.nom", "Nom"), _c("declarant.prenom", "Prénom"), _c("declarant.fonction", "Fonction"),
         _c("declarant.raison_sociale", "Raison sociale exacte"), _c("declarant.sigle", "Sigle"),
         _c("declarant.activite", "Activite"), _c("declarant.siret", "SIRET"),
         _c("declarant.voie", "Adresse"), _c("declarant.code_postal", "Code postal"), _c("declarant.commune", "Commune"),
-        _c("declarant.telephone", "Telephone"), _c("declarant.mail", "Courriel"),
+        _c("declarant.telephone", "Téléphone"), _c("declarant.mail", "Courriel"),
         _c("contact_forces.nom", "Contact des forces de l'ordre"), _c("contact_forces.telephone", "Telephone du contact"),
         _c("fonction_signataire", "Fonction habilitant a signer"),
         _c("personne_privee", "Personne morale de droit prive", "b"),
@@ -46,7 +46,7 @@ RUBRIQUES = [
     {"id": "site", "titre": "Site et risques", "cerfa": "2 et 3", "ref": "R. 252-3 1°", "champs": [
         _c("horaires", "Horaires d'ouverture"),
         _c("site.voie", "Adresse du site"), _c("site.code_postal", "Code postal"), _c("site.commune", "Commune"),
-        _c("rapport_presentation.activite", "Activite et frequentation", "l"),
+        _c("rapport_presentation.activite", "Activité et fréquentation", "l"),
         _c("risques", "Risques (texte du Cerfa)", "l"),
         _c("rapport_presentation.risques", "Risques (rapport de presentation)", "l",
            aide="Obligatoire : description des risques auxquels le systeme repond"),
@@ -63,26 +63,26 @@ RUBRIQUES = [
         _c("superficie", "Superficie (rubrique 4-1)"),
     ], "note": "Rubrique 4-1 : nombres CALCULES depuis les cameras validees (jamais saisis). La rubrique 4-2 "
                "(perimetre videoprotege dessine sur carte) arrive avec les plans (lot 3)."},
-    {"id": "technique", "titre": "Caracteristiques techniques", "cerfa": "5", "ref": "R. 252-3 5°", "champs": [
-        _c("technique.description", "Description du systeme", "l"), _c("technique.vms", "Logiciel de gestion (VMS)"),
+    {"id": "technique", "titre": "Caractéristiques techniques", "cerfa": "5", "ref": "R. 252-3 5°", "champs": [
+        _c("technique.description", "Description du système", "l"), _c("technique.vms", "Logiciel de gestion (VMS)"),
         _c("technique.stockage", "Serveurs et stockage", "l"), _c("technique.chiffrement", "Chiffrement"),
         _c("technique.synchronisation_horaire", "Synchronisation horaire"), _c("technique.liaison_4g", "Liaison 4G", "l"),
         _c("retransmission.active", "Retransmission des images", "b"),
-        _c("retransmission.temps_reel", "En temps reel", "b"), _c("retransmission.differe", "En differe", "b"),
+        _c("retransmission.temps_reel", "En temps réel", "b"), _c("retransmission.differe", "En différé", "b"),
         _c("retransmission.destinataires", "Destinataires", "l"),
         _c("rapport_presentation.usage", "Usage des images", "l"),
     ]},
     {"id": "conservation", "titre": "Conservation", "cerfa": "5", "ref": "R. 252-3 8°", "champs": [
-        _c("conservation_jours", "Duree de conservation (jours, 0 a 30)", "e", min=0, max=30),
+        _c("conservation_jours", "Durée de conservation (jours, 0 à 30)", "e", min=0, max=30),
         _c("conservation_justification", "Justification de la duree", "l", requis=True),
     ]},
     {"id": "installateur", "titre": "Installateur et maintenance", "cerfa": "5", "ref": "R. 252-3 9° et 11°", "champs": [
-        _c("installateur.nom", "Societe"), _c("installateur.contact", "Contact"), _c("installateur.adresse", "Adresse"),
-        _c("installateur.siren", "SIREN"), _c("installateur.siret", "SIRET"), _c("installateur.telephone", "Telephone"),
-        _c("installateur.certifie", "Installateur certifie", "b"),
-        _c("installateur.numero", "Numero de certification", aide="\"Certifie\" sans numero est une erreur"),
+        _c("installateur.nom", "Société"), _c("installateur.contact", "Contact"), _c("installateur.adresse", "Adresse"),
+        _c("installateur.siren", "SIREN"), _c("installateur.siret", "SIRET"), _c("installateur.telephone", "Téléphone"),
+        _c("installateur.certifie", "Installateur certifié", "b"),
+        _c("installateur.numero", "Numéro de certification", aide="\"Certifie\" sans numero est une erreur"),
         _c("installateur.date_certification", "Date de certification", "d"),
-        _c("installateur.attestation", "Attestation de conformite remise", "b"),
+        _c("installateur.attestation", "Attestation de conformité remise", "b"),
         _c("maintenance.societe", "Mainteneur"), _c("maintenance.contact", "Contact du mainteneur"),
         _c("maintenance.contrat", "Contrat de maintenance / sous-traitance"),
     ]},
@@ -96,7 +96,7 @@ RUBRIQUES = [
         _c("exploitation.postes_deportes", "Postes deportes", "l"),
     ]},
     {"id": "securite", "titre": "Securite", "cerfa": "8", "ref": "R. 252-3 6°", "champs": [
-        _c("securite.acces_poste", "Controle d'acces au poste", "l"),
+        _c("securite.acces_poste", "Contrôle d'accès au poste", "l"),
         _c("securite.sauvegarde", "Protection des enregistrements", "l"),
         _c("securite.destruction", "Destruction automatique", "l"),
         _c("securite.comptes_nominatifs", "Comptes nominatifs", "l"), _c("securite.mfa", "Authentification forte (MFA)", "l"),
@@ -107,11 +107,11 @@ RUBRIQUES = [
         _c("affichage.modele", "Modele d'affiche"), _c("affichage.page_web", "Page web d'information"),
     ]},
     {"id": "droit_acces", "titre": "Droit d'acces", "cerfa": "10", "ref": "R. 252-3 10°", "champs": [
-        _c("droit_acces.service", "Service"), _c("droit_acces.nom", "Nom"), _c("droit_acces.prenom", "Prenom"),
-        _c("droit_acces.fonction", "Fonction"), _c("droit_acces.telephone", "Telephone"),
+        _c("droit_acces.service", "Service"), _c("droit_acces.nom", "Nom"), _c("droit_acces.prenom", "Prénom"),
+        _c("droit_acces.fonction", "Fonction"), _c("droit_acces.telephone", "Téléphone"),
         _c("droit_acces.mail", "Courriel"), _c("droit_acces.voie", "Adresse"),
         _c("droit_acces.code_postal", "Code postal"), _c("droit_acces.commune", "Commune"),
-        _c("droit_acces.procedure", "Procedure", "l"), _c("droit_acces.delai", "Delai de reponse"),
+        _c("droit_acces.procedure", "Procédure", "l"), _c("droit_acces.delai", "Délai de réponse"),
     ], "note": "Une seule valeur alimente l'affiche, le Cerfa et l'AIPD."},
     {"id": "aipd", "titre": "AIPD", "cerfa": "", "ref": "RGPD art. 35", "champs": [
         _c("aipd.date", "Date", "d"), _c("aipd.version", "Version"), _c("aipd.avis_dpo", "Avis du DPO", "l"),
@@ -130,7 +130,33 @@ CERFA_VERS = {"1": "nature", "2": "declarant", "3": "finalites", "4": "localisat
               "4-2": "localisation", "5": "installateur", "6": "personnes", "8": "securite", "9": "affichage",
               "10": "droit_acces"}
 
-FINALITES = {k: {"libelle": k.replace("_", " ").capitalize(), "personne_privee": v[2]} for k, v in C.FINALITES.items()}
+# Libelles du Cerfa 13806*04, rubrique 3 b (texte officiel)
+LIBELLES_FINALITES = {
+    "batiments_publics": "Protection des bâtiments et installations publics et de leurs abords",
+    "terrorisme": "Prévention d'actes de terrorisme",
+    "defense_nationale": "Sauvegarde des installations utiles à la défense nationale",
+    "risques_naturels": "Prévention des risques naturels ou technologiques",
+    "flux_transport": "Régulation des flux de transport",
+    "secours_incendie": "Secours aux personnes et défense contre l'incendie",
+    "infractions_circulation": "Constatation des infractions aux règles de la circulation",
+    "parcs_attraction": "Sécurité des installations accueillant du public dans les parcs d'attraction",
+    "lieux_exposes_voie_publique": "Prévention des atteintes à la sécurité des personnes et des biens dans des lieux "
+                                   "particulièrement exposés à des risques d'agression et de vol ou de trafic de stupéfiant",
+    "fraudes_douanieres": "Prévention des fraudes douanières (article 414 du code des douanes)",
+    "assurance_vehicules": "Obligation d'être couvert par une assurance pour faire circuler un véhicule terrestre à moteur",
+    "abandon_dechets": "Prévention et constatation des infractions relatives à l'abandon d'ordures, de déchets, de "
+                       "matériaux ou d'autres objets",
+    "lieux_ouverts_public": "Prévention des atteintes à la sécurité des personnes et des biens dans des lieux et "
+                            "établissements ouverts au public particulièrement exposés à des risques d'agression ou de vol",
+    "abords_immediats_terrorisme": "Protection des abords immédiats des bâtiments et des installations de lieux et "
+                                   "établissements relevant d'une personne morale de droit privé exposés à des actes de "
+                                   "terrorisme",
+    "abords_commercants": "Protection des abords immédiats des bâtiments et des installations des commerçants dans des "
+                          "lieux exposés à des risques d'agression et de vol",
+    "autre": "Autre",
+}
+FINALITES = {k: {"libelle": LIBELLES_FINALITES.get(k, k.replace("_", " ").capitalize()), "personne_privee": v[2]}
+             for k, v in C.FINALITES.items()}
 COLLECTIF_RE = re.compile(r"\b(agents?|equipes?|personnels?|interimaires?|societes?|services?|tous|groupes?|ensemble|"
                           r"collectif|salaries)\b")
 

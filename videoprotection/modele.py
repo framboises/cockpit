@@ -761,3 +761,24 @@ def ecarts_versions(a, b):
                           "changees": sum(1 for k in set(xa) & set(xb) if xa[k] != xb[k])},
             "nombres": {"avant": (a.get("nombres") or {}).get("provisoires"),
                         "apres": (b.get("nombres") or {}).get("provisoires")}}
+
+
+# ---------------------------------------------------------------- sigles
+# Sens CONFIRME par le responsable du dossier, jamais devine (un sigle absent
+# d'ici reste tel quel). A la premiere mention de chaque document : nom
+# complet suivi du sigle ; ensuite le sigle seul.
+SIGLES = {"PEC": "Porsche Experience Center"}
+
+
+def developper(texte, vus):
+    """Developpe la premiere mention de chaque sigle connu. vus : ensemble
+    des sigles deja rencontres dans le document (modifie sur place)."""
+    s = str(texte if texte is not None else "")
+    for sigle, nom in SIGLES.items():
+        if sigle in vus or not re.search(r"\b%s\b" % sigle, s):
+            continue
+        vus.add(sigle)
+        if "%s (%s)" % (nom, sigle) in s:
+            continue
+        s = re.sub(r"(?<!\()\b%s\b" % sigle, "%s (%s)" % (nom, sigle), s, count=1)
+    return s

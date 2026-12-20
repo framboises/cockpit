@@ -12,7 +12,8 @@ qui corrigent une proposition precedente :
   rapprochements      {"ligne", "vue" (nom exact) | "appareil[_commence]",
                        "canal"} ou {"ligne", "liberer": true} (ligne a decider)
   exclusions_unitaires {"motif_commence"} : exclusions a confirmer une par une
-  campagne            [{"chemin", "valeur", "provenance"}] : champ repris
+  campagne            [{"chemin", "valeur", "provenance", "etat"?}] : champ repris
+                       (etat : a_confirmer par defaut, confirme, a_fournir)
                        "a confirmer" (jamais un champ deja confirme)
   reparer_doublons_2025 : true -> lignes 2025 a ID en double
 Chaque nom d'appareil doit designer UN appareil hors piste, sinon rien n'est
@@ -151,7 +152,10 @@ def preparer(d, src):
     for c in src.get("campagne") or []:
         if c["chemin"] not in R.CHAMPS:
             raise Refus("Champ de campagne inconnu : %r" % c["chemin"])
-        champs.append((c["chemin"], R.convertir(c["chemin"], c["valeur"]), c.get("provenance", source)))
+        etat = c.get("etat", "a_confirmer")
+        if etat not in ("a_confirmer", "confirme", "a_fournir"):
+            raise Refus("Etat inconnu pour %s : %r" % (c["chemin"], etat))
+        champs.append((c["chemin"], R.convertir(c["chemin"], c["valeur"]), c.get("provenance", source), etat))
     return ops, retraits, rapps, champs
 
 
@@ -218,15 +222,15 @@ def main():
                 "source": "decision", "propose_le": quand, "note": note,
                 "vue_cle_avant": r.get("vue_cle")}})
         nr += libre
-    for chemin, valeur, prov in champs:
+    for chemin, valeur, prov, voulu in champs:
         cur = R.lire(camp.get("donnees") or {}, chemin)
         etat = (camp.get("etats") or {}).get(chemin)
         bloque = etat == "confirme" and not R.vide(cur)
-        print(" - campagne %s = %r%s" % (chemin, valeur, " (deja confirme : ignore)" if bloque else " (a confirmer)"))
+        print(" - campagne %s = %r%s" % (chemin, valeur, " (deja confirme : ignore)" if bloque else " (%s)" % voulu))
         if o.apply and not bloque:
             etats = {k: v for k, v in (camp.get("etats") or {}).items() if isinstance(v, str)}
             provs = {k: v for k, v in (camp.get("provenance") or {}).items() if isinstance(v, str)}
-            etats[chemin], provs[chemin] = "a_confirmer", prov
+            etats[chemin], provs[chemin] = voulu, prov
             d["vp_campagnes"].update_one({"_id": camp["_id"]}, {"$set": {"donnees." + chemin: valeur, "etats": etats,
                                                                        "provenance": provs}})
             camp = S.campagne_courante(d)

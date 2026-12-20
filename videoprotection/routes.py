@@ -1,11 +1,12 @@
 """Blueprint du module Dossier videoprotection : /videoprotection.
 
 Acces : connecte a Cockpit (role_required("user")) PUIS un role du module
-(store.roles_de : admins de Cockpit = tous, sinon vp_roles, refus par
-defaut). Ecritures : role "saisie", CSRF actif, chaque ecriture tracee dans
+(store.roles_de : liste nominative vp_roles seulement, admins de Cockpit
+compris ; refus par defaut, refus et consultations traces dans vp_audit). Ecritures : role "saisie", CSRF actif, chaque ecriture tracee dans
 vp_audit. Aucune camera n'est contactee : les vues sont lues dans
 cockpit_cameras (sans IP ni identifiants renvoyes au navigateur).
 """
+import logging
 from functools import wraps
 
 from flask import Blueprint, abort, jsonify, render_template, request
@@ -27,6 +28,26 @@ def _qui():
     return nom or p.get("email") or "?"
 
 
+CONSULTES = ("application/pdf", "application/zip", "application/octet-stream", "image/")
+
+
+def _consultation(rv):
+    """Trace chaque consultation : ouverture de la page et tout fichier servi
+    (plans, Cerfa, pieces, dossier, fonds). Les appels JSON ne sont pas
+    traces un par un (ils ne livrent ni plan ni piece)."""
+    try:
+        if request.method != "GET":
+            return
+        from flask import make_response
+        mt = make_response(rv).mimetype if request.path != "/videoprotection" else "text/html"
+        if request.path == "/videoprotection" or mt.startswith(CONSULTES):
+            p = _payload()
+            S.audit(S.db(), _qui(), "consultation", cible=request.path,
+                    detail={"email": str(p.get("email") or "").lower(), "type": mt})
+    except Exception:  # noqa: BLE001 - la trace ne doit jamais bloquer la page
+        logging.getLogger(__name__).warning("videoprotection : consultation non tracee (%s)", request.path)
+
+
 def _acces(role):
     def deco(f):
         @wraps(f)
@@ -36,11 +57,18 @@ def _acces(role):
             def interne(*a2, **k2):
                 roles = S.roles_de(S.db(), _payload())
                 if role not in roles:
+                    try:
+                        S.audit(S.db(), _qui(), "acces_refuse", cible=request.path,
+                                detail={"email": str(_payload().get("email") or "").lower(), "role": role})
+                    except Exception:  # noqa: BLE001
+                        logging.getLogger(__name__).warning("videoprotection : refus non trace")
                     if request.path.startswith("/api/"):
                         return jsonify({"error": "Acces refuse : role %s du module requis" % role}), 403
                     abort(403)
                 request.vp_roles = roles
-                return f(*a2, **k2)
+                rv = f(*a2, **k2)
+                _consultation(rv)
+                return rv
             interne.__name__ = f.__name__
             return role_required("user")(interne)(*a, **k)
         return enveloppe

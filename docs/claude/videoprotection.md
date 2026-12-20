@@ -141,8 +141,26 @@ personnelles et de securite) : seul `videoprotection/cerfa_13806.py` en vient.
 - `vp_autorisations`, `vp_campagnes` (donnees du Cerfa, `etats` par champ :
   a_confirmer / a_fournir / calcule / confirme, `provenance`),
   `vp_personnes`, `vp_evenements`, `vp_roles`, `vp_audit` (chaque ecriture).
-- Roles : admins de Cockpit = tous ; sinon `vp_roles {email, roles}`
-  (lecture, saisie, dpo, signataire), refus par defaut. Ecriture = `saisie`.
+- Acces : liste NOMINATIVE `vp_roles {email, roles}` (lecture, saisie, dpo,
+  signataire), refus par defaut, admins de Cockpit COMPRIS (decision du
+  20/12/2026 : le dossier montre l'emplacement des cameras et les zones
+  couvertes). Liste geree par `scripts/vp_roles.py --fichier <json> --apply`
+  (jamais depuis la page), chaque changement trace. Ecriture = `saisie`.
+  Traces dans `vp_audit` : `consultation` (ouverture de la page et tout
+  fichier servi : plans, Cerfa, pieces, dossier) et `acces_refuse`.
+  Les appels JSON ne sont pas traces un par un. `uploads/videoprotection/`
+  n'est servi par aucune route generique.
+- Generation du dossier : processus detache en priorite basse (environ 11 s
+  pour 83 pages en recette), jamais dans un fil de Waitress.
+- Sigles : `modele.SIGLES` (sens CONFIRME seulement, jamais devine) ; nom
+  complet suivi du sigle a la premiere mention de chaque document
+  (`production._h` par document, `plans.rendre` titres et tableaux).
+- Texte des risques : `{N_AJOUTEES}` remplace au rendu par le nombre de
+  cameras ajoutees depuis l'arrete (`production.variables`), fige au verrou.
+- Rejeu : `vp_decisions.py` accepte `"etat"` par champ de campagne
+  (a_confirmer par defaut, confirme, a_fournir). Fichiers hors depot dans
+  `uploads/videoprotection/imports/` : decisions_*, textes_*, saisies_*,
+  faits_2024_2026.csv, roles_*.
 
 ## Lot 3 : versions, plans, affiche, faits constates
 

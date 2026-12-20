@@ -2897,7 +2897,8 @@ csrf.exempt(patrols_field_bp)
 app.register_blueprint(waze_feed_bp)
 app.register_blueprint(cameras_bp)
 # Dossier videoprotection (videoprotection/routes.py) : /videoprotection,
-# role du module requis (admins de Cockpit ou vp_roles), CSRF conserve.
+# liste nominative vp_roles (admins de Cockpit compris, refus par defaut),
+# consultations tracees, CSRF conserve.
 # Ecrit seulement dans les collections vp_* ; ne contacte aucune camera.
 app.register_blueprint(vp_bp)
 # Detection : intrusions des cameras (episodes du recepteur, carte, zones)

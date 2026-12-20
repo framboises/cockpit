@@ -252,7 +252,9 @@ def test_nom_base(monkeypatch):
 
 def test_roles_refus_par_defaut():
     db = FakeDb(vp_roles=[{"email": "op@exemple.org", "roles": ["lecture", "inconnu"]}])
-    assert S.roles_de(db, {"roles": ["user", "manager", "admin"]}) == set(S.ROLES)
+    # Liste nominative : etre admin de Cockpit ne donne aucun acces
+    assert S.roles_de(db, {"roles": ["user", "manager", "admin"]}) == set()
+    assert S.roles_de(db, {"roles": ["admin"], "email": "op@exemple.org"}) == {"lecture"}
     assert S.roles_de(db, {"roles": ["user"], "email": "OP@exemple.org"}) == {"lecture"}
     assert S.roles_de(db, {"roles": ["user"], "email": "autre@exemple.org"}) == set()
     assert S.roles_de(db, {}) == set()

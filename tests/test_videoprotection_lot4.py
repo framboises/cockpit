@@ -280,9 +280,12 @@ def test_croiser_type_annee_et_secteur():
     assert tot["Total"] == "11"
     s = F.croiser(lignes, "secteur")
     assert s["colonnes"] == ["S1", "S2"]
+    # Vol present partout ; Agression seulement en S2 ; une case sous le seuil est "regr."
+    s2 = F.croiser(lignes + [{"mois": "2025-08", "secteur": "S2", "type": "Vol", "nombre": 1}], "secteur")
+    assert {r["type"]: r["cases"] for r in s2["lignes"]}["Vol"] == ["5", F.REGROUPE]
     for r in a["lignes"] + s["lignes"]:
         for v in r["cases"]:
-            assert v in ("-", "< 3") or int(v) >= 3
+            assert v in ("-", "< 3", F.REGROUPE) or int(v) >= 3
 
 
 def test_limites_secteurs_et_rattachement():
@@ -329,7 +332,7 @@ def test_secteurs_25_cameras_au_plus():
 def test_page_web_facultative_et_procedure_multiligne():
     blocs, manques = T.contenu_affiche(DONNEES)
     assert not [m for m in manques if "page web" in m]
-    assert dict(blocs)["Informations complètes"] == "Sur simple demande auprès de Service Essai."
+    assert dict(blocs)["Informations complètes"] == "Sur simple demande auprès du service suivant : Service Essai."
     blocs, manques = T.contenu_droit_acces(DONNEES)
     assert dict(blocs)["Procédure"] == "1. Reception.\n2. Mise de cote."
     assert "Un mois" in dict(blocs)["Délai de réponse"]

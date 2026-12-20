@@ -185,6 +185,7 @@ def regrouper(lignes, seuil=SEUIL_CASE):
 
 
 ORDRE_TYPES = ["vol", "agression", "degradation", "rixe", "intrusion"]
+REGROUPE = "regr."
 
 
 def _rang_type(t):
@@ -208,7 +209,7 @@ def croiser(lignes, axe, seuil=SEUIL_CASE):
         if x.get("nombre"):
             par.setdefault(cle(x), {}).setdefault(x["type"], 0)
             par[cle(x)][x["type"]] += x["nombre"]
-    cols = sorted(par, key=M.naturel)
+    cols = sorted(par, key=lambda c: (M.sans_accent(c).lower().startswith("lieu non"), M.naturel(c)))
     types = sorted({t for c in par.values() for t in c}, key=lambda t: (_rang_type(t), t))
     grille, autres = {}, {}
     for c in cols:
@@ -218,11 +219,13 @@ def croiser(lignes, axe, seuil=SEUIL_CASE):
             else:
                 autres[c] = autres.get(c, 0) + n
     lib = lambda n: "-" if not n else (str(n) if n >= seuil else "< %d" % seuil)
+    # Case d'un type present mais sous le seuil : "regr." (compte dans "Autres types")
+    case = lambda t, c: lib(grille[(t, c)]) if (t, c) in grille else (REGROUPE if par[c].get(t) else "-")
     out = []
     for t in types:
         if any((t, c) in grille for c in cols):
             tot = sum(grille.get((t, c), 0) for c in cols)
-            out.append({"type": t, "cases": [lib(grille.get((t, c), 0)) for c in cols], "total": lib(tot)})
+            out.append({"type": t, "cases": [case(t, c) for c in cols], "total": lib(tot)})
     if any(autres.values()):
         out.append({"type": AUTRES_TYPES, "cases": [lib(autres.get(c, 0)) for c in cols],
                     "total": lib(sum(autres.values()))})

@@ -87,10 +87,11 @@ ROLES = {"lecture": "Lecture", "saisie": "Saisie", "dpo": "DPO", "signataire": "
 
 
 def roles_de(d, payload):
-    """Admins de Cockpit : tous les roles. Sinon vp_roles, refus par defaut."""
+    """Liste NOMINATIVE seulement (vp_roles, par courriel), refus par defaut.
+    Etre admin de Cockpit ne donne aucun acces : le dossier montre
+    l'emplacement des cameras et les zones couvertes (decision du 20/12/2026).
+    La liste se gere par scripts/vp_roles.py, jamais depuis la page."""
     payload = payload or {}
-    if "admin" in (payload.get("roles") or []):
-        return set(ROLES)
     email = str(payload.get("email") or "").strip().lower()
     if not email:
         return set()

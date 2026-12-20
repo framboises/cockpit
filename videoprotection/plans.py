@@ -578,6 +578,10 @@ def rendre(type_plan, cams, secteurs, rep_fonds, entete, sortie, projet=True):
     complet = True
     pages = 0
     cadre = (24, 30, W - 250, H - 74)
+    vus = set()                  # sigles : nom complet a la premiere mention du document
+
+    def nm(t):
+        return M.developper(t, vus)
 
     def page_carte(titre, sous, cams_page, z, etiquettes, cones, enveloppes, info):
         nonlocal complet, pages
@@ -594,7 +598,7 @@ def rendre(type_plan, cams, secteurs, rep_fonds, entete, sortie, projet=True):
             _cones(c, carte, cams_page)
         if enveloppes:
             for s in secteurs:
-                _enveloppe(c, carte, limites.get(s["id"]), s["nom"])
+                _enveloppe(c, carte, limites.get(s["id"]), nm(s["nom"]))
         _points(c, carte, cams_page, taille=2.2 if not cones else 2.8, police=4.4 if not cones else 6,
                 etiquettes=etiquettes)
         c.restoreState()
@@ -635,16 +639,16 @@ def rendre(type_plan, cams, secteurs, rep_fonds, entete, sortie, projet=True):
             cs = par_sect.get(s["id"], [])
             if cs:
                 n = sum(1 for a in cs for v in a["vues"] if v.get("cone"))
-                page_carte("Zones couvertes - %s" % s["nom"], entete_txt, cs, ZOOMS["secteur"], True, "fusion", False,
+                page_carte(nm("Zones couvertes - %s" % s["nom"]), entete_txt, cs, ZOOMS["secteur"], True, "fusion", False,
                            ["Angles dessines : %d vue(s) sur %d." % (n, sum(len(a["vues"]) for a in cs))])
     else:
         for s in secteurs:
             cs = par_sect.get(s["id"], [])
             if not cs:
                 continue
-            page_carte("Detail par secteur - %s" % s["nom"], entete_txt, cs, ZOOMS["secteur"], True, True, False,
+            page_carte(nm("Detail par secteur - %s" % s["nom"]), entete_txt, cs, ZOOMS["secteur"], True, True, False,
                        ["%d camera(s), detail dans le tableau suivant." % len(cs)])
-            _tableau(c, page, cs, "Detail par secteur - %s (tableau)" % s["nom"], entete_txt, projet, base_pied)
+            _tableau(c, page, cs, nm("Detail par secteur - %s (tableau)" % s["nom"]), entete_txt, projet, base_pied, nm)
             pages += 1
     if not pages:
         c.setFont("Helvetica", 12)
@@ -679,12 +683,12 @@ def lignes_tableau(cams):
     return out
 
 
-def _tableau(c, page, cams, titre, sous, projet, pied):
+def _tableau(c, page, cams, titre, sous, projet, pied, nm=lambda t: t):
     from reportlab.platypus import Table, TableStyle
     W, H = page
     entete = ["N", "Nom", "Vues", "Categorie", "Voie publique dans le champ", "Masques", "Categorie validee",
               "Angles dessines"]
-    lignes = lignes_tableau(cams)
+    lignes = [[l[0], nm(l[1])] + l[2:] for l in lignes_tableau(cams)]
     par_page = 38
     for i in range(0, len(lignes), par_page):
         t = Table([entete] + lignes[i:i + par_page],
