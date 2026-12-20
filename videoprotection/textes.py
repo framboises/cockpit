@@ -174,6 +174,8 @@ def rendre(cle, don, sortie, relu=False):
     """PDF A4 portrait. -> {"projet": bool, "manques": [...]}"""
     from reportlab.lib.pagesizes import A4
     from reportlab.pdfgen import canvas
+    from . import charte as CH
+    CH.polices()
     titre, fn = MODELES[cle]
     blocs, manques = fn(don)
     projet = bool(manques) or not relu
@@ -182,27 +184,25 @@ def rendre(cle, don, sortie, relu=False):
     c.setTitle(titre)
     c.setAuthor("Cockpit, module videoprotection")
     if cle == "affiche":
-        c.setFillColorRGB(0.075, 0.12, 0.25)
+        c.setFillColorRGB(*CH.NAVY)
         c.rect(0, H - 230, W, 230, stroke=0, fill=1)
+        c.drawImage(CH._logo(), 30, H - 78, 50, 50, mask="auto")
         c.setFillColorRGB(1, 1, 1)
         c.circle(W / 2, H - 105, 72, stroke=0, fill=1)
         _pictogramme(c, W / 2 - 52, H - 160, 120)
-        c.setFont("Helvetica-Bold", 26)
+        c.setFont(CH.BOLD, 28)
         c.setFillColorRGB(1, 1, 1)
         c.drawCentredString(W / 2, H - 212, "SITE SOUS VIDÉOPROTECTION")
         y = H - 262
     else:
-        c.setFillColorRGB(0.075, 0.12, 0.25)
-        c.rect(0, H - 70, W, 70, stroke=0, fill=1)
-        c.setFillColorRGB(1, 1, 1)
-        c.setFont("Helvetica-Bold", 17)
-        c.drawString(40, H - 44, titre)
-        y = H - 100
+        CH.entete(c, W, H, titre)
+        y = H - 90
     from reportlab.lib.styles import ParagraphStyle
     from reportlab.platypus import Paragraph
-    st_t = ParagraphStyle("t", fontName="Helvetica-Bold", fontSize=12 if cle == "affiche" else 11, leading=15,
-                          textColor=(0.075, 0.12, 0.25))
-    st = ParagraphStyle("p", fontName="Helvetica", fontSize=11 if cle == "affiche" else 10, leading=14)
+    st_t = ParagraphStyle("t", fontName=CH.TITRE if cle != "affiche" else CH.BOLD,
+                          fontSize=12 if cle == "affiche" else 11.5, leading=15,
+                          textColor=CH.BLUE if cle != "affiche" else CH.NAVY)
+    st = ParagraphStyle("p", fontName=CH.REG, fontSize=11 if cle == "affiche" else 10, leading=14, textColor=CH.NAVY)
     for t, texte in blocs:
         for txt, sty in ((t, st_t), (texte, st)):
             html = txt.replace("&", "&amp;").replace("<", "&lt;").replace("\n", "<br/>")
@@ -210,24 +210,22 @@ def rendre(cle, don, sortie, relu=False):
             p = Paragraph(html, sty)
             _, h = p.wrap(W - 80, y)
             if y - h < 70:
+                if projet:
+                    CH.filigrane(c, W, H)
+                CH.bandeau(c, W)
                 c.showPage()
-                y = H - 50
+                CH.entete(c, W, H, titre)
+                y = H - 90
             p.drawOn(c, 40, y - h)
             y -= h + (3 if sty is st_t else 10)
-    c.setFont("Helvetica", 7)
-    c.setFillColorRGB(0.35, 0.35, 0.35)
-    c.drawString(40, 34, FONDEMENTS[cle])
-    c.drawString(40, 24, "Généré par Cockpit le %s%s" % (datetime.now().strftime("%d/%m/%Y"),
+    c.setFont(CH.REG, 7)
+    c.setFillColorRGB(*CH.MUTED)
+    c.drawString(40, 40, FONDEMENTS[cle])
+    c.drawString(40, 30, "Généré par Cockpit le %s%s" % (datetime.now().strftime("%d/%m/%Y"),
                                                          " - PROJET : texte à relire" if projet else ""))
+    CH.bandeau(c, W)
     if projet:
-        c.saveState()
-        c.setFillColorRGB(0.85, 0.1, 0.1)
-        c.setFillAlpha(0.13)
-        c.setFont("Helvetica-Bold", 110)
-        c.translate(W / 2, H / 2)
-        c.rotate(40)
-        c.drawCentredString(0, -40, "PROJET")
-        c.restoreState()
+        CH.filigrane(c, W, H)
     c.save()
     return {"projet": projet, "manques": manques}
 

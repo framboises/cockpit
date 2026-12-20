@@ -176,6 +176,22 @@ def test_capture_libere_l_appareil_sur_erreur(capture_env, monkeypatch):
     assert DOC["ip"] not in C._capture_busy
 
 
+def test_bascule_des_masques_garde_capture_masquee_et_sans_masque(capture_env, monkeypatch):
+    monkeypatch.setattr(C, "PRIVACY_SETTLE_S", 0)
+    doc = dict(DOC, channels=[{"no": 1}, {"no": 2}])
+    state = {"channels": [{"no": 2}]}
+    assert C._privacy_capture(doc, state, masked=True) == [2]
+    d = str(capture_env)
+    assert open(os.path.join(d, "%s_ch2_masque.jpg" % DOC["_id"]), "rb").read() == b"jpeg-canal-2"
+    assert C._privacy_capture(doc, state, masked=False) == [2]
+    assert os.path.isfile(os.path.join(d, "%s_ch2_sansmasque.jpg" % DOC["_id"]))
+    # Etat relu different : vignette a jour, aucune capture classee
+    os.remove(os.path.join(d, "%s_ch2_sansmasque.jpg" % DOC["_id"]))
+    C._privacy_capture(doc, state, masked=None)
+    assert sorted(os.listdir(d)) == ["%s_ch2_latest.jpg" % DOC["_id"], "%s_ch2_masque.jpg" % DOC["_id"]]
+    assert C._snapshot_variant_name(DOC["_id"], 1, True) == "%s_masque.jpg" % DOC["_id"]
+
+
 def test_capture_en_echec_ne_laisse_rien(capture_env, monkeypatch):
     class Partiel(FakeCam):
         def capture_image(self, path):

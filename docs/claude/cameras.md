@@ -214,7 +214,10 @@ generiques sont geres (inventaire, identifiants, usages) mais pas pilotes.
   bulk}. Apres une bascule, capture de controle des canaux masques
   (`_privacy_capture`, 1,5 s d'attente, reservation de l'appareil comme la
   capture manuelle) : `captured` dans la reponse, la fiche recharge apercu et
-  vignettes. Bosch : une relecture faite juste apres l'ecriture a une fois
+  vignettes. Bascule VERIFIEE (etat relu egal) : la capture de controle est
+  aussi gardee comme derniere capture avec masques (`<id>[_chN]_masque.jpg`)
+  ou sans (`_sansmasque.jpg`), reprise par les planches du dossier
+  videoprotection ; jamais pour une capture ordinaire (etat non releve). Bosch : une relecture faite juste apres l'ecriture a une fois
   differe de l'origine, les lectures suivantes etaient identiques
   (application en cours sur la camera).
   Bascule de TOUTES les cameras : SUPER ADMIN seulement (`_is_super_admin` =

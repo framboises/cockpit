@@ -15,6 +15,7 @@ import os
 import re
 from datetime import datetime
 
+from . import charte as CH
 from . import modele as M
 
 TUILE = 256
@@ -111,6 +112,7 @@ def cameras_du_plan(dossier, champs_par_cle):
         a = par_app.setdefault(v["camera_id"], {"id": v["camera_id"], "nom": v["appareil"], "site": v["site"],
                                                 "lat": v.get("lat"), "lng": v.get("lng"), "vues": []})
         a["vues"].append({"nom": v["nom"], "ptz": v["ptz"], "cone": v.get("cone"), "categorie": cat, "valide": val,
+                          "cle": v.get("cle"), "canal": v.get("canal") or 1,
                           "vpc": (ch.get("voie_publique_champ") or {}).get("v"),
                           "masques": (ch.get("masques") or {}).get("v")})
     out, vus = [], {}
@@ -452,8 +454,8 @@ def _points(c, carte, cams, taille=2.6, police=4.8, etiquettes=True):
             c.setFillColorRGB(1, 1, 1)
         c.circle(x, y, taille, stroke=1, fill=1)
         if etiquettes:
-            c.setFont("Helvetica-Bold", police)
-            w = c.stringWidth(a["numero"], "Helvetica-Bold", police)
+            c.setFont(CH.BOLD, police)
+            w = c.stringWidth(a["numero"], CH.BOLD, police)
             c.setFillColorRGB(1, 1, 1)
             c.setFillAlpha(0.8)
             c.rect(x + taille + 0.6, y - police * 0.35, w + 1.2, police * 1.05, stroke=0, fill=1)
@@ -477,8 +479,8 @@ def _enveloppe(c, carte, contour, nom, police=8):
     c.setDash()
     c.setFillAlpha(1)
     cx, cy = h.centroid.x, max(y for _, y in xy) + 2
-    c.setFont("Helvetica-Bold", police)
-    w = c.stringWidth(nom, "Helvetica-Bold", police)
+    c.setFont(CH.BOLD, police)
+    w = c.stringWidth(nom, CH.BOLD, police)
     c.setFillColorRGB(1, 1, 1)
     c.rect(cx - w / 2 - 2, cy - 2, w + 4, police + 2, stroke=0, fill=1)
     c.setFillColorRGB(0.35, 0.2, 0.55)
@@ -498,7 +500,7 @@ def _echelle(c, carte, x, y):
     c.line(x, y, x + long, y)
     c.line(x, y - 2, x, y + 2)
     c.line(x + long, y - 2, x + long, y + 2)
-    c.setFont("Helvetica", 7)
+    c.setFont(CH.REG, 7)
     c.drawString(x + long + 4, y - 2.5, "%d m" % m)
     # Nord
     c.line(x + long + 50, y - 4, x + long + 50, y + 10)
@@ -506,7 +508,7 @@ def _echelle(c, carte, x, y):
 
 
 def _legende(c, x, y, avec_cones=False):
-    c.setFont("Helvetica-Bold", 7.5)
+    c.setFont(CH.BOLD, 7.5)
     c.setFillColorRGB(0, 0, 0)
     c.drawString(x, y, "Legende")
     yy = y - 11
@@ -516,7 +518,7 @@ def _legende(c, x, y, avec_cones=False):
         c.setFillColorRGB(*col)
         c.circle(x + 4, yy + 2.5, 2.6, stroke=1, fill=1)
         c.setFillColorRGB(0, 0, 0)
-        c.setFont("Helvetica", 7)
+        c.setFont(CH.REG, 7)
         c.drawString(x + 11, yy, lib)
         yy -= 10
     c.setStrokeColorRGB(0.3, 0.3, 0.3)
@@ -534,26 +536,23 @@ def _legende(c, x, y, avec_cones=False):
 
 
 def _cartouche(c, page, titre, sous_titre, projet, pied):
+    # Charte du dossier des cameras : bandeau bleu marine avec le logo,
+    # titre en capitales, bandeau oblique en bas a droite
     W, H = page
-    c.setFillColorRGB(0.075, 0.12, 0.25)
-    c.rect(0, H - 34, W, 34, stroke=0, fill=1)
+    c.setFillColorRGB(*CH.NAVY)
+    c.rect(0, H - 40, W, 40, stroke=0, fill=1)
+    c.drawImage(CH._logo(), 14, H - 37, 34, 34, mask="auto")
     c.setFillColorRGB(1, 1, 1)
-    c.setFont("Helvetica-Bold", 14)
-    c.drawString(24, H - 22, titre)
-    c.setFont("Helvetica", 9)
-    c.drawRightString(W - 24, H - 22, sous_titre)
-    c.setFillColorRGB(0.3, 0.3, 0.3)
-    c.setFont("Helvetica", 6.5)
+    c.setFont(CH.BOLD, 15)
+    c.drawString(58, H - 26, titre.upper())
+    c.setFont(CH.TITRE, 10)
+    c.drawRightString(W - 24, H - 26, sous_titre)
+    c.setFillColorRGB(*CH.MUTED)
+    c.setFont(CH.REG, 6.5)
     c.drawString(24, 10, pied)
+    CH.bandeau(c, W)
     if projet:
-        c.saveState()
-        c.setFillColorRGB(0.85, 0.1, 0.1)
-        c.setFillAlpha(0.2)
-        c.setFont("Helvetica-Bold", 150)
-        c.translate(W / 2, H / 2)
-        c.rotate(30)
-        c.drawCentredString(0, -50, "PROJET")
-        c.restoreState()
+        CH.filigrane(c, W, H, taille=150, angle=30)
 
 
 def rendre(type_plan, cams, secteurs, rep_fonds, entete, sortie, projet=True):
@@ -561,6 +560,7 @@ def rendre(type_plan, cams, secteurs, rep_fonds, entete, sortie, projet=True):
     -> {pages, sans_position, rattachees, fond_complet, angles {dessines, total}}"""
     from reportlab.lib.pagesizes import A3, landscape
     from reportlab.pdfgen import canvas
+    CH.polices()
     page = landscape(A3)
     W, H = page
     c = canvas.Canvas(sortie, pagesize=page)
@@ -610,7 +610,7 @@ def rendre(type_plan, cams, secteurs, rep_fonds, entete, sortie, projet=True):
         x = W - 216
         y = _legende(c, x, H - 60, avec_cones=cones)
         y -= 6
-        c.setFont("Helvetica", 7)
+        c.setFont(CH.REG, 7)
         for t in info:
             for ligne in _couper(t, 52):
                 if y < 40:
@@ -647,12 +647,15 @@ def rendre(type_plan, cams, secteurs, rep_fonds, entete, sortie, projet=True):
             cs = par_sect.get(s["id"], [])
             if not cs:
                 continue
+            # Colonne de droite : numero et nom de chaque camera du plan
             page_carte(nm("Detail par secteur - %s" % s["nom"]), entete_txt, cs, ZOOMS["secteur"], True, True, False,
-                       ["%d camera(s), detail dans le tableau suivant." % len(cs)])
+                       ["%d camera(s) sur ce plan, detail dans le tableau suivant :" % len(cs)] +
+                       ["%s  %s" % (a["numero"], nm(re.sub(r"^\s*\d+[a-zA-Z]?\s*-\s*", "", a["nom"])))
+                        for a in sorted(cs, key=lambda a: M.naturel(a["numero"]))])
             _tableau(c, page, cs, nm("Detail par secteur - %s (tableau)" % s["nom"]), entete_txt, projet, base_pied, nm)
             pages += 1
     if not pages:
-        c.setFont("Helvetica", 12)
+        c.setFont(CH.REG, 12)
         c.drawString(40, H / 2, "Aucune camera positionnee dans le perimetre circuit.")
         _cartouche(c, page, TYPES_PLAN[type_plan], entete_txt, projet, base_pied)
         c.showPage()
@@ -695,8 +698,10 @@ def _tableau(c, page, cams, titre, sous, projet, pied, nm=lambda t: t):
         t = Table([entete] + lignes[i:i + par_page],
                   colWidths=[40, 300, 90, 90, 150, 140, 80, 80], repeatRows=1)
         t.setStyle(TableStyle([
-            ("FONT", (0, 0), (-1, 0), "Helvetica-Bold", 7.5), ("FONT", (0, 1), (-1, -1), "Helvetica", 7.5),
-            ("BACKGROUND", (0, 0), (-1, 0), (0.88, 0.9, 0.95)), ("GRID", (0, 0), (-1, -1), 0.3, (0.7, 0.7, 0.7)),
+            ("FONT", (0, 0), (-1, 0), CH.BOLD, 7.5), ("FONT", (0, 1), (-1, -1), CH.REG, 7.5),
+            ("BACKGROUND", (0, 0), (-1, 0), CH.NAVY), ("TEXTCOLOR", (0, 0), (-1, 0), CH.WHITE),
+            ("TEXTCOLOR", (0, 1), (-1, -1), CH.NAVY), ("ROWBACKGROUNDS", (0, 1), (-1, -1), [CH.GREY_ROW, CH.WHITE]),
+            ("LINEBELOW", (0, 0), (-1, -1), 0.3, CH.LINE),
             ("VALIGN", (0, 0), (-1, -1), "MIDDLE"), ("TOPPADDING", (0, 0), (-1, -1), 2),
             ("BOTTOMPADDING", (0, 0), (-1, -1), 2)]))
         _, h = t.wrap(W - 48, H)

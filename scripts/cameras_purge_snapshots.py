@@ -19,7 +19,7 @@ import sys
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SNAP_DIR = os.path.join(ROOT, "uploads", "camera_snapshots")
 STAMPED_RE = re.compile(r"^[0-9a-f]{24}_ch\d+_\d{8}_\d{6}\.jpg$")
-TMP_RE = re.compile(r"^[0-9a-f]{24}(_ch\d+)?_latest\.jpg\.tmp$")
+TMP_RE = re.compile(r"^[0-9a-f]{24}(_ch\d+)?_(latest|masque|sansmasque)\.jpg\.tmp$")
 
 
 def main():

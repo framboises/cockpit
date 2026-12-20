@@ -348,3 +348,14 @@ annexe. Signature et cachet jamais remplis.
 - `modele.indice_emplacement` : "exterieure, a confirmer" (proposition faible, origine nom) SEULEMENT sans indice d'interieur (INTERIEUR_RE), de voie publique (VOIE_RE, VOIE_INDICE_RE), sans masque ni epreuves 2025, hors 4G. Sinon aucune proposition : la vue reste a classer, motif affiche, en tete de liste. Jamais sur une vue a regime voie publique.
 - Masque 2025 ("Masque pour la voie publique") : `voie_publique_champ` = masquee, "a verifier", appareil multi-vues compris (vue a verifier).
 - Onglet "Classement par secteur" : GET `/api/videoprotection/classement`, POST `/api/videoprotection/classement/valider` (role saisie ; seulement les propositions cochees du secteur, jamais un cas douteux, trace `classement_lot`), GET `/api/videoprotection/vues/<uuid>/capture` = derniere capture DEJA enregistree (`uploads/camera_snapshots`), jamais la piste, aucune camera contactee.
+- Tri des vues : clic sur la ligne = selection, Maj + clic = plage ; icone de capture a cote du nom (`/etat` porte `capture` = date ou null, `routes_documents.date_capture`), apercu au survol. La zone `.vp-main` defile (la page de Cockpit a une hauteur fixe sans defilement).
+
+## Planches des vues et charte (20/12/2026)
+
+- Decisions de Ludo : toutes les vues (perimetre circuit, en service, piste exclue) ont une planche ; toutes les captures, telles quelles ; identification SANS IP, sans preset ni usage.
+- `planches.py` : partie "Planches des vues" du dossier complet (apres les fiches, partie 5), A4 paysage, charte de `cameras_dossier.Doc` : couverture, index, une planche par vue (vue micro, captures, identification, angle, autres vues, situation). Repere = numero propre de la vue (SeeTec numerote chaque vue), sinon appareil.rang.
+- AUCUN appel reseau : orthophotos lues dans le cache du dossier des cameras (`uploads/tiles_cache/ign_ortho`, `_tuile_cache`, jamais `_tile` qui telecharge) ; tuile absente = fond gris. Captures = fichiers deja la. Vue de piste (`vp_cameras.piste`) : jamais de capture.
+- Captures avec / sans masques : `cameras._privacy_capture(doc, state, masked)` garde la capture de controle d'une bascule des masques VERIFIEE (relue egale) dans `<id>[_chN]_masque.jpg` ou `_sansmasque.jpg`. Une capture ordinaire n'est jamais classee (etat des masques non releve). Planche : avec + sans masques s'ils existent ; sinon la capture classee et la derniere capture si elle est plus recente ; sinon la derniere capture.
+- Charte commune (`charte.py`) : Barlow + Exo 2, bleu marine, logo, bandeau oblique, sur couverture, bordereau, rapport, fiches, annexes, plans (bandeau de titre), affiche et droit d'acces. Le Cerfa reste le formulaire officiel. Numero "Page n / N" en blanc sur les pages paysage.
+- Plans de detail par secteur : la colonne de droite liste numero et nom de chaque camera du plan.
+- Mesure recette du 20/12/2026 : 309 vues, dossier de 393 pages, 70 Mo, 58 s.

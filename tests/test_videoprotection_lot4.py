@@ -199,8 +199,9 @@ def test_dossier_complet_projet(tmp_path, monkeypatch):
     texte = PR.texte_pdf(os.path.join(PR.rep_productions(str(tmp_path), "camp1"), prod["_id"] + ".pdf"))
     for attendu in ("Bordereau des pièces", "Rapport de présentation", "Changements depuis l'arrêté",
                     "Fiches des caméras", "SITE SOUS VIDÉOPROTECTION", "Procédure d'exercice du droit d'accès",
-                    "Annexes", "PROJET - Page 1 /"):
-        assert attendu in texte, attendu
+                    "Annexes", "PROJET - Page 1 /", "Planches des vues des caméras", "Index des vues"):
+        # Charte : titres de page en capitales
+        assert attendu.lower() in texte.lower(), attendu
 
 
 # ---------------------------------------------------------------- C2 bordereau
