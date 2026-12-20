@@ -147,6 +147,21 @@ def _fichier_capture(cle):
     return chemin if os.path.isfile(chemin) else None
 
 
+def date_capture(vue):
+    """Date (heure du serveur, Paris) de la derniere capture deja enregistree
+    d'une vue, ou None. Jamais pour une vue de piste ; aucun appel reseau."""
+    from datetime import datetime
+    if vue.get("piste"):
+        return None
+    chemin = _fichier_capture(vue.get("cle"))
+    if not chemin:
+        return None
+    try:
+        return datetime.fromtimestamp(os.path.getmtime(chemin)).strftime("%d/%m/%Y %H:%M")
+    except OSError:
+        return None
+
+
 def _a_classer(d):
     """-> (secteurs, {sid: [vue a classer]}) : perimetre circuit, pas hors
     service, ni regime voie publique ni emplacement valide. Jamais de piste."""

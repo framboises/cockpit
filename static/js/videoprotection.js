@@ -186,7 +186,9 @@
                     : '<span class="vp-muted">-</span>';
             html.push('<tr data-cle="' + esc(v.cle) + '"' + (S.sel[v.cle] ? ' class="is-sel"' : "") + ">" +
                 '<td class="vp-col-chk"><input type="checkbox"' + (S.sel[v.cle] ? " checked" : "") + (EDIT ? "" : " disabled") + "></td>" +
-                '<td><div class="vp-vue">' + esc(v.nom) + "</div><div class=\"vp-sub2\">" + esc(v.appareil) + " &middot; canal " + esc(v.canal) + " " + flags + "</div></td>" +
+                '<td><div class="vp-vue">' + esc(v.nom) +
+                (v.capture && v.uuid ? ' <span class="material-symbols-outlined vp-cap-ico" data-cap="' + esc(v.uuid) + '" data-cap-le="' + esc(v.capture) + '">photo_camera</span>' : "") +
+                "</div><div class=\"vp-sub2\">" + esc(v.appareil) + " &middot; canal " + esc(v.canal) + " " + flags + "</div></td>" +
                 "<td>" + esc(v.site || "-") + "</td>" +
                 "<td>" + (v.ptz ? "PTZ" : "Fixe") + "</td>" +
                 CHAMPS.map(function (c) { return cellChamp(v, c); }).join("") +
@@ -985,9 +987,13 @@
             $("vp-sect-actions").innerHTML = EDIT && !valides ? '<button class="vp-btn" type="button" data-sect="proposer"><span class="material-symbols-outlined">auto_awesome</span>' +
                 (s.secteurs.length ? "Refaire la proposition" : "Proposer des secteurs") + "</button>" : "";
             $("vp-table-sect").tBodies[0].innerHTML = s.secteurs.map(function (x) {
-                return '<tr data-sid="' + esc(x.id) + '"><td>' + (EDIT ? '<input type="text" maxlength="80" value="' + esc(x.nom) + '">' : esc(x.nom)) +
-                    '<div class="vp-sub2">' + esc(x.cameras.slice(0, 12).join(", ")) + (x.cameras.length > 12 ? "..." : "") + '</div></td><td class="num">' + x.cameras.length +
-                    "</td><td>" + (x.etat === "valide" ? '<span class="vp-badge is-val">valide</span>' : '<span class="vp-badge is-prop">propose</span>') + "</td><td>" +
+                // "021 021 - DSE" (appareil + nom) : le numero n'est affiche qu'une fois
+                var cams = x.cameras.map(function (c) { return String(c).replace(/^(\S+) (?=\1(\s|$))/, ""); });
+                return '<tr data-sid="' + esc(x.id) + '"><td>' + (EDIT ? '<input class="vp-sect-nom" type="text" maxlength="80" value="' + esc(x.nom) + '">' : '<div class="vp-sect-titre">' + esc(x.nom) + "</div>") +
+                    '<details class="vp-sect-cams"><summary>Voir les ' + cams.length + " camera(s)</summary>" +
+                    '<div class="vp-chips">' + cams.map(function (c) { return '<span class="vp-chip">' + esc(c) + "</span>"; }).join("") + "</div></details>" +
+                    '</td><td class="num">' + x.cameras.length +
+                    "</td><td>" + (x.etat === "valide" ? '<span class="vp-badge is-val">valide</span>' : '<span class="vp-badge is-prop">propose</span>') + '</td><td class="vp-sect-act">' +
                     (EDIT ? '<button class="vp-mini" type="button" data-sect="nom">renommer</button>' + (x.etat !== "valide" ? ' <button class="vp-mini is-ok" type="button" data-sect="valider">valider</button>' : "") : "") +
                     "</td></tr>";
             }).join("") || '<tr><td colspan="4" class="vp-empty">Aucun secteur : lancez la proposition</td></tr>';
@@ -1263,7 +1269,7 @@
         $("vp-table-tri").addEventListener("click", function (e) {
             if (!EDIT) return;
             var tr = e.target.closest("tbody tr[data-cle]");
-            if (!tr || e.target.closest("a, button, select, label, textarea")) return;
+            if (!tr || e.target.closest("a, button, select, label, textarea, .vp-cap-ico")) return;
             var cle = tr.dataset.cle, chk = e.target.type === "checkbox";
             var on = chk ? e.target.checked : !S.sel[cle];
             var cles = [cle];
@@ -1275,6 +1281,22 @@
             cles.forEach(function (k) { if (on) S.sel[k] = 1; else delete S.sel[k]; });
             S.ancreTri = cle;
             majSelTri();
+        });
+        // Apercu de la derniere capture deja enregistree (aucun appel a la camera)
+        var pop = null;
+        $("vp-table-tri").addEventListener("mouseover", function (e) {
+            var ico = e.target.closest(".vp-cap-ico");
+            if (!ico) return;
+            if (!pop) { pop = document.createElement("div"); pop.className = "vp-cap-pop"; document.body.appendChild(pop); }
+            pop.innerHTML = '<img alt="" src="/api/videoprotection/vues/' + encodeURIComponent(ico.dataset.cap) + '/capture">' +
+                '<div class="vp-sub2">Derniere capture enregistree : ' + esc(ico.dataset.capLe) + "</div>";
+            var r = ico.getBoundingClientRect(), l = 360, h = 240;
+            var x = Math.min(r.right + 8, window.innerWidth - l - 8);
+            var y = r.top + h > window.innerHeight - 8 ? Math.max(8, window.innerHeight - h - 8) : r.top;
+            pop.style.left = x + "px"; pop.style.top = y + "px"; pop.hidden = false;
+        });
+        $("vp-table-tri").addEventListener("mouseout", function (e) {
+            if (pop && e.target.closest(".vp-cap-ico")) pop.hidden = true;
         });
         $("vp-chk-all").addEventListener("change", function (e) {
             visibleTri().forEach(function (v) { if (e.target.checked) S.sel[v.cle] = 1; else delete S.sel[v.cle]; });
