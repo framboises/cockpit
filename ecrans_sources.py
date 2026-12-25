@@ -13,7 +13,8 @@ Une source = un bloc du catalogue (ecrans_perso.BLOCS) :
     autorise(payload, droits) -> droit de lire, verifie a CHAQUE requete, avant
                          le cache ; `droits` : memo propre a la requete
     rythme_s          duree du cache et rythme de rafraichissement du client
-    cle(ctx)          part de la cle de cache propre a l'utilisateur (son filtre)
+    cle(ctx)          part de la cle de cache propre a l'utilisateur (son filtre) ;
+                      obligatoire des que le resultat depend de ses droits
 
 Ajouter une source : ecrire lire(ctx) et l'inscrire dans SOURCES. Les calculs et
 les seuils sont ceux de Cockpit, jamais recopies ici (seule exception :
@@ -24,6 +25,7 @@ Conception : docs/superpowers/specs/2026-12-25-ecrans-personnalises-design.md
 """
 
 import logging
+import re
 import threading
 import time
 from dataclasses import dataclass, field
@@ -31,6 +33,9 @@ from datetime import datetime, timedelta, timezone
 from typing import Callable
 from zoneinfo import ZoneInfo
 
+import anoloc
+import balises_mur
+import detection
 import meteo
 import live_frequentation
 import meteo_etat
@@ -60,6 +65,12 @@ COMPTEUR_LIMITE_S = 600
 # qu'on ne modifie pas ; reprises ici et nulle part ailleurs
 TERRAIN_VIGILANCE_PCT = 80
 TERRAIN_CRITIQUE_PCT = 95
+AUCUNE_DONNEE = "aucune donnée pour cet événement"
+FICHES_MAX = 10                  # fiches listees (le total, lui, est complet)
+TEXTE_MAX = 80                   # texte court d'une fiche, comme le mur GPS
+TIMELINE_MAX = 8
+URGENCES = ("EU", "UA", "UR", "IMP")   # niveaux de la main courante
+HEURE_VIGNETTE = re.compile(r"^(\d{1,2})[:h](\d{2})$", re.IGNORECASE)   # timeline.js
 
 
 @dataclass
@@ -434,6 +445,160 @@ def _lire_parkings(ctx):
         sans_releve="aucun relevé des parkings"), actualiser=actualiser)
 
 
+# ---------------------------------------------------------------------------
+# Main courante
+# ---------------------------------------------------------------------------
+
+def _categories(ctx):
+    """Filtre de categories de l'utilisateur, calcule une fois par requete : la
+    cle de cache et la lecture portent sur le meme."""
+    if "categories" not in ctx.partage:
+        from app import _pcorg_cat_query
+        filtre = _pcorg_cat_query(ctx.payload, ctx.event)
+        if "$in" in filtre:
+            filtre = {"$in": sorted(filtre["$in"])}
+        ctx.partage["categories"] = filtre
+    return ctx.partage["categories"]
+
+
+def _fiche(doc):
+    texte = doc.get("text") or (doc.get("content_category") or {}).get("sous_classification")
+    return {"id": str(doc["_id"]), "ouverte_a": _iso(doc.get("ts")),
+            "categorie": doc.get("category"), "urgence": doc.get("niveau_urgence") or None,
+            "texte": " ".join(str(texte or "").split())[:TEXTE_MAX],
+            "zone": (doc.get("area") or {}).get("desc") or ""}
+
+
+def _lire_fiches(ctx):
+    """Les fiches ouvertes de /api/pcorg/live (meme filtre, meme fenetre)."""
+    from app import _pcorg_open_years, _pcorg_ouvertes
+    col = ctx.db["pcorg"]
+    if not col.find_one({"event": ctx.event, "year": _pcorg_open_years(ctx.event, ctx.year)},
+                        {"_id": 1}):
+        return _resultat({"total": None, "urgences": None, "fiches": None}, mention=AUCUNE_DONNEE)
+    filtre, depuis = _pcorg_ouvertes(_categories(ctx), ctx.event, ctx.year)
+    if depuis:
+        filtre["ts"] = {"$gte": depuis}
+    urgences = dict.fromkeys(URGENCES + ("aucune",), 0)
+    for groupe in col.aggregate([{"$match": filtre},
+                                 {"$group": {"_id": "$niveau_urgence", "n": {"$sum": 1}}}]):
+        urgences[groupe["_id"] if groupe["_id"] in URGENCES else "aucune"] += groupe["n"]
+    recentes = col.find(filtre, {"ts": 1, "category": 1, "niveau_urgence": 1, "text": 1,
+                                 "area.desc": 1, "content_category.sous_classification": 1}
+                        ).sort("ts", -1).limit(FICHES_MAX)
+    return _resultat({"total": sum(urgences.values()), "urgences": urgences,
+                      "fiches": [_fiche(d) for d in recentes]})
+
+
+# ---------------------------------------------------------------------------
+# Intrusions
+# ---------------------------------------------------------------------------
+
+def _droit_intrusions(payload, droits):
+    """Comme le mur des intrusions : role manager ET page autorisee."""
+    from app import ROLE_HIERARCHY
+    return ROLE_HIERARCHY.get(payload.get("app_role"), 0) >= ROLE_HIERARCHY["manager"] \
+        and _page("intrusions_mur")(payload, droits)
+
+
+def _intrusion(item, statut):
+    """Ni identifiant ni photo : le bloc n'en montre pas."""
+    nature = item.get("nature") or {}
+    return {"camera": item["camera"], "debut": item["debut"], "nature": nature.get("mot"),
+            "statut": statut}
+
+
+def _lire_intrusions(ctx):
+    """Les chiffres du mur, sans ses exercices (« Tester sur le mur TV »)."""
+    etat = detection.etat_mur(ctx.db, ctx.maintenant)
+    en_cours = [i for i in etat["en_cours"] if not i.get("test")]
+    a_traiter = etat["a_traiter"]
+    # Le compteur « a traiter » du mur est la somme des cameras de la carte : une
+    # camera sans position n'y est pas, la liste (plafonnee) sert de plancher
+    total = max(sum(c["a_traiter"] for c in etat["cameras"]), len(a_traiter))
+    return _resultat({
+        "en_cours": len(en_cours),
+        "a_traiter": total,
+        "totaux": {cle: etat["totaux"][cle] for cle in (
+            "intrusions", "human", "vehicle", "filtrees", "hors_planning")},
+        "liste": ([_intrusion(i, "en_cours") for i in en_cours]
+                  + [_intrusion(i, "a_traiter") for i in a_traiter])[:detection.MUR_A_TRAITER_MAX],
+    })
+
+
+# ---------------------------------------------------------------------------
+# Timeline
+# ---------------------------------------------------------------------------
+
+def _vignette(jour, item):
+    """(debut UTC, element), ou None sans heure de debut exploitable."""
+    if not isinstance(item, dict):
+        return None
+    heure = HEURE_VIGNETTE.match(str(item.get("start") or "").strip())
+    if not heure:
+        return None
+    try:
+        debut = datetime.strptime(jour, "%Y-%m-%d").replace(
+            hour=int(heure[1]), minute=int(heure[2]), tzinfo=PARIS).astimezone(timezone.utc)
+    except (TypeError, ValueError):
+        return None
+    texte = lambda cle: str(item.get(cle) or "").split("/")[0].strip()   # comme l'accueil
+    return debut, {"date": jour, "heure": "%02d:%02d" % (int(heure[1]), int(heure[2])),
+                   "debut": _iso(debut), "fin": str(item.get("end") or "").strip() or None,
+                   "titre": texte("activity"), "lieu": texte("place"),
+                   "categorie": str(item.get("category") or "")}
+
+
+def _lire_timeline(ctx):
+    doc = ctx.db["timetable"].find_one({"event": ctx.event, "year": str(ctx.year)}, {"data": 1})
+    jours = (doc or {}).get("data")
+    if not isinstance(jours, dict) or not jours:
+        return _resultat({"elements": None}, mention=AUCUNE_DONNEE)
+    vignettes = sorted(
+        (v for jour, items in jours.items() if isinstance(items, list)
+         for v in (_vignette(jour, item) for item in items) if v),
+        key=lambda v: (v[0], v[1]["titre"]))
+
+    def actualiser(maintenant):
+        """Les prochaines a partir de la minute en cours : une vignette passee
+        pendant la duree du cache disparait."""
+        minute = maintenant.replace(second=0, microsecond=0)
+        return {"donnees": {"elements":
+                            [e for debut, e in vignettes if debut >= minute][:TIMELINE_MAX]}}
+
+    return _resultat(None, actualiser=actualiser)
+
+
+# ---------------------------------------------------------------------------
+# Balises GPS
+# ---------------------------------------------------------------------------
+
+def _groupes_visibles(ctx):
+    """Cle de cache : les groupes que la visibilite ouvre a l'utilisateur, relue
+    a chaque requete (un retrait prend effet aussitot). Lit la requete en cours,
+    comme le suivi GPS."""
+    config = ctx.db["anoloc_config"].find_one({"_id": "global"}) or {}
+    visibles = anoloc._get_user_visible_groups(config)
+    return None if visibles is None else tuple(sorted(visibles))
+
+
+def _lire_balises(ctx):
+    """Le calcul du suivi GPS operateur, sans position, trace ni fiche. L'edition
+    vient du serveur : l'adresse de la requete ne l'influence pas."""
+    from app import _balises_etat
+    etat = _balises_etat(None, balises_mur.SUIVI_MAX_GROUPES, event=ctx.event, year=ctx.year)
+    if not etat["actif"]:
+        return _resultat({"groupes": None}, mention="balises GPS désactivées")
+    groupes = [{
+        "nom": g["libelle"], "couleur": g["couleur"], "icone": g["icone"], "total": g["total"],
+        "en_ligne": g["en_ligne"], "engagees": g["engagees"], "libres": g["libres"],
+        "unites": [{"nom": b["label"], "en_ligne": b["en_ligne"], "activite": b["activite"]}
+                   for b in g["balises"]],
+    } for g in etat["groupes"]]
+    return _resultat({"groupes": groupes},
+                     mention=None if groupes else "aucun groupe de balises visible")
+
+
 SOURCES = {s.id: s for s in (
     Source("meteo", _lire_meteo, _bloc_accueil("widget-right-1"), 60),
     Source("pluie_vent", _lire_pluie_vent, _bloc_accueil("widget-right-1"), 60),
@@ -443,6 +608,11 @@ SOURCES = {s.id: s for s in (
     Source("parkings", _lire_parkings, _page("parkings"), 30),
     Source("temps_acces", _lire_temps_acces, _bloc_accueil("widget-parkings"), 30),
     Source("trafic", _lire_trafic, _bloc_accueil("widget-traffic"), 30),
+    Source("fiches", _lire_fiches, _bloc_accueil("widget-comms"), 15,
+           cle=lambda ctx: repr(_categories(ctx))),
+    Source("intrusions", _lire_intrusions, _droit_intrusions, 10),
+    Source("timeline", _lire_timeline, _bloc_accueil("timeline-main"), 60),
+    Source("balises", _lire_balises, _page("suivi_gps"), 10, cle=_groupes_visibles),
 )}
 
 MAX_SOURCES = 12

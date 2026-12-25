@@ -54,8 +54,9 @@ def test_catalogue():
 def test_liste_vide(env):
     d = _lire(_client(env))
     assert d["version"] == 0 and d["ecrans"] == []
-    # Seuls les blocs qui ont une source de donnees
-    assert _catalogue(d) == [i for i in E.BLOCS if i in S.SOURCES]
+    # Simple utilisateur sans restriction de groupe : tout, sauf les intrusions
+    # (role manager)
+    assert _catalogue(d) == [i for i in E.BLOCS if i != "intrusions"]
 
 
 def test_creation_des_trois_types_puis_limite(env):

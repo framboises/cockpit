@@ -5,9 +5,13 @@ import threading
 import time
 from datetime import datetime, timedelta, timezone
 
+import jwt
 import pytest
+from bson import ObjectId
 
+import anoloc
 import app as A
+import detection
 import live_frequentation as lf
 import ecrans_perso as E
 import ecrans_sources as S
@@ -20,7 +24,9 @@ import traffic
 from test_afficheur_tv import _jeton, env  # noqa: F401  (fixture)
 
 TOUTES = ["meteo", "pluie_vent", "radar", "portes", "presents", "parkings", "temps_acces",
-          "trafic"]
+          "trafic", "fiches", "intrusions", "timeline", "balises"]
+# Toutes sauf « intrusions », reservee au role manager
+SANS_MANAGER = [i for i in TOUTES if i != "intrusions"]
 ACCES = ["portes", "presents", "parkings"]
 # Un point dans le geofence du mur trafic
 DANS_ZONE = {"x": 0.223, "y": 47.938}
@@ -38,6 +44,13 @@ def _cache_vide():
     vider()
     yield
     vider()
+
+
+@pytest.fixture(autouse=True)
+def _base_balises(env, monkeypatch):
+    """anoloc ouvre sa propre connexion : la visibilite des groupes doit lire
+    la base jetable."""
+    monkeypatch.setattr(anoloc, "_mongo_db", env)
 
 
 @pytest.fixture
@@ -92,11 +105,14 @@ def _ctx(db, maintenant, **kw):
 
 def test_registre():
     assert list(S.SOURCES) == TOUTES and set(S.SOURCES) <= set(E.BLOCS)
-    assert [s.rythme_s for s in S.SOURCES.values()] == [60, 60, 60, 60, 30, 30, 30, 30]
+    assert set(S.SOURCES) == set(E.BLOCS)
+    assert [s.rythme_s for s in S.SOURCES.values()] == [60, 60, 60, 60, 30, 30, 30, 30,
+                                                        15, 10, 60, 10]
     assert all(ident == source.id for ident, source in S.SOURCES.items())
 
 
-def test_forme_de_la_reponse(env, c):
+def test_forme_de_la_reponse(env):
+    c = _client(env, role="manager")
     _radar_obs(env, 1)
     _waze(env)
     d = _lire(c, *TOUTES)
@@ -139,11 +155,12 @@ def test_droit_retire_avec_cache_chaud(env, c):
     ("widget-parkings", {"temps_acces"}),
     ("widget-traffic", {"trafic"}),
     ("widget-counters", {"presents"}),
-    ("timeline-main", set()),
+    ("widget-comms", {"fiches"}),
+    ("timeline-main", {"timeline"}),
 ])
 def test_droit_par_bloc(env, c, bloc, sources):
     _droits(bloc)
-    sources = sources | {"portes", "parkings"}    # soumises aux pages, ici toutes ouvertes
+    sources = sources | {"portes", "parkings", "balises"}    # soumises aux pages, ici ouvertes
     assert S.blocs_autorises({"email": "inconnu@test", "app_role": "user"}) == sources
     assert [b["id"] for b in c.get("/api/ecrans").get_json()["catalogue"]] \
         == [i for i in E.BLOCS if i in sources]
@@ -151,10 +168,11 @@ def test_droit_par_bloc(env, c, bloc, sources):
 
 def test_catalogue_liste_ordonnee(c):
     catalogue = c.get("/api/ecrans").get_json()["catalogue"]
-    assert catalogue == [dict(id=i, **E.BLOCS[i]) for i in TOUTES]
+    assert catalogue == [dict(id=i, **E.BLOCS[i]) for i in SANS_MANAGER]
 
 
-def test_bloc_sans_source(env, c):
+def test_bloc_sans_source(env, c, monkeypatch):
+    monkeypatch.delitem(S.SOURCES, "fiches")
     assert _lire(c, "fiches")["sources"]["fiches"]["erreur"] == "source_inconnue"
     rep = c.post("/api/ecrans", json={"nom": "x", "type": "tele", "version": 0, "blocs": [
         {"bloc": "fiches", "x": 0, "y": 0, "w": 3, "h": 2}]})
@@ -928,3 +946,308 @@ def test_porte_charge_selon_le_mode(mode, fermee, entree, sortie, charge):
                   "debit": {"entree": 10, "sortie": 20, "entree_personnes": 10}})
     assert p == {"porte": "PORTE EST", "mode": mode, "niveau": "normal", "charge": charge,
                  "debit": {"entree": 10, "sortie": 20}, "fermee": fermee}
+
+
+# ---------------------------------------------------------------------------
+# Fiches, intrusions, timeline et balises
+# ---------------------------------------------------------------------------
+
+AUCUNE_DONNEE = "aucune donnée pour cet événement"
+
+
+def _client(db, role="user", **groupe):
+    """Client d'un nouvel utilisateur, avec son propre groupe si `groupe`."""
+    jeton = _jeton(db, role=role, borne=False)
+    if groupe:
+        uid = ObjectId(jwt.decode(jeton, options={"verify_signature": False})["user_id"])
+        gid = ObjectId()
+        A.COL_GROUPS.insert_one(dict(groupe, _id=gid, name=str(gid)))
+        A.COL_USER_GROUPS.insert_one({"user_id": uid, "groups": [gid]})
+    client = A.app.test_client()
+    client.set_cookie("access_token", jeton)
+    return client
+
+
+def _source(c, ident, extra=""):
+    return _lire(c, ident + extra)["sources"][ident]
+
+
+def _fiche(db, ident, age_min=5, event="SAISON", year=None, **kw):
+    ts = _utc().replace(microsecond=0) - timedelta(minutes=age_min)
+    db["pcorg"].insert_one(dict(
+        {"_id": ident, "event": event, "year": year or datetime.now().year, "ts": ts,
+         "status_code": 0, "category": "PCO.Secours", "text": ident, "area": {"desc": "Nord"}},
+        **kw))
+
+
+def test_fiches_total_urgences_et_dix_plus_recentes(env, c):
+    for n in range(12):
+        _fiche(env, "f%02d" % n, age_min=n + 1, niveau_urgence="EU" if n < 2 else None)
+    _fiche(env, "ua", age_min=100, niveau_urgence="UA", text="", area=None,
+           content_category={"sous_classification": "Malaise " + "x" * 100})
+    _fiche(env, "close", status_code=10, niveau_urgence="EU")
+    s = _source(c, "fiches")
+    assert (s["ok"], s["releve_a"], s["perime"], s["mention"]) == (True, None, False, None)
+    d = s["donnees"]
+    assert d["total"] == 13 and d["urgences"] == {"EU": 2, "UA": 1, "UR": 0, "IMP": 0, "aucune": 10}
+    assert [f["id"] for f in d["fiches"]] == ["f%02d" % n for n in range(10)]
+    ts = env["pcorg"].find_one({"_id": "f00"})["ts"]
+    assert d["fiches"][0] == {"id": "f00", "ouverte_a": ts.strftime("%Y-%m-%dT%H:%M:%SZ"),
+                              "categorie": "PCO.Secours", "urgence": "EU", "texte": "f00",
+                              "zone": "Nord"}
+    env["pcorg"].delete_many({"_id": {"$regex": "^f"}})
+    S.vider_cache()
+    ua = _source(c, "fiches")["donnees"]["fiches"][0]
+    assert ua["texte"] == ("Malaise " + "x" * 100)[:80] and ua["zone"] == ""
+
+
+def test_fiches_meme_fenetre_que_l_accueil(env, c):
+    annee = datetime.now().year
+    _fiche(env, "recente")
+    _fiche(env, "pcs", category="PCS.Surete")
+    _fiche(env, "veille", year=annee - 1)
+    _fiche(env, "vieille", age_min=45 * 24 * 60)
+    live = c.get("/api/pcorg/live?event=SAISON&year=%d" % annee).get_json()
+    d = _source(c, "fiches")["donnees"]
+    assert sorted(f["id"] for f in d["fiches"]) == sorted(f["id"] for f in live["open"]) \
+        == ["pcs", "recente", "veille"]
+    assert d["total"] == 3
+
+
+def test_fiches_d_une_epreuve_sans_fenetre(env):
+    _fiche(env, "vieille", age_min=45 * 24 * 60, event=EPREUVE, year=2026)
+    _fiche(env, "pcs", event=EPREUVE, year=2026, category="PCS.Surete")
+    ctx = S.Contexte(env, {"is_super_admin": True}, EPREUVE, 2026, datetime.now(timezone.utc))
+    d = S.lire_sources(["fiches"], ctx)["fiches"]["donnees"]
+    assert [f["id"] for f in d["fiches"]] == ["vieille"] and d["total"] == 1
+
+
+def test_fiches_chacun_les_siennes_avec_cache_chaud(env):
+    _fiche(env, "secours")
+    _fiche(env, "technique", category="PCO.Technique")
+    secours = _client(env, allowed_categories=["PCO.Secours"])
+    technique = _client(env, allowed_categories=["PCO.Technique"])
+    for client, attendu in ((secours, "secours"), (technique, "technique"),
+                            (secours, "secours"), (technique, "technique")):
+        d = _source(client, "fiches")["donnees"]
+        assert [f["id"] for f in d["fiches"]] == [attendu] and d["total"] == 1
+
+
+def test_fiches_aucune_donnee_et_vrai_zero(env, c):
+    s = _source(c, "fiches")
+    assert s["ok"] is True and s["mention"] == AUCUNE_DONNEE
+    assert s["donnees"] == {"total": None, "urgences": None, "fiches": None}
+    _fiche(env, "close", status_code=10)
+    S.vider_cache()
+    s = _source(c, "fiches")
+    assert s["mention"] is None and s["donnees"] == {
+        "total": 0, "urgences": {"EU": 0, "UA": 0, "UR": 0, "IMP": 0, "aucune": 0}, "fiches": []}
+
+
+# -- Intrusions ------------------------------------------------------------
+
+@pytest.mark.parametrize("role,pages,autorise", [
+    ("user", None, False), ("user", ["intrusions_mur"], False), ("manager", ["portes"], False),
+    ("manager", ["intrusions_mur"], True), ("manager", None, True), ("admin", None, True)])
+def test_intrusions_role_et_page(env, role, pages, autorise):
+    client = _client(env, role=role, allowed_pages=pages)
+    # Cache chaud par un autre utilisateur autorise
+    assert _source(_client(env, role="manager"), "intrusions")["ok"] is True
+    s = _source(client, "intrusions")
+    assert s["ok"] is autorise
+    assert ("donnees" in s) is autorise
+    if not autorise:
+        assert s["erreur"] == "non_autorise"
+    catalogue = [b["id"] for b in client.get("/api/ecrans").get_json()["catalogue"]]
+    assert ("intrusions" in catalogue) is autorise
+
+
+def _intrusion(db, camera, age_s, maintenant=None, **kw):
+    debut = (maintenant or _utc().replace(microsecond=0)) - timedelta(seconds=age_s)
+    db["hik_intrusions"].insert_one(dict(
+        {"camera_id": camera, "camera_name": camera, "channel": 1, "started_at": debut,
+         "last_at": debut, "status": "new", "armed": True, "target_types": ["human"],
+         "photos": [{"photo": "intrusions/secret.jpg"}],
+         "cover": {"photo": "intrusions/secret.jpg"}}, **kw))
+    return debut
+
+
+def test_intrusions_comptes_et_liste_sans_photo(env):
+    midi = MIDI.replace(tzinfo=None)     # heure figee : « du jour » sans minuit
+    vu = _intrusion(env, "CAM-B", 40, midi)
+    _intrusion(env, "CAM-A", 2, midi, target_types=["vehicle"])
+    _intrusion(env, "CAM-C", 45, midi, status="closed")
+    _intrusion(env, "CAM-D", 50, midi, armed=False)
+    env["detection_tests"].insert_one({
+        "camera_id": "T", "camera_name": "TEST", "started_at": midi,
+        "until": midi + timedelta(seconds=60)})
+    ctx = S.Contexte(env, {"app_role": "admin"}, "SAISON", 2026, MIDI)
+    s = S.lire_sources(["intrusions"], ctx)["intrusions"]
+    assert (s["ok"], s["releve_a"], s["perime"], s["mention"]) == (True, None, False, None)
+    d = s["donnees"]
+    assert set(d) == {"en_cours", "a_traiter", "totaux", "liste"}
+    assert (d["en_cours"], d["a_traiter"]) == (1, 1)    # l'exercice ne compte pas
+    assert d["totaux"] == {"intrusions": 3, "human": 2, "vehicle": 1, "filtrees": 0,
+                           "hors_planning": 1}
+    assert [(i["camera"], i["nature"], i["statut"]) for i in d["liste"]] == [
+        ("CAM-A", "Véhicule", "en_cours"), ("CAM-B", "Piéton", "a_traiter")]
+    assert d["liste"][1] == {"camera": "CAM-B", "debut": vu.strftime("%Y-%m-%dT%H:%M:%SZ"),
+                             "nature": "Piéton", "statut": "a_traiter"}
+    assert "secret" not in json.dumps(s) and "photo" not in json.dumps(s)
+
+
+def test_intrusions_a_traiter_au_dela_de_la_liste(env):
+    env["cockpit_cameras"].insert_one({
+        "_id": "cam", "name": "CAM", "enabled": True, "channels": [{
+            "no": 1, "roles": [{"type": "fielddetection", "enabled": True}],
+            "map": {"lat": 47.9, "lng": 0.2}}]})
+    for n in range(10):
+        _intrusion(env, "cam", 40 + n)
+    d = _source(_client(env, role="manager"), "intrusions")["donnees"]
+    assert d["a_traiter"] == 10 and len(d["liste"]) == detection.MUR_A_TRAITER_MAX
+
+
+# -- Timeline ----------------------------------------------------------------
+
+def _timeline(db, data, event="SAISON", year="2026"):
+    db["timetable"].insert_one({"event": event, "year": year, "data": data})
+
+
+def _timeline_lire(db, maintenant):
+    return S.lire_sources(["timeline"], _ctx(db, maintenant))["timeline"]
+
+
+def _v(start, activity, **kw):
+    return dict({"start": start, "end": "", "activity": activity, "place": "Paddock",
+                 "category": "Controle"}, **kw)
+
+
+def test_timeline_huit_prochains(env):
+    maintenant = datetime(2026, 6, 13, 12, 0, 30, tzinfo=timezone.utc)    # 14 h a Paris
+    _timeline(env, {
+        "2026-06-14": [_v("09:%02d" % n, "demain %d" % n) for n in range(10)],
+        "2026-06-12": [_v("23:00", "hier")],
+        "2026-06-13": [_v("18:00", "soir"), _v("13:59", "passe"), _v("14:00", "en ce moment"),
+                       _v("9h30", "matin"), _v("15h30", "porte A / detail", end="17:00"),
+                       _v("", "fermeture", end="23:00"), _v("TBC", "a confirmer"),
+                       _v(None, "vide"), _v("25:00", "impossible")]})
+    s = _timeline_lire(env, maintenant)
+    assert (s["ok"], s["releve_a"], s["perime"], s["mention"]) == (True, None, False, None)
+    elements = s["donnees"]["elements"]
+    assert [e["titre"] for e in elements] == [
+        "en ce moment", "porte A", "soir"] + ["demain %d" % n for n in range(5)]
+    assert elements[1] == {"date": "2026-06-13", "heure": "15:30", "debut": "2026-06-13T13:30:00Z",
+                           "fin": "17:00", "titre": "porte A", "lieu": "Paddock",
+                           "categorie": "Controle"}
+
+
+def test_timeline_annee_en_chaine_et_cache_sans_passe(env):
+    maintenant = datetime(2026, 1, 15, 13, 0, tzinfo=timezone.utc)        # 14 h a Paris
+    _timeline(env, {"2026-01-15": [_v("14:00", "a"), _v("15:00", "b")]})
+    _timeline(env, {"2026-01-15": [_v("16:00", "annee en entier")]}, year=2026)
+    titres = lambda m: [e["titre"] for e in _timeline_lire(env, m)["donnees"]["elements"]]
+    assert titres(maintenant) == ["a", "b"]
+    assert titres(maintenant + timedelta(seconds=90)) == ["b"]            # depuis le cache
+
+
+def test_timeline_documents_malformes(env):
+    maintenant = datetime(2026, 6, 13, 12, 0, tzinfo=timezone.utc)
+    _timeline(env, {"2026-06-13": "pas une liste", "pas une date": [_v("23:00", "x")],
+                    "2026-06-14": [None, "texte", {"start": 1400}, {"start": "10:00"},
+                                   {"start": "11:00", "activity": 12, "place": None}]})
+    s = _timeline_lire(env, maintenant)
+    assert s["ok"] is True
+    assert [(e["heure"], e["titre"], e["lieu"], e["fin"]) for e in s["donnees"]["elements"]] == [
+        ("10:00", "", "", None), ("11:00", "12", "", None)]
+
+
+@pytest.mark.parametrize("data", [None, "illisible", []])
+def test_timeline_sans_document(env, data):
+    maintenant = datetime(2026, 6, 13, 12, 0, tzinfo=timezone.utc)
+    if data is not None:
+        _timeline(env, data)
+    s = _timeline_lire(env, maintenant)
+    assert (s["ok"], s["mention"], s["donnees"]) == (True, AUCUNE_DONNEE, {"elements": None})
+
+
+def test_timeline_rien_a_venir(env):
+    _timeline(env, {"2026-06-12": [_v("10:00", "hier")]})
+    s = _timeline_lire(env, datetime(2026, 6, 13, 12, 0, tzinfo=timezone.utc))
+    assert (s["mention"], s["donnees"]) == (None, {"elements": []})
+
+
+# -- Balises -----------------------------------------------------------------
+
+def _balises(db, visibilite=None):
+    db["anoloc_config"].insert_one({"_id": "global", "enabled": True,
+                                    "group_visibility": visibilite or {}, "beacon_groups": [
+        {"id": "secours", "label": "Secours", "color": "#ff0000", "icon": "emergency",
+         "anoloc_device_ids": ["a1", "a2"], "device_labels": {"a2": "VL 2"}},
+        {"id": "surete", "label": "Surete", "color": "#00ff00", "icon": "shield",
+         "anoloc_device_ids": ["b1"]}]})
+    maintenant = datetime.now(timezone.utc).replace(tzinfo=None)
+    db["anoloc_latest"].insert_one({"_id": "a1", "label": "VL 1", "lat": 47.9, "lng": 0.2,
+                                    "status": "running", "last_real_at": maintenant,
+                                    "sent_at": maintenant, "collected_at": maintenant})
+    db["pcorg"].insert_one({"_id": "f1", "event": "SAISON", "year": datetime.now().year,
+                            "ts": maintenant, "close_ts": None, "text": "texte secret",
+                            "content_category": {"patrouille": "VL 1"}})
+
+
+def test_balises_champs_du_bloc(env, c):
+    _balises(env)
+    s = _source(c, "balises")
+    assert (s["ok"], s["releve_a"], s["perime"], s["mention"]) == (True, None, False, None)
+    assert s["donnees"] == {"groupes": [
+        {"nom": "Secours", "couleur": "#ff0000", "icone": "emergency", "total": 2, "en_ligne": 1,
+         "engagees": 1, "libres": 0, "unites": [
+             {"nom": "VL 1", "en_ligne": True, "activite": "engagee"},
+             {"nom": "VL 2", "en_ligne": False, "activite": None}]},
+        {"nom": "Surete", "couleur": "#00ff00", "icone": "shield", "total": 1, "en_ligne": 0,
+         "engagees": 0, "libres": 0,
+         "unites": [{"nom": "b1", "en_ligne": False, "activite": None}]}]}
+    texte = json.dumps(s)
+    for interdit in ("fiche_texte", "texte secret", '"lat"', '"lng"', '"trace"'):
+        assert interdit not in texte
+
+
+def test_balises_groupes_visibles_avec_cache_chaud(env):
+    secours = _client(env, allowed_pages=None)
+    surete = _client(env, allowed_pages=None)
+    gids = [str(g["_id"]) for g in A.COL_GROUPS.find().sort("_id", 1)]
+    _balises(env, {gids[0]: ["secours"], gids[1]: ["surete"]})
+    noms = lambda cl: [g["nom"] for g in _source(cl, "balises")["donnees"]["groupes"]]
+    for _ in range(2):
+        assert noms(secours) == ["Secours"] and noms(surete) == ["Surete"]
+    # Visibilite retiree : effet immediat, le cache ne la garde pas
+    env["anoloc_config"].update_one({"_id": "global"}, {"$set": {
+        "group_visibility.%s" % gids[0]: []}})
+    s = _source(secours, "balises")
+    assert s["donnees"] == {"groupes": []} and s["mention"] == "aucun groupe de balises visible"
+
+
+def test_balises_insensibles_aux_parametres_du_client(env, monkeypatch):
+    client = _client(env, allowed_pages=None)
+    gid = str(A.COL_GROUPS.find_one()["_id"])
+    _balises(env, {gid: ["secours"]})
+    vus = []
+    monkeypatch.setattr(anoloc, "_field_tablets_seeing_pair_by_group",
+                        lambda db, event, year: vus.append((event, year)) or {})
+    d = _lire(client, "balises&event=24H%20AUTOS&year=1999&groupes=surete")
+    assert [g["nom"] for g in d["sources"]["balises"]["donnees"]["groupes"]] == ["Secours"]
+    assert vus == [(d["event"], d["year"])]
+
+
+@pytest.mark.parametrize("config", [None, {"enabled": False, "beacon_groups": []}])
+def test_balises_desactivees(env, c, config):
+    if config:
+        env["anoloc_config"].insert_one(dict(config, _id="global"))
+    s = _source(c, "balises")
+    assert (s["ok"], s["mention"], s["donnees"]) == (True, "balises GPS désactivées",
+                                                     {"groupes": None})
+
+
+def test_balises_droit_par_page(env):
+    assert _source(_client(env, allowed_pages=["suivi_gps"]), "balises")["ok"] is True
+    s = _source(_client(env, allowed_pages=["portes"]), "balises")
+    assert s["erreur"] == "non_autorise" and "donnees" not in s
