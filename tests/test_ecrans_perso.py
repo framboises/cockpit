@@ -330,6 +330,19 @@ def test_page_d_un_ecran(env, type_, echelle):
     assert ("css/mur_echelle.css" in html) is echelle
     assert 'class="ecran ecran-%s"' % type_ in html and '"id": "%s"' % ident in html
     assert "PC </script> course" not in html
+    assert "js/ecrans_instruments.js" not in html
+
+
+def test_page_d_un_petit_afficheur(env):
+    """Glisser mene aux autres petits ecrans du compte : la page les porte."""
+    c = _client(env)
+    petit = dict(type="petit", grille="2x1", blocs=[_bloc(w=1, h=1)])
+    un = _creer(c, nom="Poste A", **petit).get_json()["ecran"]["id"]
+    _creer(c, nom="Mur salle")
+    deux = _creer(c, nom="Poste B", **petit).get_json()["ecran"]["id"]
+    statut, html = _page(c, un)
+    assert statut == 200 and "js/ecrans_instruments.js" in html
+    assert un in html and deux in html and "Mur salle" not in html
 
 
 @pytest.mark.parametrize("role", ["user", "admin"])

@@ -68,7 +68,17 @@
     return ecart === 1 ? "demain" : date.slice(8, 10) + "/" + date.slice(5, 7);
   }
 
+  // Un evenement passe depuis la derniere reponse n'est plus "prochain"
+  function evenementsAVenir(elements, maintenant) {
+    var minute = Math.floor(maintenant / MIN) * MIN;
+    return elements.filter(function (e) { return Date.parse(e.debut) >= minute; });
+  }
+
   function horaire(e) { return (e.fermeture ? "fin" + INSECABLE : "") + e.heure; }
+
+  function quandEvenement(e, maintenant) {
+    return [jourRelatif(e.date, maintenant), horaire(e)].filter(Boolean).join(" ");
+  }
 
   // Le chiffre du mur des intrusions peut etre inferieur au reel
   function aTraiter(n) { return (n > 0 ? "au moins" + INSECABLE : "") + nombre(n); }
@@ -172,6 +182,8 @@
     function evalue(t) { return etatAxe(t)[0] !== "neutre"; }
     return terrains.filter(evalue).concat(terrains.filter(function (t) { return !evalue(t); }));
   }
+
+  function sensAxe(t) { return { in: "entrée", out: "sortie" }[t.direction] || "sens inconnu"; }
 
   function retardAxe(t) {
     if (!(t.currentTime > 0) || !connu(t.deltaSeconds)) return "inconnu";
@@ -333,6 +345,12 @@
     "pluie": ["rainy", "Pluie"], "neige": ["weather_snowy", "Neige"],
     "averses": ["rainy", "Averses"], "orage": ["thunderstorm", "Orage"]
   };
+  // [icone, mot], ou null si le ciel est inconnu
+  function ciel(picto, jour) {
+    var c = CIELS[picto];
+    return c ? [jour === false && c[2] || c[0], c[1]] : null;
+  }
+
   function vigilanceMeteo(v) {
     var lue = vigilance(v);
     var n = el("div", "ecb-groupe");
@@ -342,11 +360,11 @@
   }
 
   function meteo(noeud, d, c) {
-    var ciel = CIELS[d.picto];
+    var lu = ciel(d.picto, d.jour);
     poser(noeud, c, [
       vedette(nombre(d.temperature_c), "°C",
-        ciel ? icone(d.jour === false && ciel[2] || ciel[0], "ecb-ciel") : null,
-        el("span", "", ciel ? valeur(ciel[1]) : "Ciel inconnu")),
+        lu ? icone(lu[0], "ecb-ciel") : null,
+        el("span", "", lu ? valeur(lu[1]) : "Ciel inconnu")),
       vigilanceMeteo(d.vigilance)]);
   }
 
@@ -450,18 +468,17 @@
       return;
     }
     function minutes(s) { return Math.round(s / 60); }
-    function sens(t) { return { in: "entrée", out: "sortie" }[t.direction] || "sens inconnu"; }
     function trajet(t) {
       return t.currentTime > 0 ? phrase(valeur(duree(minutes(t.currentTime))), " de trajet") : "trajet inconnu";
     }
     var axes = classerAxes(d.terrains);
     var pire = axes[0];
-    poser(noeud, c, [vedette(retardAxe(pire), "min", el("span", "", pire.terrain + ", " + sens(pire)), pastille(etatAxe(pire))),
+    poser(noeud, c, [vedette(retardAxe(pire), "min", el("span", "", pire.terrain + ", " + sensAxe(pire)), pastille(etatAxe(pire))),
       phrase(trajet(pire), pire.historicTime ? ", " + duree(minutes(pire.historicTime)) + " d'habitude" : ", sans temps habituel")],
     axes.slice(1).map(function (t) {
       var n = etatAxe(t);
       var r = retardAxe(t);
-      return ligne(icone(TEINTES[n[0]], "ecb-t-" + n[0]), t.terrain + ", " + sens(t), phrase(mot(n), ", ", trajet(t)),
+      return ligne(icone(TEINTES[n[0]], "ecb-t-" + n[0]), t.terrain + ", " + sensAxe(t), phrase(mot(n), ", ", trajet(t)),
         valeur(r === "inconnu" ? r : r + INSECABLE + "min"));
     }));
   }
@@ -527,14 +544,12 @@
 
   function timeline(noeud, d, c) {
     if (!d.elements) return sansDonnees(noeud, c);
-    // Un evenement passe depuis la derniere reponse n'est plus "prochain"
-    var minute = Math.floor(c.maintenant / MIN) * MIN;
-    var suivants = d.elements.filter(function (e) { return Date.parse(e.debut) >= minute; });
+    var suivants = evenementsAVenir(d.elements, c.maintenant);
     if (!suivants.length) {
       noeud.replaceChildren(message("Rien à venir", "event_available"));
       return;
     }
-    function quand(e) { return [jourRelatif(e.date, c.maintenant), horaire(e)].filter(Boolean).join(" "); }
+    function quand(e) { return quandEvenement(e, c.maintenant); }
     function ou(e) {
       if (!e.fin) return e.lieu;
       return phrase(e.lieu ? e.lieu + ", jusqu'à " : "Jusqu'à ", valeur(e.fin));
@@ -585,7 +600,9 @@
       intrusionsOmises: intrusionsOmises, etatPorte: etatPorte, bilanPortes: bilanPortes, etatRafale: etatRafale,
       etatRemplissage: etatRemplissage, etatIntrusions: etatIntrusions, etatAxe: etatAxe, classerAxes: classerAxes,
       retardAxe: retardAxe, etatTrafic: etatTrafic, vigilance: vigilance,
-      el: el, icone: icone, message: message
+      evenementsAVenir: evenementsAVenir, quandEvenement: quandEvenement, sensAxe: sensAxe, ciel: ciel,
+      pluriel: pluriel, urgences: URGENCES, teintes: TEINTES,
+      el: el, icone: icone, message: message, valeur: valeur
     }
   };
 

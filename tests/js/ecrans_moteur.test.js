@@ -143,10 +143,9 @@ test("cleDessin : change avec la minute, l'etat et la peremption d'un terrain", 
 
 test("choisirVoile : priorites et contenu", () => {
   const v = (plus) => M.choisirVoile(Object.assign({ supprime: false, refus: null, coupee: false,
-    connexion: "https://portail/login", injoignable: false, type: "tele", vide: false, succes: T0 }, plus));
+    connexion: "https://portail/login", injoignable: false, vide: false, succes: T0 }, plus));
   assert.equal(v(), null);
   assert.equal(v({ vide: true }).motif, "vide");
-  assert.equal(v({ type: "petit" }).motif, "petit");
   assert.equal(v({ vide: true, injoignable: true }).motif, "injoignable");
   assert.match(v({ injoignable: true }).texte, /11:00/);
   assert.doesNotMatch(v({ injoignable: true, succes: null }).texte, /reçues/);
@@ -156,4 +155,31 @@ test("choisirVoile : priorites et contenu", () => {
     assert.deepEqual([v(s).motif, v(s).lien], ["session", "https://portail/login"]);
   }
   assert.deepEqual([v({ supprime: true, coupee: true }).motif, v({ supprime: true }).lien], ["supprime", "/mes-ecrans"]);
+});
+
+test("agePeremption : l'age seul, pour un instrument", () => {
+  const t = (r, m) => M.agePeremption(r, m).replace(/\u00a0/g, " ");
+  assert.equal(t(reponse({ releve_a: "2026-12-25T09:48:00Z", limite_s: 600 }), T0), "il y a 12 min");
+  assert.equal(t(reponse(), T0 + 180 * S), "il y a 3 min");
+  assert.equal(t(reponse({ perime: true }), T0), "aucune mesure à jour");
+});
+
+test("geste : toucher, glisser a l'horizontale, ou rien", () => {
+  assert.equal(M.geste(0, 0), "toucher");
+  assert.equal(M.geste(-8, 9), "toucher");
+  assert.equal(M.geste(-60, 0), null);
+  assert.equal(M.geste(-61, 10), "suivant");
+  assert.equal(M.geste(61, -10), "precedent");
+  assert.equal(M.geste(0, 200), null);
+  assert.equal(M.geste(80, 90), null);
+});
+
+test("ecranVoisin : en boucle, rien s'il est seul", () => {
+  const l = [{ id: "a" }, { id: "b" }, { id: "c" }];
+  assert.equal(M.ecranVoisin(l, "a", 1).id, "b");
+  assert.equal(M.ecranVoisin(l, "c", 1).id, "a");
+  assert.equal(M.ecranVoisin(l, "a", -1).id, "c");
+  assert.equal(M.ecranVoisin([{ id: "a" }], "a", 1), null);
+  assert.equal(M.ecranVoisin([], "a", 1), null);
+  assert.equal(M.ecranVoisin(l, "disparu", 1), null);
 });

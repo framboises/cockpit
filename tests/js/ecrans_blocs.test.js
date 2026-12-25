@@ -175,3 +175,9 @@ test("intrusionsOmises : ce que la liste plafonnee ne montre pas", () => {
   assert.equal(O.intrusionsOmises({ en_cours: 1, a_traiter: 3, liste: Array(4) }), 0);
   assert.equal(O.intrusionsOmises({ en_cours: 0, a_traiter: null, liste: [] }), 0);
 });
+
+test("evenementsAVenir : la minute en cours compte encore", () => {
+  const e = (debut) => ({ debut });
+  const l = [e("2026-07-15T11:59:00Z"), e("2026-07-15T12:00:00Z"), e("2026-07-15T13:00:00Z")];
+  assert.deepEqual(O.evenementsAVenir(l, T0 + 30000), l.slice(1));
+});

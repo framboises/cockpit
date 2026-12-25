@@ -244,8 +244,10 @@ def page_mes_ecrans(_user_id):
 @ecrans_bp.route("/mes-ecrans/<ident>", methods=["GET"])
 @_proprietaire
 def page_ecran(user_id, ident):
-    ecran = next((e for e in _charger(user_id)[1] if e["id"] == ident), None)
-    return render_template("ecran_perso.html", ecran=ecran, blocs=BLOCS), 200 if ecran else 404
+    ecrans = _charger(user_id)[1]
+    ecran = next((e for e in ecrans if e["id"] == ident), None)
+    return render_template("ecran_perso.html", ecran=ecran, blocs=BLOCS,
+                           petits=[e for e in ecrans if e["type"] == "petit"]), 200 if ecran else 404
 
 
 @ecrans_bp.route("/api/ecrans", methods=["GET"])

@@ -1,6 +1,7 @@
 // ecrans_moteur.js - Affichage d'un ecran personnalise (/mes-ecrans/<id>) :
 // grille, rafraichissement, fraicheur, pannes. Le contenu des blocs vient de
-// EcransBlocs (ecrans_blocs.js).
+// EcransBlocs (ecrans_blocs.js), ou d'EcransInstruments (ecrans_instruments.js)
+// sur Petit afficheur, ou l'on passe d'un ecran a l'autre en glissant.
 //
 // L'ecran peut rester ouvert des jours : une seule minuterie, une seule requete
 // en vol, aucun ecouteur pose hors de demarrer() et construire(). La fraicheur
@@ -16,6 +17,9 @@
   var INJOIGNABLE_MS = 60 * S;
   var VEILLE_MS = 30 * S;                   // minuterie arretee si longtemps : la machine dormait
   var ANOMALIE_MS = 30 * S;                 // pause apres une erreur de ce code
+  var DETAIL_MS = 20 * S;                   // detail d'un instrument, sans y toucher
+  var GLISSER_PX = 60;
+  var TREMBLER_PX = 15;                     // un doigt ne reste jamais immobile
   var RYTHME_DEFAUT_S = 60;                 // source sans rythme, et relecture de l'ecran
 
   var enNode = typeof module === "object" && module.exports;
@@ -113,6 +117,13 @@
     return "Mesure absente ou trop ancienne, lu à " + outils.heure(r.lu_a);
   }
 
+  // La meme chose pour un instrument : l'age seul
+  function agePeremption(r, maintenant) {
+    if (mesureAncienne(r, maintenant) || (r.perime && r.releve_a)) return outils.ilYA(r.releve_a, maintenant);
+    if (lectureAncienne(r, maintenant)) return outils.ilYA(r.lu_a, maintenant);
+    return "aucune mesure à jour";
+  }
+
   // Ce dont depend le dessin d'un bloc entre deux reponses : l'etat, la minute
   // (ages, comptes a rebours) et la peremption propre a chaque terrain
   function cleDessin(r, situation, maintenant) {
@@ -122,7 +133,7 @@
   }
 
   // Message sur tout l'ecran, le plus grave d'abord, ou null.
-  // s : { supprime, refus, coupee, connexion, injoignable, type, vide, succes (ms ou null) }
+  // s : { supprime, refus, coupee, connexion, injoignable, vide, succes (ms ou null) }
   function choisirVoile(s) {
     var derniere = s.succes ? " Dernières données reçues à " + outils.heure(s.succes) + "." : "";
     function versEcrans(motif, titre, texte) {
@@ -141,19 +152,36 @@
       return { motif: "injoignable", titre: "Cockpit ne répond pas",
         texte: "Nouvel essai automatique, sans rien à faire." + derniere };
     }
-    if (s.type === "petit") {
-      return versEcrans("petit", "Affichage pas encore disponible",
-        "Les instruments du petit afficheur arrivent bientôt. Votre écran est bien enregistré.");
-    }
     if (s.vide) return versEcrans("vide", "Cet écran est vide", "Ajoutez-lui des blocs depuis « Mes écrans » : ils apparaîtront ici.");
     return null;
+  }
+
+  // ------------------------------------------------------------------
+  // Gestes du petit afficheur (fonctions pures)
+  // ------------------------------------------------------------------
+
+  // Deplacement en px : "toucher", "suivant", "precedent", ou null (ignore)
+  function geste(dx, dy) {
+    if (Math.max(Math.abs(dx), Math.abs(dy)) <= TREMBLER_PX) return "toucher";
+    if (Math.abs(dx) <= GLISSER_PX || Math.abs(dx) <= Math.abs(dy)) return null;
+    return dx < 0 ? "suivant" : "precedent";
+  }
+
+  function rang(ecrans, id) { return ecrans.map(function (e) { return e.id; }).indexOf(id); }
+
+  // En boucle ; null s'il n'y a pas d'autre ecran
+  function ecranVoisin(ecrans, id, pas) {
+    var i = rang(ecrans, id);
+    return i < 0 || ecrans.length < 2 ? null : ecrans[(i + pas + ecrans.length) % ecrans.length];
   }
 
   // ------------------------------------------------------------------
   // Affichage
   // ------------------------------------------------------------------
 
-  function demarrer(ecran, racine) {
+  // petits : type petit seulement, tous les ecrans de ce type du compte
+  function demarrer(ecran, racine, petits) {
+    var petit = ecran.type === "petit";
     var catalogue = window.__ecranBlocs;
     var etat;
     var blocs = {};            // id -> { noeud, corps, pied, options, reponse, succes, vu }
@@ -173,6 +201,7 @@
 
     var nom = el("h1", "ecran-nom");
     var edition = el("span", "ecran-edition");
+    var position = petit ? el("span", "ecran-position") : null;       // "2 / 3"
     var liaison = el("span", "ecran-liaison");
     var horloge = el("span", "ecran-horloge");
     var plein = el("button", "ecran-plein");
@@ -180,7 +209,7 @@
     var voile = el("div", "ecran-voile");
     voile.setAttribute("role", "alert");
     voile.hidden = true;
-    var tete = el("header", "ecran-tete", nom, edition, liaison, horloge);
+    var tete = el("header", "ecran-tete", nom, edition, position, liaison, horloge);
     racine.replaceChildren(tete, grille, voile);
 
     plein.type = "button";
@@ -201,10 +230,12 @@
       tete.append(plein);
     }
 
-    // Detail d'un bloc (Ordinateur) : meme rendu, sans limite de place
+    // Detail d'un bloc (Ordinateur, Petit afficheur) : rendu d'EcransBlocs, sans
+    // limite de place
     var fenetre = null;
     var grand = null;          // memes cles qu'une entree de `blocs`
-    if (ecran.type === "ordinateur") {
+    var toucheA = 0;           // derniere action dans le detail
+    if (ecran.type === "ordinateur" || petit) {
       var fermer = el("button", "ecran-fermer", icone("close"));
       fermer.type = "button";
       fermer.setAttribute("aria-label", "Fermer");
@@ -215,8 +246,13 @@
       fenetre.append(el("div", "ecran-detail-tete", grand.titre, fermer), grand.noeud);
       fenetre.setAttribute("aria-labelledby", grand.titre.id);
       fermer.addEventListener("click", function () { fenetre.close(); });
-      fenetre.addEventListener("click", function (e) { if (e.target === fenetre) fenetre.close(); });
+      fenetre.addEventListener("click", function (e) { if (petit || e.target === fenetre) fenetre.close(); });
       fenetre.addEventListener("close", function () { detail = null; });
+      if (petit) {
+        ["pointerdown", "wheel", "keydown"].forEach(function (nomEvenement) {
+          fenetre.addEventListener(nomEvenement, function () { toucheA = performance.now(); }, { passive: true });
+        });
+      }
       racine.append(fenetre);
     }
 
@@ -225,13 +261,14 @@
     function ouvrirDetail(id) {
       detail = id;
       grand.titre.replaceChildren.apply(grand.titre, entete(catalogue[id]));
+      toucheA = performance.now();
       fenetre.showModal();
       grand.noeud.scrollTop = 0;
       dessinerBloc(id);
     }
 
-    function rendu(id) {
-      var f = window.EcransBlocs[id];
+    function rendu(id, enDetail) {
+      var f = (petit && !enDetail ? window.EcransInstruments : window.EcransBlocs)[id];
       return typeof f === "function" ? f : null;
     }
 
@@ -239,26 +276,27 @@
       var dims = ecran.grille.split("x");
       document.title = ecran.nom + " -- COCKPIT";
       nom.textContent = ecran.nom;
+      majPosition();
       grille.style.setProperty("--c", dims[0]);
       grille.style.setProperty("--l", dims[1]);
       if (fenetre && fenetre.open) fenetre.close();
       var anciens = blocs;
       blocs = {};
       grille.replaceChildren();
-      // "petit" : rendu par instruments, pas encore fourni
-      (ecran.type === "petit" ? [] : ecran.blocs).forEach(function (b) {
+      ecran.blocs.forEach(function (b) {
         var info = catalogue[b.bloc] || { label: b.bloc, icone: "help", min_w: 3, min_h: 2 };
         var corps = el("div", "ecb-corps");
         var pied = el("div", "ecb-pied");
-        var titre = el.apply(null, ["h2", "ecb-titre"].concat(entete(info)));
-        var noeud = el("section", "ecb", titre, corps, pied);
+        // Un instrument porte son propre titre, plus court
+        var titre = petit ? null : el.apply(null, ["h2", "ecb-titre"].concat(entete(info)));
+        var noeud = el("section", petit ? "ecb eci" : "ecb", titre, corps, pied);
         noeud.style.gridColumn = (b.x + 1) + " / span " + b.w;
         noeud.style.gridRow = (b.y + 1) + " / span " + b.h;
         // Un bloc plus grand que son minimum grossit, chiffre principal en tete
-        var part = Math.min(b.w / info.min_w, b.h / info.min_h);
+        var part = petit ? 1 : Math.min(b.w / info.min_w, b.h / info.min_h);
         noeud.style.setProperty("--texte", Math.min(1.5, Math.sqrt(part)).toFixed(3));
         noeud.style.setProperty("--chiffre", Math.min(1.8, Math.sqrt(part)).toFixed(3));
-        if (fenetre && rendu(b.bloc)) {
+        if (fenetre && rendu(b.bloc, true)) {
           var bouton = el("button", "ecb-ouvrir");
           bouton.type = "button";
           bouton.setAttribute("aria-label", "Détail : " + info.label);
@@ -270,10 +308,61 @@
         blocs[b.bloc] = { noeud: noeud, corps: corps, pied: pied, options: b.options || {},
           reponse: ancien.reponse, succes: ancien.succes || null, vu: "" };
       });
-      var avant = etat ? etat.sources : {};
-      etat = creerEtat(Object.keys(blocs).filter(rendu));
-      Object.keys(etat.sources).forEach(function (id) { if (avant[id]) etat.sources[id] = avant[id]; });
+      var avant = etat;
+      etat = creerEtat(Object.keys(blocs).filter(function (id) { return rendu(id); }));
+      if (avant) {
+        Object.keys(etat.sources).forEach(function (id) { if (avant.sources[id]) etat.sources[id] = avant.sources[id]; });
+        // Requete en vol, echecs et reprise ne dependent pas de l'ecran montre
+        etat = Object.assign({}, avant, { sources: etat.sources });
+      }
       dessiner();
+    }
+
+    // --- D'un petit ecran a l'autre ------------------------------------
+
+    function majPosition() {
+      if (petit) position.textContent = petits.length > 1 ? (rang(petits, ecran.id) + 1) + " / " + petits.length : "";
+    }
+
+    // Sans recharger la page : elle quitterait le plein ecran
+    function passer(pas) {
+      var voisin = supprime ? null : ecranVoisin(petits, ecran.id, pas);
+      if (!voisin) return;
+      ecran = voisin;
+      history.replaceState(null, "", "/mes-ecrans/" + ecran.id);
+      construire();
+      tic();
+    }
+
+    function ecouterGestes() {
+      var depart = null;
+      var avaler = false;      // le clic qui suit un geste n'ouvre rien
+      racine.addEventListener("pointerdown", function (e) {
+        depart = e.isPrimary && e.button === 0 ? { x: e.clientX, y: e.clientY } : null;    // deux doigts : rien
+        avaler = !e.isPrimary;
+      });
+      racine.addEventListener("pointerup", function (e) {
+        if (!depart || !e.isPrimary) return;
+        var g = geste(e.clientX - depart.x, e.clientY - depart.y);
+        depart = null;
+        avaler = g !== "toucher";
+        if (avaler && g && !fenetre.open) passer(g === "suivant" ? 1 : -1);
+      });
+      racine.addEventListener("pointercancel", function () { depart = null; });
+      racine.addEventListener("click", function (e) {
+        if (!avaler || e.detail === 0) return;      // detail 0 : clavier
+        avaler = false;
+        e.preventDefault();
+        e.stopPropagation();
+      }, true);
+      ["dragstart", "contextmenu"].forEach(function (nomEvenement) {
+        racine.addEventListener(nomEvenement, function (e) { e.preventDefault(); });
+      });
+      document.addEventListener("keydown", function (e) {
+        if (fenetre.open || e.altKey || e.ctrlKey || e.metaKey) return;
+        if (e.key === "ArrowRight") passer(1);
+        else if (e.key === "ArrowLeft") passer(-1);
+      });
     }
 
     // --- Blocs -------------------------------------------------------
@@ -281,29 +370,35 @@
     function remplir(cible, id, situation, enDetail) {
       var b = blocs[id];
       var r = b.reponse;
+      var instrument = petit && !enDetail;       // sans pied, sauf l'age d'une mesure perimee
+      function annoncer(texte, nomIcone) {
+        if (instrument) window.EcransInstruments.annoncer(cible.corps, window.EcransInstruments.titres[id] || id, texte, nomIcone);
+        else cible.corps.replaceChildren(outils.message(texte, nomIcone));
+      }
       cible.noeud.dataset.etat = situation;
       cible.pied.replaceChildren();
       if (situation === "attente") {
-        cible.corps.replaceChildren(outils.message("Chargement", "hourglass_empty"));
+        annoncer("Chargement", "hourglass_empty");
         return;
       }
       if (situation === "refuse") {
-        cible.corps.replaceChildren(outils.message("Non autorisé", "lock"));
-        cible.pied.append("Votre groupe n'a pas accès à cette donnée.");
+        annoncer("Non autorisé", "lock");
+        if (!instrument) cible.pied.append("Votre groupe n'a pas accès à cette donnée.");
         return;
       }
       if (situation === "perime") {
-        cible.pied.append(el("strong", "ecb-alerte", icone("history"), el("span", "", raisonPeremption(r, maintenant()))));
+        cible.pied.append(el("strong", "ecb-alerte", icone("history"), el("span", "",
+          (instrument ? agePeremption : raisonPeremption)(r, maintenant()))));
       }
       var mention = r && r.mention ? el("span", "", r.mention) : "";
       if (situation !== "panne") {
         // Le pied d'abord : le rendu coupe ses listes a la hauteur qui reste
-        cible.pied.append(mention);
-        if (situation === "ok") {
+        if (!instrument) cible.pied.append(mention);
+        if (situation === "ok" && !instrument) {
           cible.pied.append(el("span", "", r.releve_a ? "relevé de " + outils.heure(r.releve_a) : "lu à " + outils.heure(r.lu_a)));
         }
         try {
-          var mentionAffichee = rendu(id)(cible.corps, r.donnees, { type: ecran.type, options: b.options,
+          var mentionAffichee = rendu(id, enDetail)(cible.corps, r.donnees, { type: ecran.type, options: b.options,
             reponse: r, maintenant: maintenant(), detail: enDetail });
           if (mentionAffichee && mention) mention.remove();
           return;
@@ -313,8 +408,8 @@
           cible.noeud.dataset.etat = "panne";
         }
       }
-      cible.corps.replaceChildren(outils.message("Données indisponibles", "cloud_off"));
-      cible.pied.replaceChildren(b.succes ? "Dernières données à " + outils.heure(b.succes) : "");
+      annoncer("Données indisponibles", "cloud_off");
+      cible.pied.replaceChildren(b.succes && !instrument ? "Dernières données à " + outils.heure(b.succes) : "");
     }
 
     function situationDe(id) {
@@ -343,7 +438,7 @@
       var session = window.CockpitSession;
       var v = choisirVoile({ supprime: supprime, refus: refus, coupee: Boolean(session && session.coupee()),
         connexion: session ? session.lienConnexion() : window.location.href,
-        injoignable: injoignable(etat, performance.now()), type: ecran.type, vide: !ecran.blocs.length, succes: succes });
+        injoignable: injoignable(etat, performance.now()), vide: !ecran.blocs.length, succes: succes });
       var cle = v ? JSON.stringify(v) : "";
       if (cle === voileAffiche) return;
       voileAffiche = cle;
@@ -425,6 +520,10 @@
     function recevoirEcrans(d) {
       noterReponse(etat, {}, performance.now());
       ecranLu = performance.now();
+      if (petit) {
+        petits = d.ecrans.filter(function (e) { return e.type === "petit"; });
+        majPosition();
+      }
       var lu = d.ecrans.filter(function (e) { return e.id === ecran.id; })[0];
       if (!lu) {
         supprime = true;
@@ -458,6 +557,7 @@
       veiller();
       interroger();
       actualiser();
+      if (petit && fenetre.open && performance.now() - toucheA >= DETAIL_MS) fenetre.close();
     }
 
     // Ecran maintenu allume ; le navigateur relache le verrou des que la page
@@ -480,6 +580,7 @@
     }).observe(grille);
     if (document.fonts) document.fonts.ready.then(function () { dessiner(true); });
 
+    if (petit) ecouterGestes();
     construire();
     garderAllume();
     var minuterie = setInterval(tic, S);
@@ -490,7 +591,8 @@
     demarrer: demarrer, creerEtat: creerEtat, sourcesDues: sourcesDues, noterEnvoi: noterEnvoi,
     noterReponse: noterReponse, noterEchec: noterEchec, noterReveil: noterReveil,
     noterAnomalie: noterAnomalie, estPanne: estPanne, injoignable: injoignable, etatBloc: etatBloc,
-    raisonPeremption: raisonPeremption, cleDessin: cleDessin, choisirVoile: choisirVoile
+    raisonPeremption: raisonPeremption, agePeremption: agePeremption, geste: geste, ecranVoisin: ecranVoisin,
+    cleDessin: cleDessin, choisirVoile: choisirVoile
   };
 
   if (enNode) module.exports = EcransMoteur;

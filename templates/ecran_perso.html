@@ -4,6 +4,7 @@
   Affichage d'un ecran personnalise (/mes-ecrans/<id>, ecrans_perso.py).
   `ecran` absent : page 404. Tele : mur_echelle.css, tailles en rem seulement.
   Rendu : static/js/ecrans_blocs.js, rafraichissement : ecrans_moteur.js.
+  Petit afficheur : ecrans_instruments.js, et `petits`, tous ceux du compte.
 #}
 {% set type_ = ecran.type if ecran else 'ordinateur' %}
 <head>
@@ -33,8 +34,11 @@
 {% if ecran %}
 <script>window.__ecranBlocs = {{ blocs|tojson }};</script>
 <script src="{{ url_for('static', filename='js/ecrans_blocs.js') }}"></script>
+{% if type_ == 'petit' %}
+<script src="{{ url_for('static', filename='js/ecrans_instruments.js') }}"></script>
+{% endif %}
 <script src="{{ url_for('static', filename='js/ecrans_moteur.js') }}"></script>
-<script>EcransMoteur.demarrer({{ ecran|tojson }}, document.getElementById("ecran"));</script>
+<script>EcransMoteur.demarrer({{ ecran|tojson }}, document.getElementById("ecran"){% if type_ == 'petit' %}, {{ petits|tojson }}{% endif %});</script>
 {% endif %}
 </body>
 </html>
