@@ -22,6 +22,7 @@ Conception : docs/superpowers/specs/2026-12-25-ecrans-personnalises-design.md
 
 import math
 import secrets
+import unicodedata
 from datetime import datetime, timezone
 from functools import wraps
 
@@ -70,6 +71,9 @@ GRILLES = {
     "petit": ("1x1", "2x1", "2x2", "3x2", "4x2"),
 }
 
+# Classes Unicode des caracteres qui forcent ou isolent un sens d'ecriture
+_SENS_FORCE = {"LRE", "RLE", "LRO", "RLO", "PDF", "LRI", "RLI", "FSI", "PDI"}
+
 # Codes d'erreur de valider_ecran qui ne sont pas des 400
 _STATUTS = {"bloc_non_autorise": 403}
 
@@ -77,6 +81,14 @@ _STATUTS = {"bloc_non_autorise": 403}
 # ---------------------------------------------------------------------------
 # Validation
 # ---------------------------------------------------------------------------
+
+def _nom_lisible(nom):
+    """Ni demi-paire UTF-16 (impossible a enregistrer), ni caractere de controle
+    ou saut de ligne, ni changement force du sens d'ecriture. Le liant sans
+    chasse des emojis composes reste admis."""
+    return not any(unicodedata.category(c) in ("Cs", "Cc", "Zl", "Zp")
+                   or unicodedata.bidirectional(c) in _SENS_FORCE for c in nom)
+
 
 def _zone(zone):
     """Zone du radar normalisee, None si invalide."""
@@ -105,7 +117,7 @@ def valider_ecran(data, autorises, existants=frozenset()):
     retire depuis."""
     nom = data.get("nom")
     nom = nom.strip() if isinstance(nom, str) else ""
-    if not 1 <= len(nom) <= NOM_MAX:
+    if not 1 <= len(nom) <= NOM_MAX or not _nom_lisible(nom):
         return None, "nom_invalide"
     type_ = data.get("type")
     if not isinstance(type_, str) or type_ not in GRILLES:

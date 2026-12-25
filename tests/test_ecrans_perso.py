@@ -97,6 +97,16 @@ def _radar(zone, **kw):
     ({"nom": "   "}, "nom_invalide"),
     ({"nom": "x" * 41}, "nom_invalide"),
     ({"nom": 12}, "nom_invalide"),
+    ({"nom": "PC \ud800"}, "nom_invalide"),           # demi-paire : illisible en UTF-8
+    ({"nom": "\ude00 PC"}, "nom_invalide"),
+    ({"nom": "PC\x00Nord"}, "nom_invalide"),
+    ({"nom": "PC\tNord"}, "nom_invalide"),
+    ({"nom": "PC\nNord"}, "nom_invalide"),
+    ({"nom": "PC\x7fNord"}, "nom_invalide"),
+    ({"nom": "PC\x9bNord"}, "nom_invalide"),
+    ({"nom": "PC\u2028Nord"}, "nom_invalide"),
+    ({"nom": "PC \u202edroN"}, "nom_invalide"),       # sens d'ecriture force
+    ({"nom": "PC \u2066Nord\u2069"}, "nom_invalide"),
     ({"type": "projecteur"}, "type_invalide"),
     ({"type": ["tele"]}, "type_invalide"),
     ({"type": "petit", "blocs": []}, "grille_invalide"),
@@ -132,6 +142,24 @@ def test_refus_400(env, modif, code):
     c = _client(env)
     _erreur(_creer(c, **modif), 400, code)
     assert _lire(c)["ecrans"] == []
+
+
+@pytest.mark.parametrize("nom", [
+    "Écran d'été, Noël à Maçon", "e\u0301cran", "PC \U0001f3c1",
+    "\U0001f469\u200d\U0001f692 \u2764\ufe0f \U0001f1eb\U0001f1f7"])
+def test_nom_accents_et_emojis_acceptes(env, nom):
+    c = _client(env)
+    rep = _creer(c, nom=nom)
+    assert rep.status_code == 200, rep.get_data(as_text=True)
+    assert _lire(c)["ecrans"][0]["nom"] == nom
+
+
+def test_nom_refuse_a_la_modification(env):
+    c = _client(env)
+    ident = _creer(c).get_json()["ecran"]["id"]
+    rep = c.put("/api/ecrans/" + ident, json={"version": 1, "nom": "PC \ud800"})
+    _erreur(rep, 400, "nom_invalide")
+    assert _lire(c)["version"] == 1
 
 
 def test_zone_du_radar_acceptee(env):

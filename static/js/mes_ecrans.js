@@ -18,7 +18,7 @@
     petit: { label: "Petit afficheur", icone: "speed" }
   };
   var MESSAGES = {
-    nom_invalide: "Donnez un nom de 1 à 40 caractères.",
+    nom_invalide: "Donnez un nom de 1 à 40 caractères, sans caractère invisible.",
     type_invalide: "Choisissez un type d'écran.",
     grille_invalide: "Cette disposition n'existe pas pour ce type d'écran.",
     bloc_inconnu: "Un des blocs n'existe pas ou plus dans Cockpit.",
