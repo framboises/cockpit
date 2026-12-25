@@ -1,6 +1,7 @@
 """Ecrans personnalises : registre des sources (ecrans_sources.py), droits, cache,
 fraicheur et route GET /api/ecrans/donnees, contre un MongoDB local jetable."""
 import json
+import sys
 import threading
 import time
 import zlib
@@ -1514,3 +1515,32 @@ def test_balises_droit_par_page(env):
     assert _source(_client(env, allowed_pages=["suivi_gps"]), "balises")["ok"] is True
     s = _source(_client(env, allowed_pages=["portes"]), "balises")
     assert s["erreur"] == "non_autorise" and "donnees" not in s
+
+
+def test_radar_couvertures_requete_concurrente(monkeypatch):
+    """Une requete d'un autre evenement remplace la memoire du module juste
+    apres son ecriture : la reponse en cours garde ses propres couvertures."""
+    monkeypatch.setattr(S, "_couvertures", {})
+    monkeypatch.setattr(S, "_couverture_grille", lambda d: 100.0)
+
+    class Grilles:
+        def find(self, *args):
+            return [{"_id": 1}]
+
+    depart, code = S._couvertures, S._couvertures_previsions.__code__
+
+    def autre_requete(frame, evenement, arg):
+        if frame.f_code is not code:
+            return None
+        if evenement == "line" and S._couvertures is not depart:
+            S._couvertures = {}
+        return autre_requete
+
+    ancienne = sys.gettrace()
+    sys.settrace(autre_requete)
+    try:
+        lues = S._couvertures_previsions({"meteo_grilles": Grilles()}, [{"_id": 1, "fetched_at": None}])
+    finally:
+        sys.settrace(ancienne)
+    assert S._couvertures == {}              # la course a bien eu lieu
+    assert lues == {(1, None): 100.0}

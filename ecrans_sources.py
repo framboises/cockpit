@@ -270,8 +270,10 @@ def _couvertures_previsions(db, previsions):
     manquantes = [cle[0] for cle in cles if cle not in connues]
     lues = {d["_id"]: _couverture_grille(d) for d in db["meteo_grilles"].find(
         {"_id": {"$in": manquantes}}, {"valeurs": 1, "nx": 1, "ny": 1})} if manquantes else {}
-    _couvertures = {cle: connues[cle] if cle in connues else lues.get(cle[0]) for cle in cles}
-    return _couvertures
+    # Rendre le dict local : une requete concurrente peut deja avoir remplace le global
+    propres = {cle: connues[cle] if cle in connues else lues.get(cle[0]) for cle in cles}
+    _couvertures = propres
+    return propres
 
 
 def _meme_emprise(a, b):
