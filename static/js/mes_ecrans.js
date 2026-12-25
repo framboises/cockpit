@@ -271,7 +271,7 @@
     var p = el("div", "ecr-panne");
     p.setAttribute("role", "alert");
     p.appendChild(el("p", "", "Vos écrans n'ont pas pu être chargés. " + message(code)));
-    p.appendChild(bouton("ecr-btn", "refresh", "Réessayer", charger));
+    p.appendChild(bouton("ecr-btn", "refresh", "Réessayer", chargerEtReprendre));
     liste.replaceChildren(p);
     $("ecr-compte").textContent = "";
     liste.setAttribute("aria-busy", "false");
@@ -465,5 +465,10 @@
 
   window.MesEcrans = { ouvrirEditeur: ouvrirEditeur };
 
-  charger().then(function (lue) { if (lue) window.EcransEditeur.reprendre(hote); });
+  // Un travail mis de cote avant une reconnexion attend la premiere lecture reussie
+  function chargerEtReprendre() {
+    charger().then(function (lue) { if (lue) window.EcransEditeur.reprendre(hote); });
+  }
+
+  chargerEtReprendre();
 })();

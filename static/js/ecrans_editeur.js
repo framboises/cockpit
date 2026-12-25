@@ -16,36 +16,106 @@
   "use strict";
 
   var enNode = typeof module === "object" && module.exports;
+  var G = enNode ? require("./ecrans_grille.js") : window.EcransGrille;
 
   // ------------------------------------------------------------------
-  // Comparaisons (fonctions pures)
+  // Enregistrement (fonctions pures)
   // ------------------------------------------------------------------
+
+  // Memes champs, meme texte, quel que soit leur ordre
+  function canonique(v) {
+    if (Array.isArray(v)) return v.map(canonique);
+    if (!v || typeof v !== "object") return v;
+    return Object.keys(v).sort().map(function (c) { return [c, canonique(v[c])]; });
+  }
 
   // Contenu d'un ecran ; l'ordre des blocs ne compte pas
   function cle(e) {
     return JSON.stringify([e.nom.trim(), e.grille, e.blocs.map(function (b) {
-      return JSON.stringify([b.bloc, b.x, b.y, b.w, b.h, b.options]);
+      return JSON.stringify([b.bloc, b.x, b.y, b.w, b.h, canonique(b.options)]);
     }).sort()]);
   }
 
-  // Apres un refus pour version depassee : ce qu'est devenu l'ecran sur le serveur
-  function comparer(serveur, reference, envoye) {
+  // Apres un refus pour version depassee : ce qu'est devenu l'ecran sur le serveur.
+  // envois : contenus partis d'ici dont l'enregistrement n'est pas confirme
+  function comparer(serveur, reference, envois, travail) {
     if (!serveur) return "supprime";
-    if (cle(serveur) === cle(envoye)) return "enregistre";     // seule la reponse s'etait perdue
-    return cle(serveur) === cle(reference) ? "intact" : "modifie";
+    var contenu = cle(serveur);
+    if (envois.some(function (e) { return cle(e) === contenu; })) {       // seule la reponse s'etait perdue
+      return contenu === cle(travail) ? "enregistre" : "renvoyer";
+    }
+    return contenu === cle(reference) ? "intact" : "modifie";
   }
 
+  function apresEchec(code) {
+    if (code === "reseau" || code === "inconnue") return "incertain";     // l'ecriture a pu avoir lieu
+    if (["version_perimee", "ecran_inconnu", "bloc_non_autorise"].indexOf(code) >= 0) return "relire";
+    return { nom_invalide: "nom", session: "session" }[code] || "refus";
+  }
+
+  // Le serveur garde un bloc sans droit s'il est deja enregistre (`existants`,
+  // ecrans_perso.py) ; il refuse les autres, et tout bloc sorti de Cockpit
+  function situationBloc(id, enregistres, catalogue, connus) {
+    if (!connus[id]) return "inconnu";
+    if (catalogue[id]) return "autorise";
+    return G.trouver(enregistres, id) ? "sans_droit" : "a_retirer";
+  }
+
+  // ------------------------------------------------------------------
+  // Gestes (fonctions pures) : cx, cy en cases depuis la position de depart
+  // ------------------------------------------------------------------
+
+  function borner(v, min, max) { return Math.max(min, Math.min(max, v)); }
+
+  // { place visee, blocs (les memes si impossible), genants }
+  function viserDeplacement(blocs, id, cx, cy, grille, petit) {
+    var b = G.trouver(blocs, id);
+    var d = G.dimensions(grille);
+    var place = { x: borner(b.x + cx, 0, d.colonnes - b.w), y: borner(b.y + cy, 0, d.lignes - b.h), w: b.w, h: b.h };
+    return { place: place, genants: petit ? [] : G.genants(blocs, id, place),
+      blocs: petit ? G.echanger(blocs, id, place.x, place.y) : G.deplacer(blocs, id, place.x, place.y, grille) };
+  }
+
+  // Pourquoi cette taille est impossible : "minimum", "bord", les blocs qui genent, ou null
+  function refusTaille(blocs, id, w, h, grille, min) {
+    var b = G.trouver(blocs, id);
+    var d = G.dimensions(grille);
+    if (w < min.min_w || h < min.min_h) return "minimum";
+    if (b.x + w > d.colonnes || b.y + h > d.lignes) return "bord";
+    var genants = G.genants(blocs, id, { x: b.x, y: b.y, w: w, h: h });
+    return genants.length ? genants : null;
+  }
+
+  // derniers : blocs a la derniere taille possible de ce geste, gardes en cas de refus
+  function viserTaille(blocs, id, cx, cy, grille, min, derniers) {
+    var b = G.trouver(blocs, id);
+    var d = G.dimensions(grille);
+    var w = borner(b.w + cx, min.min_w, d.colonnes - b.x);
+    var h = borner(b.h + cy, min.min_h, d.lignes - b.y);
+    var refus = refusTaille(blocs, id, w, h, grille, min);
+    var apres = refus ? derniers : G.redimensionner(blocs, id, w, h, grille, min);
+    var p = G.trouver(apres, id);
+    return { place: { x: p.x, y: p.y, w: p.w, h: p.h }, blocs: apres, refus: refus };
+  }
+
+  function enumerer(noms) {
+    return noms.length < 2 ? noms.join("") : noms.slice(0, -1).join(", ") + " et " + noms[noms.length - 1];
+  }
+
+  function occupent(noms) { return enumerer(noms) + (noms.length > 1 ? " occupent" : " occupe"); }
+
   if (enNode) {
-    module.exports = { cle: cle, comparer: comparer };
+    module.exports = { cle: cle, comparer: comparer, apresEchec: apresEchec, situationBloc: situationBloc,
+      viserDeplacement: viserDeplacement, viserTaille: viserTaille, refusTaille: refusTaille, occupent: occupent };
     return;
   }
 
   // ------------------------------------------------------------------
 
-  var G = window.EcransGrille;
   var O = window.EcransBlocs.outils;
   var el = O.el;
-  var INFOS = window.__ecranBlocs;         // tous les blocs, meme ceux dont le droit a ete retire
+  var CONNUS = window.__ecranBlocs;        // tous les blocs, meme ceux dont le droit a ete retire
+  var INFOS = Object.assign({}, CONNUS);   // plus ceux d'un ecran ancien, sortis de Cockpit : completer()
   // Taille d'origine de l'apercu et de son texte (--base, ecrans.css)
   var FORMATS = {
     tele: { l: 1920, h: 1080, base: 24 },
@@ -69,6 +139,7 @@
   var ecran = null;          // travail en cours ; null : editeur ferme
   var reference = null;      // dernier contenu connu du serveur
   var version = 0;           // celle de `reference`, et non celle de la liste
+  var envois = [];           // contenus envoyes depuis `reference`, sans confirmation
   var choisi = null;         // id du bloc choisi
   var reglages = null;       // id du bloc dont les reglages sont affiches
   var envoi = false;
@@ -79,9 +150,22 @@
   function petit() { return ecran.type === "petit"; }
   function pose(id) { return G.trouver(ecran.blocs, id); }
   function nomme(id) { return "« " + INFOS[id].label + " »"; }
-  function noms(ids) { return ids.map(nomme).join(", "); }
-  function modifie() { return ecran !== null && cle(ecran) !== cle(reference); }
+  // Un envoi sans confirmation compte : le serveur l'a peut-etre, meme si l'on est revenu en arriere
+  function modifie() { return ecran !== null && (envois.length > 0 || cle(ecran) !== cle(reference)); }
   function autorise(id) { return Boolean(hote.etat.catalogue[id]); }
+  function situation(id) { return situationBloc(id, reference.blocs, hote.etat.catalogue, CONNUS); }
+
+  function completer(e) {
+    e.blocs.forEach(function (b) {
+      if (!INFOS[b.bloc]) INFOS[b.bloc] = { label: "Bloc inconnu", icone: "help", min_w: 1, min_h: 1 };
+    });
+  }
+
+  var AVIS = {
+    sans_droit: "Vous n'avez plus accès à cette donnée. Le bloc peut rester ici sans rien montrer ; une fois retiré, vous ne pourrez plus le remettre.",
+    a_retirer: "Vous n'avez pas accès à cette donnée. Retirez ce bloc pour pouvoir enregistrer.",
+    inconnu: "Ce bloc n'existe plus dans Cockpit. Retirez-le pour pouvoir enregistrer."
+  };
 
   function dire(texte, alerte) {
     var n = $("ecr-ed-message");
@@ -157,7 +241,9 @@
     return "colonne " + (b.x + 1) + ", ligne " + (b.y + 1) + (petit() ? "" : ", " + b.w + " cases sur " + b.h);
   }
 
+  // Passage oblige de tout changement : un geste en cours partait de l'etat d'avant
   function rafraichir() {
+    annulerGeste();
     if (choisi && !pose(choisi)) choisi = null;
     apercu.montrer(ecran);
     ecran.blocs.forEach(function (b) {
@@ -166,7 +252,7 @@
       noeud.classList.toggle("ecr-choisi", b.bloc === choisi);
       noeud.classList.toggle("ecr-sans-droit", !autorise(b.bloc));
       var prise = noeud.querySelector(".ecr-prise");
-      prise.setAttribute("aria-label", INFOS[b.bloc].label + (autorise(b.bloc) ? "" : ", accès retiré") + ", " + position(b));
+      prise.setAttribute("aria-label", INFOS[b.bloc].label + (CONNUS[b.bloc] && !autorise(b.bloc) ? ", accès retiré" : "") + ", " + position(b));
       prise.setAttribute("aria-pressed", String(b.bloc === choisi));
     });
     $("ecr-ed-vide").hidden = ecran.blocs.length > 0;
@@ -197,7 +283,9 @@
   function dessinerPanneau() {
     var b = choisi && pose(choisi);
     $("ecr-panneau").hidden = !b;
-    $("ecr-panneau-droit").hidden = !b || autorise(choisi);
+    var avis = b && AVIS[situation(choisi)];
+    $("ecr-panneau-droit").hidden = !avis;
+    $("ecr-panneau-droit").textContent = avis || "";
     if (b) {
       $("ecr-panneau-nom").textContent = INFOS[choisi].label;
       $("ecr-panneau-position").textContent = position(b);
@@ -290,24 +378,19 @@
   function tailler(id, d) {
     if (petit()) return dire("Sur un petit afficheur, chaque instrument occupe une case.", true);
     var b = pose(id);
-    var refus = refusTaille(id, b.w + d[0], b.h + d[1]);
-    if (refus) return dire(refus, true);
+    var refus = refusTaille(ecran.blocs, id, b.w + d[0], b.h + d[1], ecran.grille, INFOS[id]);
+    if (refus) return dire(texteRefus(id, refus), true);
     var apres = G.redimensionner(ecran.blocs, id, b.w + d[0], b.h + d[1], ecran.grille, INFOS[id]);
     appliquer(apres, nomme(id) + " : " + position(G.trouver(apres, id)) + ".");
   }
 
-  // Pourquoi cette taille est impossible, ou null
-  function refusTaille(id, w, h) {
-    var b = pose(id);
-    var dims = G.dimensions(ecran.grille);
-    if (w < INFOS[id].min_w || h < INFOS[id].min_h) return nomme(id) + " ne serait plus lisible en plus petit.";
-    if (b.x + w > dims.colonnes || b.y + h > dims.lignes) return nomme(id) + " touche déjà le bord de l'écran.";
-    var genants = G.genants(ecran.blocs, id, { x: b.x, y: b.y, w: w, h: h });
-    return genants.length ? nomme(id) + " ne peut pas grandir davantage : " + noms(genants) + " occupe déjà la place." : null;
+  function texteRefus(id, refus) {
+    if (refus === "minimum") return nomme(id) + " ne serait plus lisible en plus petit.";
+    if (refus === "bord") return nomme(id) + " touche déjà le bord de l'écran.";
+    return nomme(id) + " ne peut pas grandir davantage : " + occupent(refus.map(nomme)) + " déjà la place.";
   }
 
   function auClavier(e, id) {
-    if (e.key === "Escape" && geste) return finirGeste(false);
     if (e.altKey || e.ctrlKey || e.metaKey) return;
     var d = DIRECTIONS[e.key];
     if (d) (e.shiftKey ? tailler : bouger)(id, d);
@@ -330,7 +413,7 @@
     var deplaces = apres.filter(function (b, i) { return b !== ecran.blocs[i]; });
     ecran.grille = voulue;
     appliquer(apres, deplaces.length ? "Grille changée. Déplacé pour tenir : " +
-      noms(deplaces.map(function (b) { return b.bloc; })) + "." : "Grille changée.");
+      enumerer(deplaces.map(function (b) { return nomme(b.bloc); })) + "." : "Grille changée.");
   }
 
   function cocherGrille() {
@@ -346,15 +429,23 @@
       if (!e.isPrimary || e.button !== 0 || geste) return;
       if (taille) e.preventDefault();
       choisir(id);
-      geste = { id: id, taille: taille, x: e.clientX, y: e.clientY, actif: false, apres: null, refus: null, source: source, pointeur: e.pointerId };
+      geste = { id: id, taille: taille, x: e.clientX, y: e.clientY, actif: false, vise: null, source: source, pointeur: e.pointerId };
       source.setPointerCapture(e.pointerId);
     });
     source.addEventListener("pointermove", function (e) { if (geste && geste.source === source && e.isPrimary) avancer(e); });
     source.addEventListener("pointerup", function (e) { if (geste && geste.source === source && e.isPrimary) finirGeste(true); });
-    source.addEventListener("pointercancel", function () { if (geste && geste.source === source) finirGeste(false); });
   }
 
-  function borner(v, min, max) { return Math.max(min, Math.min(max, v)); }
+  // Sur le document : le bloc tenu peut disparaitre, et la poignee n'a pas le focus.
+  // Apres un pointerup normal, le geste est deja fini
+  ["pointercancel", "lostpointercapture"].forEach(function (nom) {
+    document.addEventListener(nom, function (e) { if (geste && geste.pointeur === e.pointerId) annulerGeste(); });
+  });
+  document.addEventListener("keydown", function (e) {
+    if (e.key !== "Escape" || !geste) return;
+    e.preventDefault();
+    annulerGeste();
+  });
 
   function avancer(e) {
     var dx = e.clientX - geste.x, dy = e.clientY - geste.y;
@@ -370,26 +461,17 @@
       noeud.classList.add("ecr-en-main");
       grille.append(cible);
     }
-    var place;
-    if (geste.taille) {
-      // La cible reste a la derniere taille possible
-      var w = borner(b.w + cx, INFOS[b.bloc].min_w, dims.colonnes - b.x);
-      var h = borner(b.h + cy, INFOS[b.bloc].min_h, dims.lignes - b.y);
-      geste.refus = refusTaille(b.bloc, w, h);
-      if (!geste.refus) geste.apres = G.redimensionner(ecran.blocs, b.bloc, w, h, ecran.grille, INFOS[b.bloc]);
-      place = G.trouver(geste.apres || ecran.blocs, b.bloc);
-    } else {
-      noeud.style.transform = "translate(" + dx / echelle + "px, " + dy / echelle + "px)";
-      place = { x: borner(b.x + cx, 0, dims.colonnes - b.w), y: borner(b.y + cy, 0, dims.lignes - b.h), w: b.w, h: b.h };
-      var genants = petit() ? [] : G.genants(ecran.blocs, b.bloc, place);
-      geste.refus = genants.length ? "Pas de place ici pour " + nomme(b.bloc) + " : " + noms(genants) + " occupe déjà cet endroit." : null;
-      geste.apres = petit() ? G.echanger(ecran.blocs, b.bloc, place.x, place.y)
-        : G.deplacer(ecran.blocs, b.bloc, place.x, place.y, ecran.grille);
-    }
+    var vise = geste.vise = geste.taille
+      ? viserTaille(ecran.blocs, b.bloc, cx, cy, ecran.grille, INFOS[b.bloc], geste.vise ? geste.vise.blocs : ecran.blocs)
+      : viserDeplacement(ecran.blocs, b.bloc, cx, cy, ecran.grille, petit());
+    if (!geste.taille) noeud.style.transform = "translate(" + dx / echelle + "px, " + dy / echelle + "px)";
+    var place = vise.place;
     cible.style.gridColumn = (place.x + 1) + " / span " + place.w;
     cible.style.gridRow = (place.y + 1) + " / span " + place.h;
-    cible.classList.toggle("ecr-refuse", Boolean(geste.refus) && !geste.taille);
+    cible.classList.toggle("ecr-refuse", !geste.taille && vise.genants.length > 0);
   }
+
+  function annulerGeste() { if (geste) finirGeste(false); }
 
   function finirGeste(valider) {
     var g = geste;
@@ -397,12 +479,18 @@
     if (g.source.hasPointerCapture(g.pointeur)) g.source.releasePointerCapture(g.pointeur);
     if (!g.actif) return;
     var noeud = apercu.noeud(g.id);
-    noeud.style.transform = "";
-    noeud.classList.remove("ecr-en-main");
+    if (noeud) {
+      noeud.style.transform = "";
+      noeud.classList.remove("ecr-en-main");
+    }
     cible.remove();
     if (!valider) return dire("Geste annulé.");
-    if (g.apres && g.apres !== ecran.blocs) appliquer(g.apres, nomme(g.id) + " : " + position(G.trouver(g.apres, g.id)) + ".");
-    if (g.refus) dire(g.refus, true);
+    var v = g.vise;
+    if (v.blocs !== ecran.blocs) appliquer(v.blocs, nomme(g.id) + " : " + position(G.trouver(v.blocs, g.id)) + ".");
+    if (v.refus) dire(texteRefus(g.id, v.refus), true);
+    else if (v.genants && v.genants.length) {
+      dire("Pas de place ici pour " + nomme(g.id) + " : " + occupent(v.genants.map(nomme)) + " déjà cet endroit.", true);
+    }
   }
 
   // ------------------------------------------------------------------
@@ -448,6 +536,7 @@
       return Promise.resolve(true);
     }
     var envoye = copie(ecran);
+    envois.push(envoye);
     envoi = true;
     majEtat();
     dire("Enregistrement en cours.");
@@ -459,9 +548,16 @@
     }, function (code) { return echouer(code, envoye); });
   }
 
-  function reussi(enregistre, envoye) {
+  // Contenu du serveur a la version hote.etat.version : un envoi parti d'une version
+  // plus ancienne ne peut plus aboutir
+  function adopter(serveur) {
+    reference = copie(serveur);
     version = hote.etat.version;
-    reference = copie(enregistre);
+    envois = [];
+  }
+
+  function reussi(enregistre, envoye) {
+    adopter(enregistre);
     if (cle(ecran) === cle(envoye)) {           // sinon : change pendant l'envoi, a garder
       ecran = copie(enregistre);
       champNom.value = ecran.nom;
@@ -472,7 +568,10 @@
   }
 
   function echouer(code, envoye) {
-    if (code === "version_perimee" || code === "ecran_inconnu" || code === "bloc_non_autorise") {
+    var suite = apresEchec(code);
+    // Refus certain : cet envoi n'est pas sur le serveur
+    if (suite !== "incertain") envois = envois.filter(function (e) { return e !== envoye; });
+    if (suite === "relire") {
       return hote.charger().then(function (relue) {
         if (relue) {
           construireCatalogue();
@@ -486,10 +585,10 @@
       });
     }
     finEnvoi();
-    if (code === "nom_invalide") return refuserNom();
-    dire(code === "session" ? "Votre session a expiré, rien n'est enregistré. Reconnectez-vous : vous retrouverez votre travail ici."
-      // La reponse a pu se perdre apres l'ecriture : resoudre() le verra au prochain essai
-      : code === "reseau" ? "Cockpit ne répond pas : l'enregistrement n'est pas confirmé. Votre travail reste affiché, recommencez dans un instant."
+    if (suite === "nom") return refuserNom();
+    dire(suite === "session" ? "Votre session a expiré, rien n'est enregistré. Reconnectez-vous : vous retrouverez votre travail ici."
+      : suite === "incertain" ? (code === "reseau" ? "Cockpit ne répond pas" : "Une erreur est survenue") +
+        " : l'enregistrement n'est pas confirmé. Votre travail reste affiché, recommencez dans un instant."
       : hote.message(code) + " Rien n'est enregistré, votre travail reste affiché.", true);
     return false;
   }
@@ -501,20 +600,21 @@
   // Droit retire depuis l'ouverture, sur un bloc pas encore enregistre
   function expliquerDroit() {
     finEnvoi();
-    var serveur = surLeServeur();
-    var fautifs = ecran.blocs.map(function (b) { return b.bloc; }).filter(function (id) {
-      return !autorise(id) && !(serveur && G.trouver(serveur.blocs, id));
-    });
-    dire(fautifs.length ? "Vous n'avez plus accès à " + noms(fautifs) + " : retirez-le pour pouvoir enregistrer."
+    var fautifs = ecran.blocs.map(function (b) { return b.bloc; }).filter(function (id) { return situation(id) === "a_retirer"; });
+    dire(fautifs.length ? "Vous n'avez plus accès à " + enumerer(fautifs.map(nomme)) + " : à retirer pour pouvoir enregistrer."
       : hote.message("bloc_non_autorise"), true);
     return false;
   }
 
   function resoudre(envoye) {
     var serveur = surLeServeur();
-    var sort = comparer(serveur, reference, envoye);
-    if (sort === "enregistre") return reussi(serveur, envoye);
+    var sort = comparer(serveur, reference, envois.concat(envoye), ecran);
+    if (sort === "enregistre") return reussi(serveur, serveur);
     finEnvoi();
+    if (sort === "renvoyer") {
+      adopter(serveur);
+      return enregistrer();
+    }
     if (sort === "supprime") {
       dire("Cet écran a été supprimé dans un autre onglet : il ne peut plus être enregistré. " +
         "Votre travail reste affiché tant que vous ne quittez pas l'éditeur.", true);
@@ -523,7 +623,7 @@
     dire("Rien n'est enregistré pour l'instant.", true);
     var suite;
     if (sort === "intact") {
-      version = hote.etat.version;
+      adopter(serveur);
       suite = demander("Vos écrans ont changé ailleurs", "Un autre de vos écrans a été créé, modifié ou supprimé dans un autre onglet. Celui-ci n'a pas bougé : vous pouvez l'enregistrer sans rien écraser.",
         [["", "Continuer l'édition"], ["remplacer", "Enregistrer", "ecr-btn-principal"]]);
     } else {
@@ -538,8 +638,7 @@
         return false;
       }
       if (choix === "remplacer") {
-        reference = copie(serveur);
-        version = hote.etat.version;
+        adopter(serveur);
         return enregistrer();
       }
       return false;
@@ -552,9 +651,11 @@
 
   // `serveur` : contenu a la version hote.etat.version ; `travail` : a reprendre par-dessus
   function charger(serveur, travail) {
-    reference = copie(serveur);
+    annulerGeste();
+    adopter(serveur);
     ecran = copie(travail || serveur);
-    version = hote.etat.version;
+    completer(reference);
+    completer(ecran);
     choisi = reglages = null;
     $("ecr-panneau-options").replaceChildren();
     champNom.value = ecran.nom;
@@ -579,6 +680,7 @@
 
   function fermer() {
     var id = ecran.id;
+    annulerGeste();
     apercu.arreter();
     ecran = null;
     page.hidden = true;
@@ -605,7 +707,7 @@
   // Le travail attend le retour de la connexion, dans cet onglet seulement
   function mettreDeCote() {
     try {
-      sessionStorage.setItem(BROUILLON, JSON.stringify({ ecran: ecran, reference: reference, version: version }));
+      sessionStorage.setItem(BROUILLON, JSON.stringify({ ecran: ecran, reference: reference, version: version, envois: envois }));
       return true;
     } catch (e) { return false; }        // stockage refuse : la question habituelle
   }
@@ -616,9 +718,14 @@
       garde = JSON.parse(sessionStorage.getItem(BROUILLON));
       sessionStorage.removeItem(BROUILLON);
     } catch (e) { return; }
-    // Absent de la liste : supprime depuis, ou un autre compte s'est connecte
-    if (!garde || !hoteDonne.etat.ecrans.some(function (e) { return e.id === garde.ecran.id; })) return;
+    if (!garde) return;
+    if (!hoteDonne.etat.ecrans.some(function (e) { return e.id === garde.ecran.id; })) {
+      // Supprime depuis, ou autre compte : ne pas nommer l'ecran
+      window.showToast("warning", "Le travail mis de côté avant la reconnexion n'a pas pu être repris : cet écran n'existe plus sur votre compte.", 10000);
+      return;
+    }
     ouvrir(garde.reference, hoteDonne, garde.ecran);
+    envois = garde.envois;
     version = garde.version;             // modifie entre-temps : conflit annonce a l'enregistrement
     dire("Votre travail est de retour. Il n'est pas encore enregistré.", true);
   }
