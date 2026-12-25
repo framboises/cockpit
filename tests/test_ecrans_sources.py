@@ -7,6 +7,7 @@ import time
 import zlib
 from array import array
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 import jwt
 import pytest
@@ -258,8 +259,11 @@ def test_purge_des_entrees_expirees(env, monkeypatch):
     assert len(S._cache) == len(S._verrous) == 3
     horloge = time.monotonic()
     monkeypatch.setattr(S.time, "monotonic", lambda: horloge + 61)
-    lire("d")
-    assert [k[-1] for k in S._cache] == ["d"] and [k[-1] for k in S._verrous] == ["d"]
+    lire("d")                             # expirees, mais encore servables
+    assert [k[-1] for k in S._cache] == ["a", "b", "c", "d"]
+    monkeypatch.setattr(S.time, "monotonic", lambda: horloge + 60 * S.SERVI_MAX_RYTHMES + 1)
+    lire("e")
+    assert [k[-1] for k in S._cache] == ["d", "e"] and [k[-1] for k in S._verrous] == ["d", "e"]
 
 
 def test_purge_garde_le_calcul_en_cours(env, monkeypatch):
@@ -296,7 +300,7 @@ def test_attente_du_verrou_bornee(env, monkeypatch):
         fini.wait(5)
         return _fixe()
 
-    monkeypatch.setattr(S, "ATTENTE_VERROU_S", 0.05)
+    monkeypatch.setattr(S, "ATTENTE_REQUETE_S", 0.05)
     monkeypatch.setitem(S.SOURCES, "meteo", S.Source("meteo", lente, lambda p, droits: True, 60))
     lire = lambda: S.lire_sources(["meteo"], _ctx(env, datetime.now(timezone.utc)))["meteo"]
     premier = threading.Thread(target=lire)
@@ -308,6 +312,136 @@ def test_attente_du_verrou_bornee(env, monkeypatch):
     fini.set()
     premier.join()
     assert lire()["ok"] is True
+
+
+class _Recalcul:
+    """Source « meteo » de 60 s lue une fois, puis expiree, dont le recalcul est
+    retenu dans un autre fil : `avancer` deplace l'horloge du cache."""
+
+    def __init__(self, env, monkeypatch, autorise=lambda p, droits: True, **resultat):
+        self.env, self.appels, self.decalage, self.panne = env, 0, 0, False
+        self.lance, self.fini = threading.Event(), threading.Event()
+        self.t0 = datetime(2026, 7, 15, 12, 0, tzinfo=timezone.utc)
+        reelle = time.monotonic
+        monkeypatch.setattr(S.time, "monotonic", lambda: reelle() + self.decalage)
+        monkeypatch.setattr(S, "ATTENTE_REQUETE_S", 0.05)
+
+        def lire(ctx):
+            self.appels += 1
+            n = self.appels
+            if n > 1:
+                self.lance.set()
+                assert self.fini.wait(5)
+            if self.panne:
+                raise RuntimeError("panne")
+            return {**_fixe({"n": n}), **resultat}
+
+        monkeypatch.setitem(S.SOURCES, "meteo", S.Source("meteo", lire, autorise, 60))
+        assert self.lire()["donnees"] == {"n": 1}
+
+    def lire(self, **payload):
+        ctx = S.Contexte(self.env, payload, "SAISON", 2026,
+                         self.t0 + timedelta(seconds=self.decalage))
+        return S.lire_sources(["meteo"], ctx)["meteo"]
+
+    def lancer(self):
+        self.lance.clear()
+        self.fini.clear()
+        self.recu = []
+        self.fil = threading.Thread(target=lambda: self.recu.append(self.lire()))
+        self.fil.start()
+        assert self.lance.wait(5)
+
+    def finir(self):
+        self.fini.set()
+        self.fil.join()
+        return self.recu[0]
+
+
+def test_entree_expiree_servie_pendant_le_recalcul(env, monkeypatch):
+    """Une seule requete recalcule ; les autres recoivent aussitot l'ancienne
+    lecture, avec sa vraie heure et sa fraicheur rejugee."""
+    releve = datetime(2026, 7, 15, 11, 59, tzinfo=timezone.utc)
+    r = _Recalcul(env, monkeypatch, releve_a=releve, limite_s=100,
+                  actualiser=lambda m: {"mention": m.strftime("%H:%M:%S")})
+    monkeypatch.setattr(S, "ATTENTE_REQUETE_S", 5)
+    r.decalage = 61
+    r.lancer()
+    debut = time.monotonic()
+    ancienne = [r.lire() for _ in range(3)]
+    assert time.monotonic() - debut < 2 and r.appels == 2
+    for s in ancienne:
+        assert (s["ok"], s["donnees"], s["lu_a"], s["releve_a"]) == (
+            True, {"n": 1}, "2026-07-15T12:00:00Z", "2026-07-15T11:59:00Z")
+        assert (s["mention"], s["perime"]) == ("12:01:01", True)    # 121 s pour 100
+    neuve = r.finir()
+    assert (neuve["donnees"], neuve["lu_a"]) == ({"n": 2}, "2026-07-15T12:01:01Z")
+    assert r.lire()["donnees"] == {"n": 2} and r.appels == 2
+
+
+def test_entree_trop_ancienne_jamais_servie(env, monkeypatch):
+    r = _Recalcul(env, monkeypatch)
+    r.decalage = 60 * S.SERVI_MAX_RYTHMES + 1
+    r.lancer()
+    s = r.lire()
+    assert s["erreur"] == "indisponible" and "donnees" not in s
+    assert r.finir()["ok"] is True
+
+
+def test_source_en_panne_ne_sert_plus_son_ancienne_entree(env, monkeypatch):
+    r = _Recalcul(env, monkeypatch)
+    r.decalage, r.panne = 61, True
+    r.lancer()
+    assert r.finir()["erreur"] == "indisponible"
+    r.lancer()                            # nouvel essai, toujours en panne
+    assert r.lire()["erreur"] == "indisponible"
+    assert r.finir()["erreur"] == "indisponible"
+    r.panne = False
+    assert r.lire()["ok"] is True
+
+
+def test_droit_verifie_avant_l_entree_expiree(env, monkeypatch):
+    r = _Recalcul(env, monkeypatch, autorise=lambda p, droits: not p.get("refuse"))
+    r.decalage = 61
+    r.lancer()
+    s = r.lire(refuse=True)
+    assert s["erreur"] == "non_autorise" and "donnees" not in s
+    assert r.lire()["ok"] is True
+    r.finir()
+
+
+def test_attente_totale_bornee_par_requete(env, monkeypatch):
+    """Le delai vaut pour la requete entiere, pas pour chacune de ses sources ;
+    une source libre est encore lue une fois le delai epuise."""
+    assert S.ATTENTE_REQUETE_S <= 3
+    monkeypatch.setattr(S, "ATTENTE_REQUETE_S", 0.3)
+    lentes, fini = ["meteo", "pluie_vent", "radar", "portes", "presents", "parkings"], threading.Event()
+    lances = []
+
+    def lente(ctx):
+        lances.append(1)
+        fini.wait(5)
+        return _fixe()
+
+    for ident in lentes:
+        monkeypatch.setitem(S.SOURCES, ident, S.Source(ident, lente, lambda p, droits: True, 60))
+    monkeypatch.setitem(S.SOURCES, "trafic", S.Source(
+        "trafic", lambda ctx: _fixe(), lambda p, droits: True, 60))
+    lire = lambda ids: S.lire_sources(ids, _ctx(env, datetime.now(timezone.utc)))
+    fils = [threading.Thread(target=lire, args=([ident],)) for ident in lentes]
+    for f in fils:
+        f.start()
+    limite = time.monotonic() + 5
+    while len(lances) < len(lentes) and time.monotonic() < limite:
+        time.sleep(0.005)
+    debut = time.monotonic()
+    d = lire(lentes + ["trafic"])
+    duree = time.monotonic() - debut
+    fini.set()
+    for f in fils:
+        f.join()
+    assert [d[i]["erreur"] for i in lentes] == ["indisponible"] * 6 and d["trafic"]["ok"] is True
+    assert 0.25 < duree < 0.9             # 1,8 s si chaque source avait son delai
 
 
 def test_droits_lus_une_fois_par_requete(env, c, monkeypatch):
@@ -1278,7 +1412,7 @@ def test_intrusions_comptes_et_liste_sans_photo(env):
     s = S.lire_sources(["intrusions"], ctx)["intrusions"]
     assert (s["ok"], s["releve_a"], s["perime"], s["mention"]) == (True, None, False, None)
     d = s["donnees"]
-    assert set(d) == {"en_cours", "a_traiter", "totaux", "liste"}
+    assert set(d) == {"en_cours", "a_traiter", "totaux", "liste", "surveillance"}
     assert (d["en_cours"], d["a_traiter"]) == (1, 1)    # l'exercice ne compte pas
     assert d["totaux"] == {"intrusions": 3, "human": 2, "vehicle": 1, "filtrees": 0,
                            "hors_planning": 1}
@@ -1298,6 +1432,69 @@ def test_intrusions_a_traiter_au_dela_de_la_liste(env):
         _intrusion(env, "cam", 40 + n)
     d = _source(_client(env, role="manager"), "intrusions")["donnees"]
     assert d["a_traiter"] == 10 and len(d["liste"]) == detection.MUR_A_TRAITER_MAX
+
+
+def _camera(db, ident, groupe=None, carte=True, **kw):
+    """Camera de detection ; groupe : son champ arming, sans groupe si None."""
+    db["cockpit_cameras"].insert_one(dict({
+        "_id": ident, "name": ident, "enabled": True, "channels": [{
+            "no": 1, "roles": [{"type": "fielddetection", "enabled": True}],
+            **({"map": {"lat": 47.9, "lng": 0.2}} if carte else {})}]}, **kw))
+    if groupe is not None:
+        db["detection_groups"].insert_one({"name": "G " + ident, "arming": groupe,
+                                           "members": [{"camera_id": ident, "channel": 1}]})
+
+
+def _surveillance(db, maintenant=MIDI):
+    ctx = S.Contexte(db, {"app_role": "admin"}, "SAISON", 2026, maintenant)
+    s = S.lire_sources(["intrusions"], ctx)["intrusions"]
+    assert s["ok"] is True
+    return s["donnees"]["surveillance"]
+
+
+def _semaine(debut, fin):
+    """Tous les jours de `debut` a `fin` heures (Paris)."""
+    jour = "0" * (4 * debut) + "1" * (4 * (fin - debut)) + "0" * (96 - 4 * fin)
+    return {"mode": "schedule", "weeks": [{"id": "w1", "name": "S", "grid": [jour] * 7}],
+            "default_week": "w1"}
+
+
+@pytest.mark.parametrize("cameras,attendu", [
+    ([], (0, 0)),
+    ([dict(groupe={"mode": "off"})], (0, 1)),                       # groupe en pause
+    ([dict(enabled=False)], (0, 1)),                                # camera desactivee
+    ([dict()], (1, 1)),                                             # sans groupe : toujours active
+    ([dict(groupe={"mode": "always"}), dict(groupe={"mode": "off"}), dict()], (2, 3)),
+])
+def test_intrusions_surveillance(env, cameras, attendu):
+    for n, camera in enumerate(cameras):
+        _camera(env, "C%d" % n, **camera)
+    assert _surveillance(env) == dict(zip(("actives", "total"), attendu))
+
+
+def test_intrusions_surveillance_suit_le_planning_et_le_forcage(env):
+    """Meme regle que le mur : detection_arming, a l'instant de la lecture."""
+    heure = MIDI.astimezone(S.PARIS).hour
+    _camera(env, "JOUR", _semaine(heure - 1, heure + 1))
+    _camera(env, "NUIT", _semaine(0, 2))
+    assert _surveillance(env) == {"actives": 1, "total": 2}
+    assert _surveillance(env, MIDI + timedelta(hours=3)) == {"actives": 1, "total": 2}   # en cache
+    S.vider_cache()
+    assert _surveillance(env, MIDI + timedelta(hours=3)) == {"actives": 0, "total": 2}
+    S.vider_cache()
+    env["detection_groups"].update_one({"name": "G NUIT"}, {"$set": {"arming.override": {
+        "state": "on", "until": MIDI.replace(tzinfo=None) + timedelta(hours=1)}}})
+    assert _surveillance(env) == {"actives": 2, "total": 2}
+
+
+def test_intrusions_surveillance_inconnue_hors_de_la_carte(env):
+    """Le mur ne rend que les cameras placees sur sa carte : une intrusion sans
+    aucune d'elles prouve qu'une autre surveille, combien reste inconnu."""
+    _camera(env, "SANS POSITION", carte=False)
+    assert _surveillance(env) == {"actives": 0, "total": 0}
+    S.vider_cache()
+    _intrusion(env, "SANS POSITION", 40, MIDI.replace(tzinfo=None))
+    assert _surveillance(env) is None
 
 
 # -- Timeline ----------------------------------------------------------------
@@ -1416,6 +1613,28 @@ def test_timeline_rien_a_venir(env):
     _timeline(env, {"2026-06-12": [_v("10:00", "hier")]})
     s = _timeline_lire(env, datetime(2026, 6, 13, 12, 0, tzinfo=timezone.utc))
     assert (s["mention"], s["donnees"]) == (None, {"elements": []})
+
+
+# Cas communs avec tests/js/timeline_paires.test.js, qui les joue sur la vraie
+# removeRedundantOpenClosePairs de l'accueil
+PAIRES = json.loads((Path(__file__).parent / "js" / "timeline_paires.json").read_text("utf-8"))
+
+
+@pytest.mark.parametrize("cas", PAIRES["cas"], ids=lambda cas: cas["nom"])
+def test_timeline_paires_redondantes_comme_l_accueil(env, cas):
+    env["merge_config"].insert_many([dict(t, cluster_enabled=True) for t in PAIRES["types"]])
+    _timeline(env, cas["jours"])
+    elements = _timeline_lire(env, datetime(2026, 6, 13, 0, 0, tzinfo=timezone.utc))[
+        "donnees"]["elements"]
+    assert sorted(e["titre"] for e in elements) == sorted(cas["restent"])
+
+
+def test_timeline_paires_types_groupes_seulement(env):
+    """/api/cluster-config ne rend que les types groupes sur l'accueil."""
+    env["merge_config"].insert_one(dict(PAIRES["types"][0], cluster_enabled=False))
+    _timeline(env, PAIRES["cas"][0]["jours"])
+    s = _timeline_lire(env, datetime(2026, 6, 13, 0, 0, tzinfo=timezone.utc))
+    assert len(s["donnees"]["elements"]) == 2
 
 
 # -- Balises -----------------------------------------------------------------

@@ -57,6 +57,8 @@ test("meteo : bulletin perime ou inconnu, rien de vert", () => {
   assert.deepEqual([m.note, m.etat[0]], ["Bulletin périmé", "neutre"]);
   m = lire("meteo", ciel({ vigilance: vigi({ perime: true, couleur_jour: "orange", couleur_max: "orange" }) }));
   assert.deepEqual([m.note, m.etat[0]], ["Vigilance orange, bulletin périmé", "danger"]);
+  m = lire("meteo", ciel({ vigilance: vigi({ retard_collecte: true }) }));
+  assert.deepEqual([m.note, m.etat[0]], ["Bulletin non rafraîchi", "neutre"]);
   m = lire("meteo", ciel({ temperature_c: null, picto: null, date: null, heure: null, vigilance: null }),
     { mention: "prévision indisponible" });
   assert.deepEqual([m.titre, m.valeur, m.note, m.etat[0], m.ciel], ["Météo", "--", "Vigilance inconnue", "neutre", null]);
@@ -185,15 +187,24 @@ test("fiches : total et urgences", () => {
 });
 
 test("intrusions : en cours, et borne basse a traiter", () => {
-  const i = (en_cours, a_traiter) => lire("intrusions", { en_cours, a_traiter, totaux: {}, liste: [] });
+  const i = (en_cours, a_traiter, surveillance = { actives: 2, total: 3 }) =>
+    lire("intrusions", { en_cours, a_traiter, surveillance, totaux: {}, liste: [] });
   assert.deepEqual([i(1, 3).valeur, net(i(1, 3).note), i(1, 3).etat[0]], ["1", "À traiter : au moins 3", "critique"]);
-  assert.deepEqual([i(0, 0).valeur, i(0, 0).note, i(0, 0).etat[0]], ["0", "À traiter : 0", "ok"]);
+  // Le vert dit combien de cameras surveillent
+  assert.deepEqual([i(0, 0).valeur, net(i(0, 0).note), i(0, 0).etat[0]], ["0", "2 caméras sur 3", "ok"]);
   // Des intrusions en attente ne sont pas un etat sain, un compte inconnu non plus
   assert.deepEqual([i(0, 12).etat, net(i(0, 12).note)], [["vigilance", "À traiter"], "À traiter : au moins 12"]);
   assert.deepEqual([i(0, null).etat[0], i(0, null).note], ["neutre", "À traiter : inconnu"]);
   assert.deepEqual([i(null, 12).valeur, i(null, 12).etat[0], net(i(null, 12).note)], ["--", "neutre", "À traiter : au moins 12"]);
   assert.deepEqual([i(2, null).valeur, i(2, null).etat[0], i(2, null).note], ["2", "critique", "À traiter : inconnu"]);
   assert.deepEqual([i(null, null).valeur, i(null, null).note, i(null, null).etat[0]], ["--", "À traiter : inconnu", "neutre"]);
+  // Rien ne surveille : dit, et jamais vert ; une vraie intrusion reste montree
+  const pause = { actives: 0, total: 3 };
+  assert.deepEqual([i(0, 0, pause).etat, i(0, 0, pause).note], [["neutre", "Surveillance en pause"], "Surveillance en pause"]);
+  assert.equal(i(0, 0, { actives: 0, total: 0 }).note, "Aucune caméra surveillée");
+  assert.deepEqual([i(0, 0, null).etat[0], i(0, 0, null).note], ["neutre", "Surveillance inconnue"]);
+  assert.deepEqual([i(1, 0, pause).valeur, i(1, 0, pause).etat[0], i(1, 0, pause).note], ["1", "critique", "Surveillance en pause"]);
+  assert.deepEqual([i(0, 2, pause).etat[0], net(i(0, 2, pause).note)], ["vigilance", "À traiter : au moins 2"]);
 });
 
 const evt = (plus) => Object.assign({ date: "2026-07-15", heure: "14:25", debut: "2026-07-15T12:25:00Z", fin: null,

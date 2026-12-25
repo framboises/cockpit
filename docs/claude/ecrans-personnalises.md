@@ -35,7 +35,7 @@ Ordre des scripts (les deux gabarits) : `leaflet.js`, `tuiles_ign.js`, `ecrans_b
 
 ## Stockage, version, conflits
 
-Collection `ecrans_perso`, un document par utilisateur (index unique `user_id`) : `{user_id, version, ecrans: [{id, nom, type, grille, blocs: [{bloc, x, y, w, h, options}]}]}`. `nom` de 1 à 40 caractères ; un bloc au plus une fois par écran ; la seule option acceptée est `options.zone` (`{west, south, east, north}`) du radar.
+Collection `ecrans_perso`, un document par utilisateur (index unique `user_id`) : `{user_id, version, ecrans: [{id, nom, type, grille, blocs: [{bloc, x, y, w, h, options}]}]}`. `nom` de 1 à 40 caractères, sans caractère de contrôle, demi-paire UTF-16 ni changement forcé du sens d'écriture (`nom_invalide`) ; un bloc au plus une fois par écran ; la seule option acceptée est `options.zone` (`{west, south, east, north}`) du radar.
 
 - `version` couvre **toute la liste** : chaque écriture la porte, l'écriture est conditionnée à elle (`_enregistrer`), dépassée = 409 `version_perimee` sans rien écraser. Modifier un autre écran dans un second onglet suffit donc à provoquer un conflit : l'éditeur relit et `comparer()` distingue « intact », « modifié », « supprimé », « déjà enregistré ».
 - `valider_ecran` refuse ce que l'éditeur refuse (grille, chevauchement, tailles `min_w` / `min_h`, 1 x 1 sur petit). Un bloc **déjà enregistré** dont le droit a été retiré reste accepté (`existants`) ; une fois retiré il ne revient plus.
@@ -71,7 +71,10 @@ Rôle user, comptes borne 403 `borne_refusee` (et pas de lien dans le menu). Cha
 - `autorise()` est vérifié à **chaque** requête, avant le cache : un droit retiré donne `non_autorise` sans aucune donnée, même si le résultat est en cache.
 - Clé = `(source, event, year, source.cle(ctx))`. **Toute source dont le résultat dépend des droits ou du compte doit fournir `cle`** : `fiches` = filtre de catégories, `balises` = groupes visibles. Une clé oubliée = fuite entre utilisateurs, et aucun test générique ne le voit.
 - `cle` et `lire` doivent porter sur la même valeur : la calculer une fois dans `ctx.partage` (`_categories`, `_groupes_visibles`). `_lire_balises` compte sur `_groupes_visibles` appelé avant lui.
-- Un résultat en cache n'est jamais modifié sur place : `actualiser` rend des copies. Une erreur n'est pas mise en cache. Un calcul déjà en cours est attendu au plus `ATTENTE_VERROU_S` (10 s) puis rend `indisponible`, pour ne pas immobiliser les fils Waitress. Cache en mémoire, propre au processus ; `vider_cache()` en test.
+- Un résultat en cache n'est jamais modifié sur place : `actualiser` rend des copies. Cache en mémoire, propre au processus ; `vider_cache()` en test.
+- **Source lente** : une entrée expirée est gardée. La première requête la recalcule (aucun fil d'arrière-plan : elle seule paie le temps du calcul), les autres reçoivent aussitôt l'ancienne lecture, avec ses vrais `lu_a` et `releve_a`, `actualiser` et la péremption étant rejoués. Limite : `SERVI_MAX_RYTHMES` (3) fois `rythme_s` après la lecture ; au-delà le navigateur la barrerait bientôt (« Non rafraîchi » à 3 x `rythme_s` + 15 s), elle n'est plus servie et la purge la retire.
+- Rien à servir : attente du calcul en cours, `ATTENTE_REQUETE_S` (3 s) **au total pour la requête**, toutes sources confondues, puis `indisponible`, pour ne pas immobiliser les 16 fils Waitress. Le délai ne compte que l'attente : un calcul que la requête fait elle-même n'est pas interrompu.
+- Une erreur n'est pas mise en cache et **retire l'ancienne entrée** : une source en panne ne paraît pas saine aux autres.
 - Chaque source ne rend que les champs de son bloc : pas de `presents` dans `portes`, ni position, trace, fiche ou IMEI dans `balises`, ni photo ni identifiant dans `intrusions`, aucune vente dans `parkings` (`remplissage`, jamais `calculer`).
 
 ## Contrat d'une source
@@ -95,7 +98,7 @@ Enveloppe de la route :
                    "limite_s": null, "perime": false, "mention": null, "rythme_s": null}}}
 ```
 
-`erreur` : `non_autorise`, `indisponible`, `source_inconnue`. `lu_a` = instant du calcul (ancien jusqu'à `rythme_s` si servi par le cache). Dates en UTC à la seconde, suffixe `Z`, sauf les champs `date` / `heure` (heure de Paris). Plusieurs mentions sont jointes par ` ; `. `MAX_SOURCES` = 12 identifiants distincts par requête, **les suivants sont ignorés**. Requête entière refusée : 401 (`auth_requise`, `session_expiree`...), 403 `borne_refusee`, 404 `utilisateur_inconnu`, 302 pour un compte sans accès à Cockpit.
+`erreur` : `non_autorise`, `indisponible`, `source_inconnue`. `lu_a` = instant du calcul (ancien jusqu'à `rythme_s` si servi par le cache, 3 x `rythme_s` pendant un recalcul). Dates en UTC à la seconde, suffixe `Z`, sauf les champs `date` / `heure` (heure de Paris). Plusieurs mentions sont jointes par ` ; `. `MAX_SOURCES` = 12 identifiants distincts par requête, **les suivants sont ignorés**. Requête entière refusée : 401 (`auth_requise`, `session_expiree`...), 403 `borne_refusee`, 404 `utilisateur_inconnu`, 302 pour un compte sans accès à Cockpit.
 
 ### `donnees` par source
 
@@ -117,6 +120,7 @@ trafic      {verdict: 0..3, comptes: {ACCIDENT, JAM, HAZARD, total}, axes: {suiv
 fiches      {total, urgences: {EU, UA, UR, IMP, aucune}, plus_anciennes,
              fiches: [{id, ouverte_a, categorie, urgence, texte, zone}]}
 intrusions  {en_cours, a_traiter, totaux: {intrusions, human, vehicle, filtrees, hors_planning},
+             surveillance: {actives, total} | null,
              liste: [{camera, debut, nature, statut: en_cours|a_traiter}]}
 timeline    {elements: [{date, heure, debut, fin, titre, lieu, categorie, fermeture}] | null}
 balises     {groupes: [{nom, couleur, icone, total, en_ligne, engagees, libres,
@@ -130,7 +134,9 @@ balises     {groupes: [{nom, couleur, icone, total, en_ligne, engagees, libres,
 - `trafic` : le verdict vient des accidents en zone et des axes, pas de `JAM` / `HAZARD`. `verdict: 0` avec `evalues: 0` n'est pas « fluide ».
 - `fiches` : `total` compte toutes les ouvertes, `fiches` les 10 plus récentes (`texte` 80 car.). En SAISON : 30 jours comme l'accueil, `plus_anciennes` = le reste (null hors SAISON). Aucune fiche pour l'événement : les quatre à null, « aucune donnée pour cet événement » ; aucune ouverte : 0 et `[]`.
 - `intrusions` : exercices « Tester sur le mur TV » exclus ; `totaux` depuis minuit ; `liste` 8 au plus, en cours d'abord. `a_traiter` = le plus grand de la somme des caméras de la carte du mur et de sa liste plafonnée à 8 : **peut être inférieur au réel** (caméra sans position), l'interface écrit « au moins ».
-- `timeline` : 8 au plus à partir de la minute en cours. L'heure est celle qui range la vignette sur l'accueil ; `fermeture: true` = `heure` est une heure de **fin** (écrire « fin HH:MM »), `fin` alors null. En SAISON l'année suivante est lue aussi. Pas de document : `elements: null` ; rien à venir : `[]`.
+  - `surveillance` : caméras de la carte du mur, `actives` = celles qu'il montre en vert (`cameras[].arme` : appareil activé et au moins un canal hors groupe ou dans un groupe actif : planning, pause, forçage). Le vert « Rien à signaler » exige `actives > 0` ; sinon teinte neutre et « Surveillance en pause », « Aucune caméra surveillée » (`total` 0) ou « Surveillance inconnue » (`null`). Une intrusion en cours ou à traiter reste toujours montrée. Tout passe par `bilanIntrusions` et `texteSurveillance`, communs au bloc, à l'instrument et à l'aperçu.
+  - Une caméra **sans position** n'est pas rendue par `etat_mur` : elle n'est comptée ni dans `actives` ni dans `total`. Aucune caméra placée mais des intrusions relevées : `null`.
+- `timeline` : 8 au plus à partir de la minute en cours. L'heure est celle qui range la vignette sur l'accueil ; `fermeture: true` = `heure` est une heure de **fin** (écrire « fin HH:MM »), `fin` alors null. En SAISON l'année suivante est lue aussi. Les paires ouverture / fermeture redondantes sont retirées comme sur l'accueil (`_sans_paires` = `removeRedundantOpenClosePairs`, mode « all » : même jour, même type groupé de `merge_config`, même lieu, même heure telle qu'écrite) ; `tests/js/timeline_paires.json` joue les mêmes cas sur la vraie fonction et sur la source. Pas de document : `elements: null` ; rien à venir : `[]`.
 - `balises` : `ref` propre à la réponse (même `ref` dans deux groupes = même balise). `activite` : `libre`, `engagee`, `sur_place`, `pause`, `fin`, null ; `engagees` compte `engagee`, `sur_place`, `fin`. Balises désactivées : `groupes: null`. 30 groupes au plus.
 
 ### Portes, présents, parkings : jamais les chiffres d'une autre édition
@@ -212,8 +218,7 @@ Pièges :
 
 - Heure répétée d'octobre : ambiguë pour `prochaine_pluie` (heures naïves de Paris).
 - La mention du jour de la prévision peut retarder de 60 s après minuit (cache).
-- La timeline montre les paires ouverture / fermeture redondantes que l'accueil masque (`removeRedundantOpenClosePairs`).
-- Le pied « et N autres » n'est pas barré sur un bloc périmé ; dans Portes, il mêle alertes et portes.
-- Une vigilance verte reste verte si `retard_collecte` (mention « bulletin non rafraîchi »).
+- Dans Portes, le pied « et N autres » mêle alertes et portes.
+- Intrusions : une caméra active mais sans position échappe au compte ; si elle est seule et n'a rien relevé, le bloc écrit « Aucune caméra surveillée » (neutre).
 - Une très petite case d'instrument déborde (planchers en px).
 - Polices et icônes viennent de Google Fonts : hors ligne, les icônes manquent, les mots restent.

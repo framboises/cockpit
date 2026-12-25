@@ -135,14 +135,35 @@ test("etatRafale, etatRemplissage : null n'est pas sain", () => {
   assert.deepEqual(O.etatRemplissage({ taux: 0, niveau: "normal" }), ["ok", "Normal"]);
 });
 
+const ACTIVE = { actives: 2, total: 3 };
+
 test("bilanIntrusions : en cours, inconnu, a traiter, puis rien", () => {
-  assert.deepEqual(O.bilanIntrusions(1, 3), ["critique", "En cours"]);
-  assert.deepEqual(O.bilanIntrusions(1, null), ["critique", "En cours"]);
-  assert.deepEqual(O.bilanIntrusions(null, 12), ["neutre", "En cours : inconnu"]);
-  assert.deepEqual(O.bilanIntrusions(null, null), ["neutre", "En cours : inconnu"]);
-  assert.deepEqual(O.bilanIntrusions(0, null), ["neutre", "À traiter : inconnu"]);
-  assert.deepEqual(O.bilanIntrusions(0, 12), ["vigilance", "À traiter"]);
-  assert.deepEqual(O.bilanIntrusions(0, 0), ["ok", "Rien à signaler"]);
+  const b = (c, a) => O.bilanIntrusions(c, a, ACTIVE);
+  assert.deepEqual(b(1, 3), ["critique", "En cours"]);
+  assert.deepEqual(b(1, null), ["critique", "En cours"]);
+  assert.deepEqual(b(null, 12), ["neutre", "En cours : inconnu"]);
+  assert.deepEqual(b(null, null), ["neutre", "En cours : inconnu"]);
+  assert.deepEqual(b(0, null), ["neutre", "À traiter : inconnu"]);
+  assert.deepEqual(b(0, 12), ["vigilance", "À traiter"]);
+  assert.deepEqual(b(0, 0), ["ok", "Rien à signaler"]);
+});
+
+const SANS_SURVEILLANCE = [[{ actives: 0, total: 3 }, "Surveillance en pause"], [{ actives: 0, total: 0 }, "Aucune caméra surveillée"],
+  [null, "Surveillance inconnue"], [undefined, "Surveillance inconnue"], [{}, "Surveillance inconnue"],
+  [{ actives: null, total: 3 }, "Surveillance inconnue"], [{ actives: 2, total: null }, "Surveillance inconnue"]];
+
+test("bilanIntrusions : jamais vert sans surveillance, une vraie intrusion reste", () => {
+  SANS_SURVEILLANCE.forEach(([s, mot]) => {
+    assert.deepEqual(O.bilanIntrusions(0, 0, s), ["neutre", mot]);
+    assert.equal(O.texteSurveillance(s), mot);
+    assert.deepEqual(O.bilanIntrusions(1, 0, s), ["critique", "En cours"]);
+    assert.deepEqual(O.bilanIntrusions(0, 2, s), ["vigilance", "À traiter"]);
+  });
+});
+
+test("texteSurveillance : combien de cameras sur combien", () => {
+  assert.equal(net(O.texteSurveillance({ actives: 1, total: 3 })), "1 caméra sur 3 sous surveillance");
+  assert.equal(net(O.texteSurveillance({ actives: 5, total: 5 })), "5 caméras sur 5 sous surveillance");
 });
 
 test("etatTrafic : ce que les comptes n'expliquent pas", () => {
@@ -169,14 +190,20 @@ test("vigilance : le niveau du jour inconnu n'est pas remplace par le maximum", 
   // Bulletin perime, ou d'age inconnu : pas de vert
   assert.deepEqual(O.vigilance(v({ perime: true })), { niveaux: [["neutre", "Vigilance", "verte"]], note: "bulletin périmé" });
   assert.equal(O.vigilance(v({ perime: null })).niveaux[0][0], "neutre");
+  // Collecte en retard : une alerte a pu paraitre depuis. Pas de vert, mais une alerte reste
+  assert.deepEqual(O.vigilance(v({ retard_collecte: true })),
+    { niveaux: [["neutre", "Vigilance", "verte"]], note: "bulletin non rafraîchi" });
+  ["jaune", "orange", "rouge"].forEach((couleur, i) => assert.deepEqual(
+    O.vigilance(v({ retard_collecte: true, couleur_jour: couleur, couleur_max: couleur })),
+    { niveaux: [[["vigilance", "danger", "critique"][i], "Vigilance", couleur]], note: "bulletin non rafraîchi" }));
   assert.equal(O.vigilance(v({ perime: true, couleur_jour: "rouge", couleur_max: "rouge" })).niveaux[0][0], "critique");
 });
 
-test("texteReste : exact, au moins, ou sans compte", () => {
-  assert.equal(O.texteReste(1), "et 1 autre");
-  assert.equal(O.texteReste(4), "et 4 autres");
-  assert.equal(O.texteReste(4, "minimum"), "et au moins 4 autres");
-  assert.equal(O.texteReste(4, "inconnu"), "et d'autres");
+test("texteReste : exact, au moins, ou sans compte ; le nombre a part", () => {
+  assert.deepEqual(O.texteReste(1), ["et ", "1", " autre"]);
+  assert.deepEqual(O.texteReste(4), ["et ", "4", " autres"]);
+  assert.deepEqual(O.texteReste(4, "minimum"), ["et au moins ", "4", " autres"]);
+  assert.deepEqual(O.texteReste(4, "inconnu"), ["et d'autres"]);
 });
 
 test("intrusionsOmises : ce que la liste plafonnee ne montre pas", () => {
@@ -198,16 +225,39 @@ function noeud(tag) {
 }
 function parcourir(n) { return typeof n === "string" ? [] : [n].concat(...n.enfants.map(parcourir)); }
 
-test("bloc intrusions : meme etat que l'instrument", (t) => {
+function texte(n) { return typeof n === "string" ? n : n.enfants.map(texte).join(""); }
+function avecDom(t) {
   global.document = { createElement: noeud };
   t.after(() => { delete global.document; });
-  const Blocs = require("../../static/js/ecrans_blocs.js");
-  const teinte = (en_cours, a_traiter) => {
+  return require("../../static/js/ecrans_blocs.js");
+}
+
+test("bloc intrusions : meme etat que l'instrument", (t) => {
+  const Blocs = avecDom(t);
+  const dessiner = (en_cours, a_traiter, surveillance) => {
     const n = noeud("div");
-    Blocs.intrusions(n, { en_cours, a_traiter, liste: [], totaux: { intrusions: 0, human: 0, vehicle: 0 } }, { detail: true });
+    Blocs.intrusions(n, { en_cours, a_traiter, surveillance, liste: [], totaux: { intrusions: 0, human: 0, vehicle: 0 } }, { detail: true });
     const cote = parcourir(n).filter((x) => x.className === "ecb-cote")[0];
-    return cote.enfants[0].className.match(/ecb-t-(\w+)/)[1];
+    return { teinte: cote.enfants[0].className.match(/ecb-t-(\w+)/)[1], texte: net(texte(n)) };
   };
-  [[0, 0], [0, 12], [0, null], [null, 12], [2, 0]].forEach(([c, a]) => assert.equal(teinte(c, a), O.bilanIntrusions(c, a)[0]));
-  assert.equal(teinte(0, 12), "vigilance");
+  [ACTIVE].concat(SANS_SURVEILLANCE.map((x) => x[0])).forEach((s) => {
+    [[0, 0], [0, 12], [0, null], [null, 12], [2, 0]].forEach(([c, a]) => {
+      const lu = dessiner(c, a, s);
+      assert.equal(lu.teinte, O.bilanIntrusions(c, a, s)[0]);
+      assert.ok(lu.texte.includes(net(O.texteSurveillance(s))), lu.texte);
+    });
+  });
+  assert.equal(dessiner(0, 0, ACTIVE).teinte, "ok");
+  assert.equal(dessiner(0, 12, ACTIVE).teinte, "vigilance");
+  assert.equal(dessiner(0, 0, { actives: 0, total: 1 }).teinte, "neutre");
+});
+
+test("pied d'une liste coupee : le nombre est une mesure, barree si elle est perimee", (t) => {
+  const Blocs = avecDom(t);
+  const n = noeud("div");
+  Blocs.fiches(n, { total: 14, urgences: {}, plus_anciennes: null, fiches: [{ id: "a", texte: "x" }] },
+    { detail: true, maintenant: T0 });
+  const reste = parcourir(n).filter((x) => x.className === "ecb-reste")[0];
+  assert.equal(texte(reste), "et 13 autres");
+  assert.deepEqual(parcourir(reste).filter((x) => x.className === "ecb-v").map(texte), ["13"]);
 });

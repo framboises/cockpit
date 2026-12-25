@@ -117,10 +117,11 @@
       terrains: frais.concat(tous.filter(function (t) { return t.perime; })) };
   }
 
-  // Fin d'une liste coupee. genre : "minimum" (borne basse) ou "inconnu"
+  // Fin d'une liste coupee : [avant, nombre, apres], ou [texte] sans nombre.
+  // genre : "minimum" (borne basse) ou "inconnu"
   function texteReste(n, genre) {
-    if (genre === "inconnu") return "et d'autres";
-    return "et " + (genre === "minimum" ? "au moins " : "") + n + (n > 1 ? " autres" : " autre");
+    if (genre === "inconnu") return ["et d'autres"];
+    return ["et " + (genre === "minimum" ? "au moins " : ""), String(n), n > 1 ? " autres" : " autre"];
   }
 
   // Le serveur plafonne la liste, pas les deux comptes
@@ -170,12 +171,24 @@
 
   function etatRemplissage(t) { return connu(t.taux) && REMPLISSAGES[t.niveau] || null; }
 
-  // Les deux comptes a la fois. Une intrusion en cours l'emporte sur un inconnu
-  function bilanIntrusions(enCours, attente) {
+  // surveillance : { actives, total } cameras, comme le mur des intrusions
+  function surveille(s) { return Boolean(s && connu(s.total) && s.actives > 0); }
+
+  function texteSurveillance(s) {
+    if (!s || !connu(s.actives) || !connu(s.total)) return "Surveillance inconnue";
+    if (!s.total) return "Aucune caméra surveillée";
+    if (!s.actives) return "Surveillance en pause";
+    return nombre(s.actives) + " " + pluriel(s.actives, "caméra") + " sur " + nombre(s.total) + " sous surveillance";
+  }
+
+  // Une intrusion en cours l'emporte sur un inconnu, une intrusion a traiter sur
+  // une surveillance en pause. Sans camera active, "rien" ne veut rien dire
+  function bilanIntrusions(enCours, attente, surveillance) {
     if (enCours > 0) return ["critique", "En cours"];
     if (!connu(enCours)) return ["neutre", "En cours : inconnu"];
     if (!connu(attente)) return ["neutre", "À traiter : inconnu"];
-    return attente > 0 ? ["vigilance", "À traiter"] : ["ok", "Rien à signaler"];
+    if (attente > 0) return ["vigilance", "À traiter"];
+    return surveille(surveillance) ? ["ok", "Rien à signaler"] : ["neutre", texteSurveillance(surveillance)];
   }
 
   // La severite vaut 0 sans temps habituel ; un trajet de 0 s est un temps absent
@@ -220,8 +233,9 @@
       return (couleur === "vert" ? "verte" : couleur) + (noms.length ? " : " + noms.join(", ") : "");
     }
     var teinte = VIGILANCES[jour] || "neutre";
-    // Un bulletin perime ou sans age ne rassure pas ; son alerte, elle, reste
-    if (teinte === "ok" && v.perime !== false) teinte = "neutre";
+    // Un bulletin perime, sans age ou plus rafraichi ne rassure pas ; son alerte,
+    // elle, reste
+    if (teinte === "ok" && (v.perime !== false || v.retard_collecte)) teinte = "neutre";
     var niveaux = [VIGILANCES[jour] ? [teinte, "Vigilance", niveau(jour, phenomenes)]
       : ["neutre", "Vigilance du jour", "inconnue"]];
     if (ordre.indexOf(v.couleur_max) > Math.max(0, ordre.indexOf(jour))) {
@@ -317,7 +331,11 @@
     lignes.forEach(function (l) { liste.append(l); });
     noeud.append(liste);
     var reste = el("li", "ecb-reste");
-    function compter(n) { reste.textContent = texteReste(n, genre); }
+    function compter(n) {
+      var t = texteReste(n, genre);
+      reste.replaceChildren(t[0]);
+      if (t.length > 1) reste.append(valeur(t[1]), t[2]);
+    }
     omis = omis || 0;
     if (omis) { compter(omis); liste.append(reste); }
     if (contexte.detail) return;
@@ -532,11 +550,14 @@
 
   function intrusions(noeud, d, c) {
     var t = d.totaux;
-    var etat = bilanIntrusions(d.en_cours, d.a_traiter)[0];
+    var etat = bilanIntrusions(d.en_cours, d.a_traiter, d.surveillance)[0];
+    var active = surveille(d.surveillance);
+    var surveillance = texteSurveillance(d.surveillance);
     poser(noeud, c, [
       vedette(nombre(d.en_cours), null, el("span", "ecb-pastille ecb-t-" + etat, icone(TEINTES[etat]), el("span", "", "en cours")),
         el("span", "ecb-pastille" + (d.a_traiter > 0 ? " ecb-t-vigilance" : ""), icone("pending_actions"),
           el("span", "", valeur(aTraiter(d.a_traiter)), " à traiter"))),
+      el("div", "ecb-fait", icone(active ? "videocam" : "videocam_off"), active ? valeur(surveillance) : el("span", "", surveillance)),
       el("div", "ecb-fait ecb-secondaire", phrase("Depuis minuit : ", valeur(nombre(t.intrusions)), " (", valeur(nombre(t.human)),
         " " + pluriel(t.human, "piéton") + ", ", valeur(nombre(t.vehicle)), " " + pluriel(t.vehicle, "véhicule") + ")"))],
     d.liste.map(function (i) {
@@ -605,7 +626,8 @@
       jourRelatif: jourRelatif, horaire: horaire, aTraiter: aTraiter, textePluie: textePluie,
       classerTerrains: classerTerrains, compterUnites: compterUnites, texteReste: texteReste,
       intrusionsOmises: intrusionsOmises, etatPorte: etatPorte, bilanPortes: bilanPortes, etatRafale: etatRafale,
-      etatRemplissage: etatRemplissage, bilanIntrusions: bilanIntrusions, etatAxe: etatAxe, classerAxes: classerAxes,
+      etatRemplissage: etatRemplissage, bilanIntrusions: bilanIntrusions,
+      texteSurveillance: texteSurveillance, etatAxe: etatAxe, classerAxes: classerAxes,
       retardAxe: retardAxe, etatTrafic: etatTrafic, vigilance: vigilance,
       evenementsAVenir: evenementsAVenir, quandEvenement: quandEvenement, sensAxe: sensAxe, ciel: ciel,
       pluriel: pluriel, urgences: URGENCES, teintes: TEINTES,

@@ -1,0 +1,56 @@
+{
+  "types": [
+    {"data_key": "parking", "label": "Parkings", "activity_label": "Parking {name}"},
+    {"data_key": "sans", "label": "Sans libelle", "activity_label": "{name}"},
+    {"data_key": "porte", "label": "Portes", "activity_label": "Porte {name}"}
+  ],
+  "cas": [
+    {"nom": "meme type, meme lieu, meme heure", "restent": [], "jours": {"2026-06-13": [
+      {"_id": "1", "activity": "Fermeture Parking 1", "place": "Nord", "start": "06:00", "end": "18:00", "phase": "close"},
+      {"_id": "2", "activity": "Ouverture Parking 2", "place": "Nord", "start": "18:00", "end": "23:00", "phase": "open"}]}},
+    {"nom": "sans phase : sens lu dans le texte", "restent": [], "jours": {"2026-06-13": [
+      {"_id": "1", "activity": "Fermeture Parking 1", "place": "Nord", "start": "TBC", "end": "18:00"},
+      {"_id": "2", "activity": "Ouverture Parking 2", "place": "Nord", "start": "18:00", "end": ""}]}},
+    {"nom": "lieu compare sans accents, casse ni espaces", "restent": [], "jours": {"2026-06-13": [
+      {"_id": "1", "activity": "PARKING fermé", "place": " Entrée   Été ", "start": "", "end": "18:00", "phase": "close"},
+      {"_id": "2", "activity": "parking ouvert", "place": "entree ete", "start": "18:00", "end": "", "phase": "open"}]}},
+    {"nom": "sans lieu", "restent": [], "jours": {"2026-06-13": [
+      {"_id": "1", "activity": "Parking 1", "place": null, "start": "", "end": "18:00", "phase": "close"},
+      {"_id": "2", "activity": "Parking 2", "start": "18:00", "end": "", "phase": "open"}]}},
+    {"nom": "fermeture sans fin : son debut", "restent": [], "jours": {"2026-06-13": [
+      {"_id": "1", "activity": "Parking 1", "place": "Nord", "start": "18:00", "end": "TBC", "phase": "close"},
+      {"_id": "2", "activity": "Parking 2", "place": "Nord", "start": "18:00", "end": "", "phase": "open"}]}},
+    {"nom": "plusieurs ouvertures pour une fermeture", "restent": ["Parking 4"], "jours": {"2026-06-13": [
+      {"_id": "1", "activity": "Parking 1", "place": "Nord", "start": "18:00", "end": "", "phase": "open"},
+      {"_id": "2", "activity": "Parking 2", "place": "Nord", "start": "18:00", "end": "", "phase": "open"},
+      {"_id": "3", "activity": "Parking 3", "place": "Nord", "start": "", "end": "18:00", "phase": "close"},
+      {"_id": "4", "activity": "Parking 4", "place": "Nord", "start": "19:00", "end": "", "phase": "open"}]}},
+    {"nom": "autre lieu", "restent": ["Parking 1", "Parking 2"], "jours": {"2026-06-13": [
+      {"_id": "1", "activity": "Parking 1", "place": "Nord", "start": "", "end": "18:00", "phase": "close"},
+      {"_id": "2", "activity": "Parking 2", "place": "Sud", "start": "18:00", "end": "", "phase": "open"}]}},
+    {"nom": "autre heure", "restent": ["Parking 1", "Parking 2"], "jours": {"2026-06-13": [
+      {"_id": "1", "activity": "Parking 1", "place": "Nord", "start": "", "end": "18:00", "phase": "close"},
+      {"_id": "2", "activity": "Parking 2", "place": "Nord", "start": "18:01", "end": "", "phase": "open"}]}},
+    {"nom": "heure comparee telle qu'ecrite", "restent": ["Parking 1", "Parking 2"], "jours": {"2026-06-13": [
+      {"_id": "1", "activity": "Parking 1", "place": "Nord", "start": "", "end": "09:00", "phase": "close"},
+      {"_id": "2", "activity": "Parking 2", "place": "Nord", "start": "9h00", "end": "", "phase": "open"}]}},
+    {"nom": "autre type", "restent": ["Parking 1", "Porte 2"], "jours": {"2026-06-13": [
+      {"_id": "1", "activity": "Parking 1", "place": "Nord", "start": "", "end": "18:00", "phase": "close"},
+      {"_id": "2", "activity": "Porte 2", "place": "Nord", "start": "18:00", "end": "", "phase": "open"}]}},
+    {"nom": "deux types possibles : le premier configure", "restent": [], "jours": {"2026-06-13": [
+      {"_id": "1", "activity": "Porte du Parking 1", "place": "Nord", "start": "", "end": "18:00", "phase": "close"},
+      {"_id": "2", "activity": "Parking 2", "place": "Nord", "start": "18:00", "end": "", "phase": "open"}]}},
+    {"nom": "sans type groupe", "restent": ["Fermeture tribune", "Ouverture tribune"], "jours": {"2026-06-13": [
+      {"_id": "1", "activity": "Fermeture tribune", "place": "Nord", "start": "", "end": "18:00"},
+      {"_id": "2", "activity": "Ouverture tribune", "place": "Nord", "start": "18:00", "end": ""}]}},
+    {"nom": "une bascule n'est ni une ouverture ni une fermeture", "restent": ["Parking 1", "Parking 2"], "jours": {"2026-06-13": [
+      {"_id": "1", "activity": "Parking 1", "place": "Nord", "start": "", "end": "18:00", "phase": "close"},
+      {"_id": "2", "activity": "Parking 2", "place": "Nord", "start": "18:00", "end": "", "phase": "switch_control"}]}},
+    {"nom": "sans identifiant, la vignette reste", "restent": ["Parking 2"], "jours": {"2026-06-13": [
+      {"_id": "1", "activity": "Parking 1", "place": "Nord", "start": "", "end": "18:00", "phase": "close"},
+      {"activity": "Parking 2", "place": "Nord", "start": "18:00", "end": "", "phase": "open"}]}},
+    {"nom": "a cheval sur deux jours : gardees", "restent": ["Parking 1", "Parking 2"], "jours": {
+      "2026-06-13": [{"_id": "1", "activity": "Parking 1", "place": "Nord", "start": "06:00", "end": "23:59", "phase": "close"}],
+      "2026-06-14": [{"_id": "2", "activity": "Parking 2", "place": "Nord", "start": "23:59", "end": "", "phase": "open"}]}}
+  ]
+}

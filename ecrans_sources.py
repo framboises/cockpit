@@ -12,7 +12,9 @@ Une source = un bloc du catalogue (ecrans_perso.BLOCS) :
                          pendant que le resultat est en cache.
     autorise(payload, droits) -> droit de lire, verifie a CHAQUE requete, avant
                          le cache ; `droits` : memo propre a la requete
-    rythme_s          duree du cache et rythme de rafraichissement du client
+    rythme_s          duree du cache et rythme de rafraichissement du client ;
+                      pendant un recalcul, l'ancienne lecture reste servie aux
+                      autres requetes jusqu'a SERVI_MAX_RYTHMES rythmes
     cle(ctx)          part de la cle de cache propre a l'utilisateur (son filtre) ;
                       obligatoire des que le resultat depend de ses droits
 
@@ -56,9 +58,14 @@ logger = logging.getLogger(__name__)
 PARIS = ZoneInfo("Europe/Paris")
 # Age au-dela duquel le mur trafic ne sert plus un releve Waze
 TRAFIC_LIMITE_S = traffic.MONGO_MAX_AGE_SECONDS
-# Attente maximale d'un calcul deja en cours : au-dela « indisponible », pour ne
-# pas immobiliser les fils Waitress derriere une source lente
-ATTENTE_VERROU_S = 10
+# Attente maximale d'une requete, toutes sources confondues, derriere des calculs
+# deja en cours et sans rien a servir : au-dela « indisponible », pour ne pas
+# immobiliser les fils Waitress derriere des sources lentes
+ATTENTE_REQUETE_S = 3
+# Pendant un recalcul, l'ancienne lecture est servie jusqu'a cet age, en rythmes
+# de la source. Le navigateur annonce « Non rafraichi » a 3 rythmes + 15 s
+# (lectureAncienne, ecrans_moteur.js) : au-dela, elle s'afficherait perimee
+SERVI_MAX_RYTHMES = 3
 # Le live-controle appartient a l'edition s'il a ete active moins de ce delai
 # avant la course : large, pour un reglage fait des le montage, mais sous un an,
 # pour ecarter celui de l'edition precedente
@@ -592,6 +599,17 @@ def _intrusion(item, statut):
             "statut": statut}
 
 
+def _surveillance(etat):
+    """Cameras que le mur montre actives (au moins un canal dans son planning),
+    sur celles de sa carte. None = inconnu : sans camera placee, une intrusion
+    prouve qu'une autre surveille, sans dire combien."""
+    cameras = etat["cameras"]
+    if not cameras and (etat["totaux"]["intrusions"] or etat["a_traiter"]
+                        or any(not i.get("test") for i in etat["en_cours"])):
+        return None
+    return {"actives": sum(1 for c in cameras if c["arme"]), "total": len(cameras)}
+
+
 def _lire_intrusions(ctx):
     """Les chiffres du mur, sans ses exercices (« Tester sur le mur TV »)."""
     etat = detection.etat_mur(ctx.db, ctx.maintenant)
@@ -603,6 +621,7 @@ def _lire_intrusions(ctx):
     return _resultat({
         "en_cours": len(en_cours),
         "a_traiter": total,
+        "surveillance": _surveillance(etat),
         "totaux": {cle: etat["totaux"][cle] for cle in (
             "intrusions", "human", "vehicle", "filtrees", "hors_planning")},
         "liste": ([_intrusion(i, "en_cours") for i in en_cours]
@@ -622,19 +641,63 @@ def _heure_vignette(valeur):
     return int(lue[1]), int(lue[2])
 
 
-def _fermeture(item):
-    """getOpenCloseKind de timeline.js : la vignette est-elle une fermeture ?"""
+def _sans_accents(valeur):
+    """norm de timeline.js."""
+    texte = unicodedata.normalize("NFD", str(valeur or "").lower())
+    return "".join(c for c in texte if not unicodedata.combining(c))
+
+
+def _sens(item):
+    """getOpenCloseKind de timeline.js : open, close, switch_control, switch_free,
+    ou None si rien ne le dit."""
     phase = str(item.get("phase") or "").lower()
     if phase in ("open", "close", "switch_control", "switch_free"):
-        return phase == "close"
-    texte = " ".join(str(item.get(c) or "") for c in ("activity", "category", "place")).lower()
-    texte = "".join(c for c in unicodedata.normalize("NFD", texte) if not unicodedata.combining(c))
-    bascule = re.search(r"\bbascule\b", texte)
-    if (bascule and re.search(r"\bcontrolee?\b", texte)) \
-            or re.search(r"\bbascule\b.*\bcontrol|\bretour\b.*\blibre\b|\bbascule\b.*\blibre\b", texte) \
-            or re.search(r"\bouverture\b|ouvre(r|t)?|opening|\bopen\b", texte):
-        return False
-    return bool(re.search(r"\bfermeture\b|ferme(r|t)?|closing|\bclose(d)?\b", texte))
+        return phase
+    texte = _sans_accents(" ".join(str(item.get(c) or "") for c in ("activity", "category", "place")))
+    if re.search(r"\bbascule\b.*\bcontrol", texte) \
+            or (re.search(r"\bcontrolee?\b", texte) and re.search(r"\bbascule\b", texte)):
+        return "switch_control"
+    if re.search(r"\bretour\b.*\blibre\b|\bbascule\b.*\blibre\b", texte):
+        return "switch_free"
+    if re.search(r"\bouverture\b|ouvre(r|t)?|opening|\bopen\b", texte):
+        return "open"
+    if re.search(r"\bfermeture\b|ferme(r|t)?|closing|\bclose(d)?\b", texte):
+        return "close"
+    return None
+
+
+def _types_groupes(db):
+    """[(type, debut de libelle)] dans l'ordre de /api/cluster-config, dont
+    l'accueil tire ses types (loadClusterConfig de timeline.js)."""
+    configs = db["merge_config"].find({"cluster_enabled": True}, {"data_key": 1, "activity_label": 1})
+    types = {c.get("data_key"): _sans_accents(
+        re.split(r"\s*\{[^}]+\}", str(c.get("activity_label") or ""))[0].strip()) for c in configs}
+    return [(ident, debut) for ident, debut in types.items() if debut]
+
+
+def _sans_paires(items, types):
+    """removeRedundantOpenClosePairs de timeline.js (mode « all ») sur un jour :
+    une fermeture et une ouverture du meme type, au meme lieu et a la meme heure
+    s'annulent, l'accueil les masque. Le retrait se fait par _id."""
+    paires = {}
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        sens, activite = _sens(item), _sans_accents(item.get("activity"))
+        type_ = next((ident for ident, debut in types if debut in activite), None)
+        if type_ is None or sens not in ("open", "close"):
+            continue
+        # Comparee telle qu'ecrite : « 9h00 » et « 09:00 » ne s'annulent pas
+        heure = next((h for h in (item.get(c) for c in (
+            ("end", "start") if sens == "close" else ("start", "end")))
+            if HEURE_VIGNETTE.match(str(h or "").strip())), None)
+        if heure is None:
+            continue
+        lieu = " ".join(_sans_accents(item.get("place")).split())
+        paires.setdefault((type_, lieu, heure), {"open": [], "close": []})[sens].append(item.get("_id"))
+    masquees = {str(i) for p in paires.values() if p["open"] and p["close"]
+                for i in p["open"] + p["close"] if i}
+    return [i for i in items if not (isinstance(i, dict) and str(i.get("_id")) in masquees)]
 
 
 def _vignette(jour, item):
@@ -645,7 +708,7 @@ def _vignette(jour, item):
         return None
     debut_lu, fin = _heure_vignette(item.get("start")), _heure_vignette(item.get("end"))
     # Rangee a sa fin : c'est une fermeture, et la fin n'est pas repetee
-    a_la_fin = fin is not None and (debut_lu is None or _fermeture(item))
+    a_la_fin = fin is not None and (debut_lu is None or _sens(item) == "close")
     heure = fin if a_la_fin else debut_lu
     if not heure:
         return None
@@ -679,9 +742,10 @@ def _lire_timeline(ctx):
     jours = _jours_timeline(ctx)
     if not jours:
         return _resultat({"elements": None}, mention=AUCUNE_DONNEE)
+    types = _types_groupes(ctx.db)
     vignettes = sorted(
         (v for jour, items in jours if isinstance(items, list)
-         for v in (_vignette(jour, item) for item in items) if v),
+         for v in (_vignette(jour, item) for item in _sans_paires(items, types)) if v),
         key=lambda v: (v[0], v[1]["titre"]))
 
     def actualiser(maintenant):
@@ -759,7 +823,15 @@ def blocs_autorises(payload):
 # Lecture et cache
 # ---------------------------------------------------------------------------
 
-_cache = {}     # cle -> (echeance monotonic, resultat, instant de lecture)
+@dataclass(frozen=True)
+class _Entree:
+    resultat: dict
+    lu_a: datetime
+    echeance: float     # monotonic : au-dela, a recalculer
+    limite: float       # monotonic : au-dela, plus servie et purgee
+
+
+_cache = {}     # cle -> _Entree
 _verrous = {}   # cle -> [verrou, nombre de fils qui le detiennent ou l'attendent]
 _garde = threading.Lock()
 
@@ -774,31 +846,64 @@ def _purger():
     """Sous _garde. Un verrou detenu ou attendu reste : sinon une autre requete
     en creerait un second et le calcul se ferait deux fois."""
     maintenant = time.monotonic()
-    for cle in [k for k, entree in _cache.items() if entree[0] <= maintenant]:
+    for cle in [k for k, entree in _cache.items() if entree.limite <= maintenant]:
         del _cache[cle]
     for cle in [k for k, v in _verrous.items() if not v[1] and k not in _cache]:
         del _verrous[cle]
 
 
+def _attendre(verrou, ctx):
+    """Prend le verrou dans ce qu'il reste du delai de la requete, commun a
+    toutes ses sources."""
+    reste = ctx.partage.get("attente_restante_s", ATTENTE_REQUETE_S)
+    debut = time.monotonic()
+    pris = verrou.acquire(timeout=reste)
+    ctx.partage["attente_restante_s"] = max(0, reste - (time.monotonic() - debut))
+    return pris
+
+
+def _calculer(source, ctx, cle):
+    """Sous le verrou de la cle. Un echec retire l'ancienne entree : une source
+    en panne ne doit pas paraitre saine aux autres requetes."""
+    debut = time.monotonic()
+    try:
+        resultat = source.lire(ctx)
+    except Exception:
+        with _garde:
+            _cache.pop(cle, None)
+        raise
+    echeance = time.monotonic() + source.rythme_s
+    entree = _Entree(resultat, ctx.maintenant, echeance,
+                     max(echeance, debut + SERVI_MAX_RYTHMES * source.rythme_s))
+    with _garde:
+        _cache[cle] = entree
+    return entree
+
+
 def _en_cache(source, ctx):
-    """(resultat, instant de lecture). Une erreur n'est pas mise en cache ;
-    TimeoutError si le calcul en cours dure plus de ATTENTE_VERROU_S."""
+    """Entree a servir ; le droit a deja ete verifie. Une seule requete recalcule
+    une entree expiree : pendant ce temps les autres recoivent l'ancienne, sans
+    attendre. Une erreur n'est pas mise en cache ; TimeoutError si rien n'est
+    servable et que le calcul en cours depasse le delai de la requete."""
     cle = (source.id, ctx.event, ctx.year, source.cle(ctx) if source.cle else None)
     with _garde:
         _purger()
+        entree = _cache.get(cle)
+        if entree and time.monotonic() < entree.echeance:
+            return entree
         verrou = _verrous.setdefault(cle, [threading.Lock(), 0])
         verrou[1] += 1
     try:
-        if not verrou[0].acquire(timeout=ATTENTE_VERROU_S):
-            raise TimeoutError("calcul de %s toujours en cours" % source.id)
+        if not verrou[0].acquire(blocking=False):
+            if entree:
+                return entree
+            if not _attendre(verrou[0], ctx):
+                raise TimeoutError("calcul de %s toujours en cours" % source.id)
         try:
-            entree = _cache.get(cle)
-            if entree and time.monotonic() < entree[0]:
-                return entree[1], entree[2]
-            resultat = source.lire(ctx)
-            with _garde:
-                _cache[cle] = (time.monotonic() + source.rythme_s, resultat, ctx.maintenant)
-            return resultat, ctx.maintenant
+            entree = _cache.get(cle)      # calculee pendant l'attente ?
+            if entree and time.monotonic() < entree.echeance:
+                return entree
+            return _calculer(source, ctx, cle)
         finally:
             verrou[0].release()
     finally:
@@ -818,7 +923,8 @@ def _une_source(ident, ctx, droits):
     try:
         if not source.autorise(ctx.payload, droits):
             return _erreur("non_autorise", source)
-        resultat, lu_a = _en_cache(source, ctx)
+        entree = _en_cache(source, ctx)
+        resultat = entree.resultat
         if "actualiser" in resultat:
             resultat = {**resultat, **resultat["actualiser"](ctx.maintenant)}
         releve_a = _utc(resultat["releve_a"])
@@ -826,7 +932,7 @@ def _une_source(ident, ctx, droits):
         perime = bool(resultat.get("perime")) or bool(
             releve_a and limite is not None
             and (ctx.maintenant - releve_a).total_seconds() > limite)
-        return {"ok": True, "releve_a": _iso(releve_a), "lu_a": _iso(lu_a), "limite_s": limite,
+        return {"ok": True, "releve_a": _iso(releve_a), "lu_a": _iso(entree.lu_a), "limite_s": limite,
                 "perime": perime, "mention": resultat["mention"], "rythme_s": source.rythme_s,
                 "donnees": resultat["donnees"]}
     except Exception:

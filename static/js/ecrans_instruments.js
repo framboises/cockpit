@@ -159,9 +159,11 @@
     },
 
     intrusions: function (d) {
+      // Une seule ligne : ce qui attend d'abord, sinon ce qui surveille
       return { titre: TITRES.intrusions, valeur: formater(d.en_cours), sous: "en cours",
-        note: "À traiter : " + O.aTraiter(d.a_traiter),
-        etat: O.bilanIntrusions(d.en_cours, d.a_traiter) };
+        note: d.a_traiter === 0 ? O.texteSurveillance(d.surveillance).replace(" sous surveillance", "")
+          : "À traiter : " + O.aTraiter(d.a_traiter),
+        etat: O.bilanIntrusions(d.en_cours, d.a_traiter, d.surveillance) };
     },
 
     timeline: function (d, c) {
