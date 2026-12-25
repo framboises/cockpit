@@ -28,6 +28,7 @@ import logging
 import re
 import threading
 import time
+import unicodedata
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import Callable
@@ -36,6 +37,7 @@ from zoneinfo import ZoneInfo
 import anoloc
 import balises_mur
 import detection
+import event_courant as EC
 import meteo
 import live_frequentation
 import meteo_etat
@@ -464,21 +466,26 @@ def _categories(ctx):
 def _fiche(doc):
     urgence = doc.get("niveau_urgence")
     texte = doc.get("text") or (doc.get("content_category") or {}).get("sous_classification")
-    return {"id": str(doc["_id"]), "ouverte_a": _iso(doc.get("ts")),
+    ts = doc.get("ts")
+    return {"id": str(doc["_id"]), "ouverte_a": _iso(ts) if isinstance(ts, datetime) else None,
             "categorie": doc.get("category"), "urgence": urgence if urgence in URGENCES else None,
             "texte": " ".join(str(texte or "").split())[:TEXTE_MAX],
             "zone": (doc.get("area") or {}).get("desc") or ""}
 
 
 def _lire_fiches(ctx):
-    """Les fiches ouvertes de /api/pcorg/live (meme filtre, meme fenetre)."""
+    """Les fiches ouvertes de /api/pcorg/live (meme filtre, meme fenetre), et en
+    SAISON le nombre des plus anciennes (son older_open)."""
     from app import _pcorg_open_years, _pcorg_ouvertes
     col = ctx.db["pcorg"]
     if not col.find_one({"event": ctx.event, "year": _pcorg_open_years(ctx.event, ctx.year)},
                         {"_id": 1}):
-        return _resultat({"total": None, "urgences": None, "fiches": None}, mention=AUCUNE_DONNEE)
+        return _resultat({"total": None, "urgences": None, "fiches": None,
+                          "plus_anciennes": None}, mention=AUCUNE_DONNEE)
     filtre, depuis = _pcorg_ouvertes(_categories(ctx), ctx.event, ctx.year)
+    plus_anciennes = None
     if depuis:
+        plus_anciennes = col.count_documents({**filtre, "ts": {"$not": {"$gte": depuis}}})
         filtre["ts"] = {"$gte": depuis}
     urgences = dict.fromkeys(URGENCES + ("aucune",), 0)
     for groupe in col.aggregate([{"$match": filtre},
@@ -488,7 +495,8 @@ def _lire_fiches(ctx):
                                  "area.desc": 1, "content_category.sous_classification": 1}
                         ).sort("ts", -1).limit(FICHES_MAX)
     return _resultat({"total": sum(urgences.values()), "urgences": urgences,
-                      "fiches": [_fiche(d) for d in recentes]})
+                      "fiches": [_fiche(d) for d in recentes],
+                      "plus_anciennes": plus_anciennes})
 
 
 # ---------------------------------------------------------------------------
@@ -542,11 +550,31 @@ def _heure_vignette(valeur):
     return int(lue[1]), int(lue[2])
 
 
+def _fermeture(item):
+    """getOpenCloseKind de timeline.js : la vignette est-elle une fermeture ?"""
+    phase = str(item.get("phase") or "").lower()
+    if phase in ("open", "close", "switch_control", "switch_free"):
+        return phase == "close"
+    texte = " ".join(str(item.get(c) or "") for c in ("activity", "category", "place")).lower()
+    texte = "".join(c for c in unicodedata.normalize("NFD", texte) if not unicodedata.combining(c))
+    bascule = re.search(r"\bbascule\b", texte)
+    if (bascule and re.search(r"\bcontrolee?\b", texte)) \
+            or re.search(r"\bbascule\b.*\bcontrol|\bretour\b.*\blibre\b|\bbascule\b.*\blibre\b", texte) \
+            or re.search(r"\bouverture\b|ouvre(r|t)?|opening|\bopen\b", texte):
+        return False
+    return bool(re.search(r"\bfermeture\b|ferme(r|t)?|closing|\bclose(d)?\b", texte))
+
+
 def _vignette(jour, item):
-    """(debut UTC, element), ou None sans heure de debut exploitable."""
+    """(debut UTC, element), ou None sans aucune heure exploitable. L'heure est
+    celle qui range la vignette sur l'accueil (getItemSortMinute) : la fin pour
+    une fermeture, sinon le debut, a defaut la fin."""
     if not isinstance(item, dict):
         return None
-    heure = _heure_vignette(item.get("start"))
+    debut_lu, fin = _heure_vignette(item.get("start")), _heure_vignette(item.get("end"))
+    # Rangee a sa fin : c'est une fermeture, et la fin n'est pas repetee
+    a_la_fin = fin is not None and (debut_lu is None or _fermeture(item))
+    heure = fin if a_la_fin else debut_lu
     if not heure:
         return None
     try:
@@ -555,20 +583,32 @@ def _vignette(jour, item):
     except (TypeError, ValueError):
         return None
     texte = lambda cle: str(item.get(cle) or "").split("/")[0].strip()   # comme l'accueil
-    fin = _heure_vignette(item.get("end"))
-    return debut, {"date": jour, "heure": "%02d:%02d" % heure,
-                   "debut": _iso(debut), "fin": "%02d:%02d" % fin if fin else None,
+    return debut, {"date": jour, "heure": "%02d:%02d" % heure, "debut": _iso(debut),
+                   "fin": "%02d:%02d" % fin if fin and not a_la_fin else None,
+                   "fermeture": a_la_fin,
                    "titre": texte("activity"), "lieu": texte("place"),
                    "categorie": str(item.get("category") or "")}
 
 
+def _jours_timeline(ctx):
+    """Jours des documents de l'edition ; en SAISON (un document par annee),
+    aussi ceux de l'annee suivante, pour la fin decembre."""
+    annees = [ctx.year, ctx.year + 1] if EC.is_saison(ctx.event) else [ctx.year]
+    jours = []
+    for annee in annees:
+        doc = ctx.db["timetable"].find_one({"event": ctx.event, "year": str(annee)}, {"data": 1})
+        data = (doc or {}).get("data")
+        if isinstance(data, dict):
+            jours.extend(data.items())
+    return jours
+
+
 def _lire_timeline(ctx):
-    doc = ctx.db["timetable"].find_one({"event": ctx.event, "year": str(ctx.year)}, {"data": 1})
-    jours = (doc or {}).get("data")
-    if not isinstance(jours, dict) or not jours:
+    jours = _jours_timeline(ctx)
+    if not jours:
         return _resultat({"elements": None}, mention=AUCUNE_DONNEE)
     vignettes = sorted(
-        (v for jour, items in jours.items() if isinstance(items, list)
+        (v for jour, items in jours if isinstance(items, list)
          for v in (_vignette(jour, item) for item in items) if v),
         key=lambda v: (v[0], v[1]["titre"]))
 
@@ -592,7 +632,9 @@ def _groupes_visibles(ctx):
     comme le suivi GPS."""
     config = ctx.db["anoloc_config"].find_one({"_id": "global"}) or {}
     visibles = anoloc._get_user_visible_groups(config)
-    return None if visibles is None else tuple(sorted(visibles))
+    cle = None if visibles is None else tuple(sorted(visibles))
+    ctx.partage["groupes_visibles"] = cle
+    return cle
 
 
 def _lire_balises(ctx):
@@ -602,12 +644,14 @@ def _lire_balises(ctx):
     etat = _balises_etat(None, balises_mur.SUIVI_MAX_GROUPES, event=ctx.event, year=ctx.year)
     if not etat["actif"]:
         return _resultat({"groupes": None}, mention="balises GPS désactivées")
+    # La visibilite est relue par le calcul : rien hors de celle de la cle
+    visibles = ctx.partage["groupes_visibles"]
     groupes = [{
         "nom": g["libelle"], "couleur": g["couleur"], "icone": g["icone"], "total": g["total"],
         "en_ligne": g["en_ligne"], "engagees": g["engagees"], "libres": g["libres"],
         "unites": [{"nom": b["label"], "en_ligne": b["en_ligne"], "activite": b["activite"]}
                    for b in g["balises"]],
-    } for g in etat["groupes"]]
+    } for g in etat["groupes"] if visibles is None or g["id"] in visibles]
     return _resultat({"groupes": groupes},
                      mention=None if groupes else "aucun groupe de balises visible")
 

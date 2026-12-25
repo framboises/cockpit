@@ -990,6 +990,7 @@ def test_fiches_total_urgences_et_dix_plus_recentes(env, c):
     s = _source(c, "fiches")
     assert (s["ok"], s["releve_a"], s["perime"], s["mention"]) == (True, None, False, None)
     d = s["donnees"]
+    assert d["plus_anciennes"] == 0
     assert d["total"] == 13 and d["urgences"] == {"EU": 2, "UA": 1, "UR": 0, "IMP": 0, "aucune": 10}
     assert [f["id"] for f in d["fiches"]] == ["f%02d" % n for n in range(10)]
     ts = env["pcorg"].find_one({"_id": "f00"})["ts"]
@@ -1013,7 +1014,7 @@ def test_fiches_meme_fenetre_que_l_accueil(env, c):
     d = _source(c, "fiches")["donnees"]
     assert sorted(f["id"] for f in d["fiches"]) == sorted(f["id"] for f in live["open"]) \
         == ["pcs", "recente", "veille"]
-    assert d["total"] == 3
+    assert d["total"] == 3 and d["plus_anciennes"] == live["older_open"] == 1
 
 
 def test_fiches_d_une_epreuve_sans_fenetre(env):
@@ -1022,6 +1023,7 @@ def test_fiches_d_une_epreuve_sans_fenetre(env):
     ctx = S.Contexte(env, {"is_super_admin": True}, EPREUVE, 2026, datetime.now(timezone.utc))
     d = S.lire_sources(["fiches"], ctx)["fiches"]["donnees"]
     assert [f["id"] for f in d["fiches"]] == ["vieille"] and d["total"] == 1
+    assert d["plus_anciennes"] is None
 
 
 def test_fiches_chacun_les_siennes_avec_cache_chaud(env):
@@ -1038,12 +1040,36 @@ def test_fiches_chacun_les_siennes_avec_cache_chaud(env):
 def test_fiches_aucune_donnee_et_vrai_zero(env, c):
     s = _source(c, "fiches")
     assert s["ok"] is True and s["mention"] == AUCUNE_DONNEE
-    assert s["donnees"] == {"total": None, "urgences": None, "fiches": None}
+    assert s["donnees"] == {"total": None, "urgences": None, "fiches": None,
+                            "plus_anciennes": None}
     _fiche(env, "close", status_code=10)
     S.vider_cache()
     s = _source(c, "fiches")
     assert s["mention"] is None and s["donnees"] == {
-        "total": 0, "urgences": {"EU": 0, "UA": 0, "UR": 0, "IMP": 0, "aucune": 0}, "fiches": []}
+        "total": 0, "urgences": {"EU": 0, "UA": 0, "UR": 0, "IMP": 0, "aucune": 0}, "fiches": [],
+        "plus_anciennes": 0}
+
+
+def test_fiches_plus_anciennes_selon_les_categories(env):
+    age = 45 * 24 * 60
+    _fiche(env, "secours", age_min=age)
+    for n in range(2):
+        _fiche(env, "tech%d" % n, age_min=age, category="PCO.Technique")
+    _fiche(env, "close", age_min=age, status_code=10)
+    secours = _client(env, allowed_categories=["PCO.Secours"])
+    technique = _client(env, allowed_categories=["PCO.Technique"])
+    for client, attendu in ((secours, 1), (technique, 2), (secours, 1)):
+        d = _source(client, "fiches")["donnees"]
+        assert (d["total"], d["plus_anciennes"]) == (0, attendu)
+
+
+@pytest.mark.parametrize("ts", ["2026-12-25 10:00", 12, None])
+def test_fiches_ts_illisible(env, ts):
+    _fiche(env, "cassee", event=EPREUVE, year=2026)
+    env["pcorg"].update_one({"_id": "cassee"}, {"$set": {"ts": ts}})
+    ctx = S.Contexte(env, {"is_super_admin": True}, EPREUVE, 2026, datetime.now(timezone.utc))
+    s = S.lire_sources(["fiches"], ctx)["fiches"]
+    assert s["ok"] is True and s["donnees"]["fiches"][0]["ouverte_a"] is None
 
 
 # -- Intrusions ------------------------------------------------------------
@@ -1131,16 +1157,65 @@ def test_timeline_huit_prochains(env):
         "2026-06-12": [_v("23:00", "hier")],
         "2026-06-13": [_v("18:00", "soir"), _v("13:59", "passe"), _v("14:00", "en ce moment"),
                        _v("9h30", "matin"), _v("15h30", "porte A / detail", end="17:00"),
-                       _v("", "fermeture", end="23:00"), _v("TBC", "a confirmer"),
+                       _v("", "Fermeture porte B", end="17:00", phase="close"),
+                       _v("TBC", "a confirmer"), _v("TBC", "a confirmer", end="TBC"),
                        _v(None, "vide"), _v("25:00", "impossible")]})
     s = _timeline_lire(env, maintenant)
     assert (s["ok"], s["releve_a"], s["perime"], s["mention"]) == (True, None, False, None)
     elements = s["donnees"]["elements"]
     assert [e["titre"] for e in elements] == [
-        "en ce moment", "porte A", "soir"] + ["demain %d" % n for n in range(5)]
+        "en ce moment", "porte A", "Fermeture porte B", "soir"] + [
+            "demain %d" % n for n in range(4)]
     assert elements[1] == {"date": "2026-06-13", "heure": "15:30", "debut": "2026-06-13T13:30:00Z",
                            "fin": "17:00", "titre": "porte A", "lieu": "Paddock",
-                           "categorie": "Controle"}
+                           "categorie": "Controle", "fermeture": False}
+    assert elements[2] == {"date": "2026-06-13", "heure": "17:00", "debut": "2026-06-13T15:00:00Z",
+                           "fin": None, "titre": "Fermeture porte B", "lieu": "Paddock",
+                           "categorie": "Controle", "fermeture": True}
+
+
+def test_timeline_fermetures_comme_l_accueil(env):
+    """getItemSortMinute : une fermeture se range a son heure de fin, meme avec
+    un debut ; les autres a leur debut, a defaut a leur fin."""
+    _timeline(env, {"2026-06-13": [
+        _v("15:00", "Fermeture phase", end="21:00", phase="close"),
+        _v("15:00", "Fermeture tribune", end="20:00"),
+        _v("16:00", "Ouverture et fermeture guichets", end="19:00"),
+        _v("17:00", "Bascule", end="18:00", phase="switch_control"),
+        _v("TBC", "Sans debut", end="18:30"),
+        _v("22:00", "Fermeture sans fin", phase="close")]})
+    elements = _timeline_lire(env, datetime(2026, 6, 13, 12, 0, tzinfo=timezone.utc))[
+        "donnees"]["elements"]
+    assert [(e["titre"], e["heure"], e["fin"], e["fermeture"]) for e in elements] == [
+        ("Ouverture et fermeture guichets", "16:00", "19:00", False),
+        ("Bascule", "17:00", "18:00", False),
+        ("Sans debut", "18:30", None, True),
+        ("Fermeture tribune", "20:00", None, True),
+        ("Fermeture phase", "21:00", None, True),
+        ("Fermeture sans fin", "22:00", None, False)]
+
+
+@pytest.mark.parametrize("annees", [("2026", "2027"), ("2026",), ("2027",), ()])
+def test_timeline_saison_lit_l_annee_suivante(env, annees):
+    jours = {"2026": {"2026-12-30": [_v("23:00", "decembre")]},
+             "2027": {"2027-01-02": [_v("10:00", "janvier")]}}
+    for annee in annees:
+        _timeline(env, jours[annee], year=annee)
+    s = _timeline_lire(env, datetime(2026, 12, 30, 12, 0, tzinfo=timezone.utc))
+    if not annees:
+        assert (s["mention"], s["donnees"]) == (AUCUNE_DONNEE, {"elements": None})
+        return
+    titres = {"2026": "decembre", "2027": "janvier"}
+    assert s["mention"] is None
+    assert [e["titre"] for e in s["donnees"]["elements"]] == [titres[a] for a in annees]
+
+
+def test_timeline_epreuve_ne_lit_pas_l_annee_suivante(env):
+    _timeline(env, {"2027-06-12": [_v("10:00", "edition suivante")]}, event=EPREUVE, year="2027")
+    ctx = S.Contexte(env, {"is_super_admin": True}, EPREUVE, 2026,
+                     datetime(2026, 12, 30, 12, 0, tzinfo=timezone.utc))
+    s = S.lire_sources(["timeline"], ctx)["timeline"]
+    assert (s["mention"], s["donnees"]) == (AUCUNE_DONNEE, {"elements": None})
 
 
 def test_timeline_annee_en_chaine_et_cache_sans_passe(env):
@@ -1238,6 +1313,14 @@ def test_balises_insensibles_aux_parametres_du_client(env, monkeypatch):
     d = _lire(client, "balises&event=24H%20AUTOS&year=1999&groupes=surete")
     assert [g["nom"] for g in d["sources"]["balises"]["donnees"]["groupes"]] == ["Secours"]
     assert vus == [(d["event"], d["year"])]
+
+
+def test_balises_limitees_aux_groupes_de_la_cle(env, c, monkeypatch):
+    """Visibilite elargie entre la cle et le calcul : rien hors de la cle."""
+    _balises(env)
+    lectures = iter([{"secours"}])
+    monkeypatch.setattr(anoloc, "_get_user_visible_groups", lambda config: next(lectures, None))
+    assert [g["nom"] for g in _source(c, "balises")["donnees"]["groupes"]] == ["Secours"]
 
 
 @pytest.mark.parametrize("config", [None, {"enabled": False, "beacon_groups": []}])
