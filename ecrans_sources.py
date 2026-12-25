@@ -7,7 +7,11 @@ Une source = un bloc du catalogue (ecrans_perso.BLOCS) :
                          "perime": True quand la peremption ne se deduit pas
                          d'un age. releve_a : heure de la mesure (naive = UTC,
                          comme Mongo) ou None ; limite_s : age maximal.
-    autorise(payload) -> droit de lire, verifie a CHAQUE lecture, avant le cache
+                         Facultatif : "actualiser"(maintenant) -> cles a
+                         remplacer a chaque reponse, pour ce qui vieillit
+                         pendant que le resultat est en cache.
+    autorise(payload, droits) -> droit de lire, verifie a CHAQUE requete, avant
+                         le cache ; `droits` : memo propre a la requete
     rythme_s          duree du cache et rythme de rafraichissement du client
     cle(ctx)          part de la cle de cache propre a l'utilisateur (son filtre)
 
@@ -29,14 +33,18 @@ from zoneinfo import ZoneInfo
 import meteo
 import meteo_etat
 import meteo_horaire
+import traffic
 import trafic_etat
 from titan_shared.meteo import seuils
 
 logger = logging.getLogger(__name__)
 
 PARIS = ZoneInfo("Europe/Paris")
-# Releves Waze (collecte toutes les 2 min) : 3 fois le rythme de collecte
-TRAFIC_LIMITE_S = 360
+# Age au-dela duquel le mur trafic ne sert plus un releve Waze
+TRAFIC_LIMITE_S = traffic.MONGO_MAX_AGE_SECONDS
+# Attente maximale d'un calcul deja en cours : au-dela « indisponible », pour ne
+# pas immobiliser les fils Waitress derriere une source lente
+ATTENTE_VERROU_S = 10
 
 
 @dataclass
@@ -70,15 +78,17 @@ def _utc(instant):
 
 
 def _iso(instant):
-    """ISO en UTC explicite (suffixe Z), None inchange. Naif = UTC."""
-    return meteo._iso_utc(instant)
+    """ISO a la seconde en UTC explicite (suffixe Z), None inchange. Naif = UTC."""
+    return meteo._iso_utc(instant.replace(microsecond=0) if instant else None)
 
 
 def _bloc_accueil(bloc):
     """Droit d'un bloc de l'accueil (Configuration > Groupes)."""
-    def autorise(payload):
-        from app import get_user_allowed_blocks
-        autorises = get_user_allowed_blocks(payload)
+    def autorise(payload, droits):
+        if "blocs_accueil" not in droits:
+            from app import get_user_allowed_blocks
+            droits["blocs_accueil"] = get_user_allowed_blocks(payload)
+        autorises = droits["blocs_accueil"]
         return autorises is None or bloc in autorises
     return autorise
 
@@ -99,19 +109,33 @@ def _etat_meteo(ctx):
     return ctx.partage["etat_mur"]
 
 
-def _mention_prevision(actuel):
+def _creneau(ctx):
+    """(creneau brut affiche, sa date ISO), ou (None, None)."""
+    if "creneau" not in ctx.partage:
+        maintenant = _heure_de_paris(ctx)
+        creneau, _ = meteo_etat.creneaux_horizon(ctx.db, maintenant)
+        # Sans _jour : creneau de repli, le dernier du jour
+        jour = (creneau.get("_jour") or maintenant.strftime("%Y-%m-%d")) if creneau else None
+        ctx.partage["creneau"] = creneau, jour
+    return ctx.partage["creneau"]
+
+
+def _mention_prevision(ctx, actuel):
+    """« prévision de 14 h » ; avec le jour quand ce n'est pas aujourd'hui."""
     heure = str((actuel or {}).get("heure") or "").split(":")[0]
-    return "prévision de %d h" % int(heure) if heure.isdigit() else None
+    if not heure.isdigit():
+        return None
+    jour = _creneau(ctx)[1]
+    if jour and jour != _heure_de_paris(ctx).strftime("%Y-%m-%d"):
+        return "prévision du %s/%s à %d h" % (jour[8:10], jour[5:7], int(heure))
+    return "prévision de %d h" % int(heure)
 
 
 def _ciel(ctx):
     """(pictogramme, jour) du creneau affiche : meteo_horaire, comme l'accueil."""
-    maintenant = _heure_de_paris(ctx)
-    creneau, _ = meteo_etat.creneaux_horizon(ctx.db, maintenant)
+    creneau, jour = _creneau(ctx)
     if not creneau:
         return None, None
-    # Sans _jour : creneau de repli, le dernier du jour
-    jour = creneau.get("_jour") or maintenant.strftime("%Y-%m-%d")
     date = datetime.strptime(jour, "%Y-%m-%d").date()
     heure = str(creneau.get("Heure"))[:5]
     for h in meteo_horaire.jours(ctx.db, date, date)[jour]:
@@ -129,8 +153,9 @@ def _lire_meteo(ctx):
         "couleur_jour", "couleur_max", "phenomenes_jour", "phenomenes_max",
         "perime", "retard_collecte")} if bulletin else None
     return _resultat({"temperature_c": actuel.get("temperature_c"), "picto": picto, "jour": jour,
-                      "heure": actuel.get("heure"), "vigilance": vigilance},
-                     mention=_mention_prevision(actuel))
+                      "date": _creneau(ctx)[1], "heure": actuel.get("heure"),
+                      "vigilance": vigilance},
+                     mention=_mention_prevision(ctx, actuel))
 
 
 def _pluie(prevue):
@@ -146,10 +171,20 @@ def _pluie(prevue):
     return sortie
 
 
+def _piaf_frais(run_at, maintenant):
+    """Le run PIAF calcule a `run_at` est-il encore exploitable ?"""
+    return run_at is not None and \
+        (maintenant - _utc(run_at)).total_seconds() <= seuils.PIAF_FRAICHEUR_MAX_MIN * 60
+
+
 def _lire_pluie_vent(ctx):
     etat = _etat_meteo(ctx)
     actuel = etat["actuel"] or {}
+    prevision_horaire = etat["actuel"] is not None
+    run_at = (etat["prochaine_pluie"] or {}).get("run_at")
+    run_at = datetime.fromisoformat(run_at) if run_at else None
     return _resultat({
+        "date": _creneau(ctx)[1],
         "heure": actuel.get("heure"),
         "rafale_kmh": actuel.get("vent_rafale_kmh"),
         "vent_kmh": actuel.get("vent_moyen_kmh"),
@@ -157,19 +192,33 @@ def _lire_pluie_vent(ctx):
         "direction_deg": actuel.get("vent_direction_deg"),
         "prochaine_pluie": _pluie(etat["prochaine_pluie"]),
         "seuils": [seuils.VENT_VIGILANCE_KMH, seuils.VENT_DANGER_KMH, seuils.VENT_CRITIQUE_KMH],
-    }, mention=_mention_prevision(actuel), perime=not etat["fraicheur"]["ok"])
+    }, mention=_mention_prevision(ctx, actuel),
+        # Comme fraicheur.ok du mur, mais juge a chaque reponse
+        actualiser=lambda m: {"perime": not (prevision_horaire and _piaf_frais(run_at, m))})
 
 
 def _lire_radar(ctx):
+    run = ctx.db["meteo_grilles"].find_one({"flux": "piaf"}, {"run_at": 1}, sort=[("run_at", -1)])
+    run_at = (run or {}).get("run_at")
     corps = meteo.radar_images(ctx.db)
     # La derniere observation en base, meme sortie de la fenetre d'animation
     derniere = ctx.db["meteo_grilles"].find_one(
         {"flux": "obs_lame_eau"}, {"valid_at": 1}, sort=[("valid_at", -1)])
-    return _resultat({"images": corps["images"], "bbox": corps["bbox"]},
-                     releve_a=derniere["valid_at"] if derniere else None,
+
+    def actualiser(maintenant):
+        """Retire la prevision d'un run trop vieux et les echeances passees."""
+        frais = _piaf_frais(run_at, maintenant)
+        images = [i for i in corps["images"] if i["flux"] != "prevision" or (
+            frais and datetime.fromisoformat(i["valid_at"].replace("Z", "+00:00")) > maintenant)]
+        mentions = [] if derniere else ["aucune observation radar"]
+        if not any(i["flux"] == "prevision" for i in images):
+            mentions.append("prévision indisponible")
+        return {"donnees": {"images": images, "bbox": corps["bbox"]},
+                "mention": " ; ".join(mentions) or None}
+
+    return _resultat(None, releve_a=derniere["valid_at"] if derniere else None,
                      limite_s=seuils.RADAR_FRAICHEUR_MAX_MIN * 60,
-                     mention=None if derniere else "aucune observation radar",
-                     perime=derniere is None)
+                     perime=derniere is None, actualiser=actualiser)
 
 
 # ---------------------------------------------------------------------------
@@ -226,7 +275,8 @@ MAX_SOURCES = 12
 
 def blocs_autorises(payload):
     """Blocs qui ont une source et que l'utilisateur a le droit de lire."""
-    return {ident for ident, source in SOURCES.items() if source.autorise(payload)}
+    droits = {}
+    return {ident for ident, source in SOURCES.items() if source.autorise(payload, droits)}
 
 
 # ---------------------------------------------------------------------------
@@ -234,7 +284,7 @@ def blocs_autorises(payload):
 # ---------------------------------------------------------------------------
 
 _cache = {}     # cle -> (echeance monotonic, resultat, instant de lecture)
-_verrous = {}   # cle -> verrou : un seul calcul a la fois par cle
+_verrous = {}   # cle -> [verrou, nombre de fils qui le detiennent ou l'attendent]
 _garde = threading.Lock()
 
 
@@ -244,18 +294,40 @@ def vider_cache():
         _verrous.clear()
 
 
+def _purger():
+    """Sous _garde. Un verrou detenu ou attendu reste : sinon une autre requete
+    en creerait un second et le calcul se ferait deux fois."""
+    maintenant = time.monotonic()
+    for cle in [k for k, entree in _cache.items() if entree[0] <= maintenant]:
+        del _cache[cle]
+    for cle in [k for k, v in _verrous.items() if not v[1] and k not in _cache]:
+        del _verrous[cle]
+
+
 def _en_cache(source, ctx):
-    """(resultat, instant de lecture). Une erreur n'est pas mise en cache."""
+    """(resultat, instant de lecture). Une erreur n'est pas mise en cache ;
+    TimeoutError si le calcul en cours dure plus de ATTENTE_VERROU_S."""
     cle = (source.id, ctx.event, ctx.year, source.cle(ctx) if source.cle else None)
     with _garde:
-        verrou = _verrous.setdefault(cle, threading.Lock())
-    with verrou:
-        entree = _cache.get(cle)
-        if entree and time.monotonic() < entree[0]:
-            return entree[1], entree[2]
-        resultat = source.lire(ctx)
-        _cache[cle] = (time.monotonic() + source.rythme_s, resultat, ctx.maintenant)
-        return resultat, ctx.maintenant
+        _purger()
+        verrou = _verrous.setdefault(cle, [threading.Lock(), 0])
+        verrou[1] += 1
+    try:
+        if not verrou[0].acquire(timeout=ATTENTE_VERROU_S):
+            raise TimeoutError("calcul de %s toujours en cours" % source.id)
+        try:
+            entree = _cache.get(cle)
+            if entree and time.monotonic() < entree[0]:
+                return entree[1], entree[2]
+            resultat = source.lire(ctx)
+            with _garde:
+                _cache[cle] = (time.monotonic() + source.rythme_s, resultat, ctx.maintenant)
+            return resultat, ctx.maintenant
+        finally:
+            verrou[0].release()
+    finally:
+        with _garde:
+            verrou[1] -= 1
 
 
 def _erreur(code, source=None):
@@ -263,14 +335,16 @@ def _erreur(code, source=None):
             "mention": None, "rythme_s": source.rythme_s if source else None}
 
 
-def _une_source(ident, ctx):
+def _une_source(ident, ctx, droits):
     source = SOURCES.get(ident)
     if source is None:
         return _erreur("source_inconnue")
     try:
-        if not source.autorise(ctx.payload):
+        if not source.autorise(ctx.payload, droits):
             return _erreur("non_autorise", source)
         resultat, lu_a = _en_cache(source, ctx)
+        if "actualiser" in resultat:
+            resultat = {**resultat, **resultat["actualiser"](ctx.maintenant)}
         releve_a = _utc(resultat["releve_a"])
         limite = resultat["limite_s"]
         perime = bool(resultat.get("perime")) or bool(
@@ -287,4 +361,6 @@ def _une_source(ident, ctx):
 def lire_sources(ids, ctx):
     """{id: reponse} pour les MAX_SOURCES premiers identifiants distincts ; une
     source en panne n'empeche pas les autres."""
-    return {ident: _une_source(ident, ctx) for ident in list(dict.fromkeys(ids))[:MAX_SOURCES]}
+    droits = {}   # relus a chaque requete, une seule fois pour toutes ses sources
+    return {ident: _une_source(ident, ctx, droits)
+            for ident in list(dict.fromkeys(ids))[:MAX_SOURCES]}

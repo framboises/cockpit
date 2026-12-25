@@ -12,6 +12,7 @@ import ecrans_perso as E
 import ecrans_sources as S
 import meteo
 import meteo_etat
+import traffic
 from test_afficheur_tv import _jeton, env  # noqa: F401  (fixture)
 
 TOUTES = ["meteo", "pluie_vent", "radar", "temps_acces", "trafic"]
@@ -103,7 +104,7 @@ def test_source_en_panne_isolee_et_non_mise_en_cache(env, c, monkeypatch):
         appels.append(1)
         raise RuntimeError("panne")
 
-    monkeypatch.setitem(S.SOURCES, "meteo", S.Source("meteo", casse, lambda p: True, 60))
+    monkeypatch.setitem(S.SOURCES, "meteo", S.Source("meteo", casse, lambda p, droits: True, 60))
     for _ in range(2):
         d = _lire(c, "meteo", "trafic")["sources"]
         assert d["meteo"]["ok"] is False and d["meteo"]["erreur"] == "indisponible"
@@ -152,7 +153,7 @@ def test_cache_un_seul_appel_puis_expiration(c, monkeypatch):
         appels.append(1)
         return {"donnees": {"n": len(appels)}, "releve_a": None, "limite_s": None, "mention": None}
 
-    monkeypatch.setitem(S.SOURCES, "meteo", S.Source("meteo", lire, lambda p: True, 60))
+    monkeypatch.setitem(S.SOURCES, "meteo", S.Source("meteo", lire, lambda p, droits: True, 60))
     premier = _lire(c, "meteo")["sources"]["meteo"]
     second = _lire(c, "meteo")["sources"]["meteo"]
     assert len(appels) == 1 and second == premier
@@ -170,7 +171,7 @@ def test_cle_du_cache(env, monkeypatch):
                 "mention": None}
 
     monkeypatch.setitem(S.SOURCES, "meteo", S.Source(
-        "meteo", lire, lambda p: True, 60, cle=lambda ctx: ctx.payload["email"]))
+        "meteo", lire, lambda p, droits: True, 60, cle=lambda ctx: ctx.payload["email"]))
     maintenant = datetime.now(timezone.utc)
     for email, annee in (("a", 2026), ("b", 2026), ("a", 2026), ("a", 2027)):
         ctx = S.Contexte(env, {"email": email}, "SAISON", annee, maintenant)
@@ -186,7 +187,7 @@ def test_un_seul_calcul_pour_des_appels_simultanes(env, monkeypatch):
         time.sleep(0.1)
         return {"donnees": {}, "releve_a": None, "limite_s": None, "mention": None}
 
-    monkeypatch.setitem(S.SOURCES, "meteo", S.Source("meteo", lire, lambda p: True, 60))
+    monkeypatch.setitem(S.SOURCES, "meteo", S.Source("meteo", lire, lambda p, droits: True, 60))
     fils = [threading.Thread(target=S.lire_sources,
                              args=(["meteo"], _ctx(env, datetime.now(timezone.utc))))
             for _ in range(4)]
@@ -195,6 +196,96 @@ def test_un_seul_calcul_pour_des_appels_simultanes(env, monkeypatch):
     for f in fils:
         f.join()
     assert len(appels) == 1
+
+
+def _fixe(donnees=None):
+    return {"donnees": donnees or {}, "releve_a": None, "limite_s": None, "mention": None}
+
+
+def test_purge_des_entrees_expirees(env, monkeypatch):
+    monkeypatch.setitem(S.SOURCES, "meteo", S.Source(
+        "meteo", lambda ctx: _fixe(), lambda p, droits: True, 60, cle=lambda ctx: ctx.payload["email"]))
+
+    def lire(email):
+        ctx = S.Contexte(env, {"email": email}, "SAISON", 2026, datetime.now(timezone.utc))
+        return S.lire_sources(["meteo"], ctx)
+
+    for email in "abc":
+        lire(email)
+    assert len(S._cache) == len(S._verrous) == 3
+    horloge = time.monotonic()
+    monkeypatch.setattr(S.time, "monotonic", lambda: horloge + 61)
+    lire("d")
+    assert [k[-1] for k in S._cache] == ["d"] and [k[-1] for k in S._verrous] == ["d"]
+
+
+def test_purge_garde_le_calcul_en_cours(env, monkeypatch):
+    """La purge d'une autre requete ne retire pas le verrou d'un calcul en cours."""
+    appels, lance, fini = [], threading.Event(), threading.Event()
+
+    def lente(ctx):
+        appels.append(1)
+        lance.set()
+        fini.wait(5)
+        return _fixe()
+
+    monkeypatch.setitem(S.SOURCES, "meteo", S.Source("meteo", lente, lambda p, droits: True, 60))
+    monkeypatch.setitem(S.SOURCES, "trafic", S.Source(
+        "trafic", lambda ctx: _fixe(), lambda p, droits: True, 60))
+    lire = lambda ident: S.lire_sources([ident], _ctx(env, datetime.now(timezone.utc)))
+    fils = [threading.Thread(target=lire, args=("meteo",)) for _ in range(2)]
+    fils[0].start()
+    assert lance.wait(5)
+    lire("trafic")                        # declenche une purge pendant le calcul
+    fils[1].start()
+    time.sleep(0.1)
+    fini.set()
+    for f in fils:
+        f.join()
+    assert len(appels) == 1
+
+
+def test_attente_du_verrou_bornee(env, monkeypatch):
+    lance, fini = threading.Event(), threading.Event()
+
+    def lente(ctx):
+        lance.set()
+        fini.wait(5)
+        return _fixe()
+
+    monkeypatch.setattr(S, "ATTENTE_VERROU_S", 0.05)
+    monkeypatch.setitem(S.SOURCES, "meteo", S.Source("meteo", lente, lambda p, droits: True, 60))
+    lire = lambda: S.lire_sources(["meteo"], _ctx(env, datetime.now(timezone.utc)))["meteo"]
+    premier = threading.Thread(target=lire)
+    premier.start()
+    assert lance.wait(5)
+    debut = time.monotonic()
+    r = lire()
+    assert r["erreur"] == "indisponible" and time.monotonic() - debut < 2
+    fini.set()
+    premier.join()
+    assert lire()["ok"] is True
+
+
+def test_droits_lus_une_fois_par_requete(env, c, monkeypatch):
+    appels = []
+    reel = A.get_user_allowed_blocks
+    monkeypatch.setattr(A, "get_user_allowed_blocks", lambda p: appels.append(1) or reel(p))
+    _lire(c, *TOUTES)
+    assert len(appels) == 1
+    _lire(c, *TOUTES)                     # relus a la requete suivante, cache chaud
+    assert len(appels) == 2
+    c.get("/api/ecrans")
+    assert len(appels) == 3
+
+
+def test_dates_a_la_seconde(env, c):
+    _radar_obs(env, 2)
+    _waze(env)
+    d = _lire(c, "radar", "trafic")["sources"]
+    for s in d.values():
+        for cle in ("releve_a", "lu_a"):
+            assert len(s[cle]) == len("2026-07-15T12:00:00Z"), s[cle]
 
 
 def test_meteo_et_pluie_vent_un_seul_etat_mur(c, monkeypatch):
@@ -258,7 +349,7 @@ def test_meteo_hiver_et_ete(env, jour, maintenant):
     d = S.lire_sources(["meteo", "pluie_vent"], _ctx(env, maintenant))
     m = d["meteo"]
     assert m["donnees"] == {
-        "temperature_c": 14, "picto": "clair", "jour": True, "heure": "14:00",
+        "temperature_c": 14, "picto": "clair", "jour": True, "date": jour, "heure": "14:00",
         "vigilance": {"couleur_jour": "jaune", "couleur_max": "jaune",
                       "phenomenes_jour": ["Orages"], "phenomenes_max": ["Orages"],
                       "perime": False, "retard_collecte": False}}
@@ -266,7 +357,7 @@ def test_meteo_hiver_et_ete(env, jour, maintenant):
     p = d["pluie_vent"]
     utc = lambda n: (maintenant + timedelta(minutes=n)).strftime("%Y-%m-%dT%H:%M:%SZ")
     assert p["donnees"] == {
-        "heure": "14:00", "rafale_kmh": 33, "vent_kmh": 12, "direction": "SO",
+        "date": jour, "heure": "14:00", "rafale_kmh": 33, "vent_kmh": 12, "direction": "SO",
         "direction_deg": 225, "seuils": [40, 60, 80],
         "prochaine_pluie": {"en_cours": False, "attendue": True, "dans_min": 30, "a": utc(30),
                             "fin_dans_min": None, "fin_a": None, "intensite_mmh": 2.0,
@@ -283,10 +374,29 @@ def test_pluie_vent_perime_quand_piaf_en_retard(env):
     assert d["pluie_vent"]["perime"] is True and d["meteo"]["perime"] is False
 
 
+def test_meteo_d_un_autre_jour(env):
+    jour, maintenant = SAISONS[1]                # 15/07 a 14 h 30
+    env["meteo_previsions"].insert_one({"Date": "2026-07-17", "Heures": [_heure(0)]})
+    d = S.lire_sources(["meteo", "pluie_vent"], _ctx(env, maintenant))
+    for s in d.values():
+        assert s["mention"] == "prévision du 17/07 à 0 h"
+        assert (s["donnees"]["date"], s["donnees"]["heure"]) == ("2026-07-17", "00:00")
+
+
+def test_pluie_vent_peremption_recalculee_sur_le_cache(env):
+    jour, maintenant = SAISONS[1]
+    _meteo(env, jour, maintenant)                # run PIAF de 10 min
+    lire = lambda m: S.lire_sources(
+        ["pluie_vent"], _ctx(env, maintenant + timedelta(minutes=m)))["pluie_vent"]
+    assert lire(19)["perime"] is False
+    tard = lire(21)
+    assert tard["perime"] is True and tard["lu_a"] == lire(19)["lu_a"]
+
+
 def test_meteo_sans_donnees(c):
     d = _lire(c, "meteo", "pluie_vent")["sources"]
     assert d["meteo"]["donnees"] == {"temperature_c": None, "picto": None, "jour": None,
-                                     "heure": None, "vigilance": None}
+                                     "date": None, "heure": None, "vigilance": None}
     assert d["meteo"]["mention"] is None
     # Pas de PIAF : inconnu, et non « pas de pluie »
     assert d["pluie_vent"]["donnees"]["prochaine_pluie"] is None
@@ -320,7 +430,47 @@ def test_peremption_recalculee_sur_le_cache(env):
     assert S.lire_sources(["radar"], _ctx(env, maintenant))["radar"]["perime"] is False
     plus_tard = S.lire_sources(["radar"], _ctx(env, maintenant + timedelta(minutes=2)))["radar"]
     assert plus_tard["perime"] is True
-    assert plus_tard["lu_a"] == meteo._iso_utc(maintenant)
+    assert plus_tard["lu_a"] == meteo._iso_utc(maintenant.replace(microsecond=0))
+
+
+def _piaf(db, maintenant, age_min, echeances=(5, 60, 240)):
+    """Run PIAF calcule il y a `age_min` ; echeances comptees depuis le run."""
+    run = maintenant.replace(tzinfo=None, microsecond=0) - timedelta(minutes=age_min)
+    db["meteo_grilles"].insert_many([
+        {"flux": "piaf", "run_at": run, "echeance_min": n, "valid_at": run + timedelta(minutes=n),
+         "png_path": "p%d.png" % n, "max_mmh": 1.0} for n in echeances])
+
+
+def _previsions(reponse):
+    return [i["echeance_min"] for i in reponse["donnees"]["images"] if i["flux"] == "prevision"]
+
+
+@pytest.mark.parametrize("age,attendu,mention", [
+    (29, [60, 240], None),           # +5 min est deja passee
+    (31, [], "prévision indisponible"),
+    (180, [], "prévision indisponible")])
+def test_radar_prevision_selon_l_age_du_run(env, age, attendu, mention):
+    maintenant = datetime.now(timezone.utc)
+    _radar_obs(env, 2)
+    _piaf(env, maintenant, age)
+    r = S.lire_sources(["radar"], _ctx(env, maintenant))["radar"]
+    assert _previsions(r) == attendu and r["mention"] == mention
+    assert r["perime"] is False and r["donnees"]["images"][0]["flux"] == "observation"
+
+
+def test_radar_prevision_retiree_depuis_le_cache(env):
+    maintenant = datetime.now(timezone.utc)
+    _radar_obs(env, 2)
+    _piaf(env, maintenant, 29.5, echeances=(30, 60))
+    lire = lambda s: S.lire_sources(["radar"], _ctx(env, maintenant + timedelta(seconds=s)))["radar"]
+    assert _previsions(lire(0)) == [30, 60]      # +30 : dans 30 s
+    assert _previsions(lire(40)) == []           # le run a passe 30 min
+    assert lire(40)["mention"] == "prévision indisponible"
+
+
+def test_radar_mentions_cumulees(c):
+    r = _lire(c, "radar")["sources"]["radar"]
+    assert r["mention"] == "aucune observation radar ; prévision indisponible"
 
 
 def test_sequence_radar_reponse_identique(env, c, monkeypatch):
@@ -393,7 +543,7 @@ def test_trafic(env, c):
 
 
 @pytest.mark.parametrize("routes_s,alertes_s,perime", [
-    (10, 600, True), (600, 10, True), (10, 300, False)])
+    (10, 600, True), (600, 10, True), (10, 320, True), (320, 10, True), (10, 280, False)])
 def test_trafic_perime_sur_la_plus_ancienne(env, c, routes_s, alertes_s, perime):
     _waze(env, age_routes_s=routes_s, age_alertes_s=alertes_s)
     t = _lire(c, "trafic")["sources"]["trafic"]
@@ -401,7 +551,8 @@ def test_trafic_perime_sur_la_plus_ancienne(env, c, routes_s, alertes_s, perime)
     ecart = datetime.now(timezone.utc) - datetime.fromisoformat(t["releve_a"].replace("Z", "+00:00"))
     assert abs(ecart.total_seconds() - max(routes_s, alertes_s)) < 30
     a = _lire(c, "temps_acces")["sources"]["temps_acces"]
-    assert a["perime"] is (routes_s > 360)
+    assert a["perime"] is (routes_s > 300)
+    assert S.TRAFIC_LIMITE_S is traffic.MONGO_MAX_AGE_SECONDS
 
 
 @pytest.mark.parametrize("absente,sources", [
