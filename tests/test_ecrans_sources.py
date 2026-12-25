@@ -589,6 +589,8 @@ EPREUVE = "24H AUTOS"
 # 14 h a Paris (UTC+2)
 MIDI = datetime(2026, 6, 13, 12, 0, tzinfo=timezone.utc)
 HORS_DIRECT = ({"direct": False}, "pas de contrôle d'accès en cours")
+PORTES_INDISPONIBLES = ({"direct": True, "totaux": None, "alertes": None, "portes": None},
+                        "données des portes indisponibles")
 
 
 def _releve(db, lieu, age_min, current="1200", maintenant=MIDI, **kw):
@@ -660,21 +662,21 @@ def test_portes_sans_donnee_inconnu_et_non_zero(env):
     _parametrage(env)
     s = _acces_lire(env, "portes")["portes"]
     assert s["donnees"] == {"direct": True, "totaux": None, "alertes": None, "portes": None}
-    assert s["mention"] == "aucune donnée de porte"
+    assert s["mention"] == "données des portes indisponibles"
 
 
 def test_portes_archive_jamais_servie_comme_direct(env):
-    """Live-controle au nom de l'epreuve mais active hors de sa fenetre : les
-    portes d'une archive ne passent pas pour du direct."""
+    """Garde passee (montage) mais portes_etat sans direct : l'archive n'est pas
+    servie comme du direct."""
     _acces(env)
     env["data_access"].update_one({"_id": "___GLOBAL___"}, {"$set": {
-        "activation_timestamp": datetime(2025, 6, 1)}})
+        "activation_timestamp": datetime(2026, 5, 14)}})
     _parametrage(env)
     env["hsh_archive_tx_" + lf.archive_tag(EPREUVE, 2026)].insert_one({
         "tranche": datetime(2026, 6, 13, 13, 0, tzinfo=timezone.utc), "checkpoint_id": "cp1",
         "gate_name": "PORTE NORD", "entrees": 10, "sorties": 0})
     s = _acces_lire(env, "portes")["portes"]
-    assert (s["donnees"], s["mention"]) == HORS_DIRECT
+    assert (s["donnees"], s["mention"]) == PORTES_INDISPONIBLES
 
 
 @pytest.mark.parametrize("age,perime", [(2, False), (11, True)])
@@ -802,39 +804,53 @@ def test_meme_nom_edition_precedente(env):
         assert (s["donnees"], s["mention"]) == HORS_DIRECT, ident
 
 
-def test_jamais_active_hors_direct(env):
+def test_activation_absente_garde_sur_le_nom(env):
     _edition(env, None)
-    for ident, s in _acces_lire(env).items():
-        assert s["donnees"] == {"direct": False}, ident
+    d = _acces_lire(env, "presents", "parkings")
+    assert [s["donnees"]["direct"] for s in d.values()] == [True, True]
+
+
+def test_activation_illisible_garde_sur_le_nom(env):
+    """La garde ne masque rien ; presents_etat, lui, ne sait pas calculer
+    depuis cette valeur : « indisponible », pas « hors direct »."""
+    _edition(env, "illisible")
+    d = _acces_lire(env, "presents", "parkings")
+    assert d["parkings"]["donnees"]["direct"] is True
+    assert d["presents"]["erreur"] == "indisponible"
 
 
 @pytest.mark.parametrize("activation", [
-    datetime(2026, 6, 3, 16, 0),      # ouverture de la fenetre : course - 10 j
-    datetime(2026, 6, 12, 8, 0)])
+    datetime(2025, 8, 17, 16, 1),     # juste apres course - 300 j
+    datetime(2026, 5, 14, 8, 0),      # montage, 30 j avant la course
+    datetime(2026, 6, 12, 8, 0),
+    datetime(2026, 6, 16, 16, 0)])    # course + 3 j
 def test_edition_courante_en_direct(env, activation):
     _edition(env, activation)
-    d = _acces_lire(env)
-    assert [s["donnees"]["direct"] for s in d.values()] == [True, True, True]
-    assert d["presents"]["donnees"]["valeur"] == 1200
+    d = _acces_lire(env, "presents", "parkings")
+    assert d["presents"]["donnees"] == {"direct": True, "valeur": 1200, "maximum": None}
     assert d["parkings"]["donnees"]["terrains"][0]["occupe"] == 50
 
 
 @pytest.mark.parametrize("activation", [
-    datetime(2026, 6, 3, 15, 59), datetime(2026, 6, 16, 16, 0)])
-def test_activation_hors_fenetre(env, activation):
+    datetime(2025, 8, 17, 16, 0), datetime(2026, 6, 16, 16, 1)])
+def test_activation_hors_edition(env, activation):
     _edition(env, activation)
     for ident, s in _acces_lire(env).items():
-        assert s["donnees"] == {"direct": False}, ident
+        assert (s["donnees"], s["mention"]) == HORS_DIRECT, ident
 
 
 @pytest.mark.parametrize("evenement", ["SAISON", "SANS DATE"])
 def test_edition_sans_fenetre_garde_sur_le_nom(env, evenement):
-    """SAISON ou epreuve sans date de course : la fenetre ne peut pas etre
-    calculee, le live-controle n'est pas masque."""
+    """Compteurs permanents (SAISON) ou epreuve sans date : le nom seul, meme
+    active l'annee d'avant."""
     _acces(env, evenement=evenement)
+    env["data_access"].update_one({"_id": "___GLOBAL___"}, {"$set": {
+        "activation_timestamp": datetime(2025, 3, 1)}})
     env["parametrages"].insert_one({"event": evenement, "year": "2026", "data": {}})
-    s = _acces_lire(env, "presents", event=evenement)["presents"]
-    assert s["donnees"]["direct"] is True and s["donnees"]["valeur"] == 1200
+    d = _acces_lire(env, event=evenement)
+    assert d["presents"]["donnees"]["valeur"] == 1200
+    assert d["parkings"]["donnees"]["direct"] is True
+    assert (d["portes"]["donnees"], d["portes"]["mention"]) == PORTES_INDISPONIBLES
 
 
 # -- Parkings : valeur illisible, releve par terrain ------------------------

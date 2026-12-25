@@ -27,7 +27,7 @@ import logging
 import threading
 import time
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Callable
 from zoneinfo import ZoneInfo
 
@@ -50,6 +50,10 @@ TRAFIC_LIMITE_S = traffic.MONGO_MAX_AGE_SECONDS
 # Attente maximale d'un calcul deja en cours : au-dela « indisponible », pour ne
 # pas immobiliser les fils Waitress derriere une source lente
 ATTENTE_VERROU_S = 10
+# Le live-controle appartient a l'edition s'il a ete active moins de ce delai
+# avant la course : large, pour un reglage fait des le montage, mais sous un an,
+# pour ecarter celui de l'edition precedente
+ACTIVATION_AVANT_COURSE_MAX = timedelta(days=300)
 # Age maximal du releve d'un compteur (portes, presents, parkings)
 COMPTEUR_LIMITE_S = 600
 # Occupation des terrains (%) : valeurs de capColor dans templates/terrains.html,
@@ -289,15 +293,18 @@ def _lire_trafic(ctx):
 # ---------------------------------------------------------------------------
 
 def _active_pour_l_edition(ctx, global_doc):
-    """Regle de live_frequentation.find_sources : activation dans la fenetre de
-    l'edition (course - 10 j a course + 3 j). Sans course calculable (SAISON,
-    epreuve sans date ni jour public), seul le nom de l'evenement fait foi."""
+    """Activation entre course - ACTIVATION_AVANT_COURSE_MAX et la fin de la
+    fenetre de live_frequentation.find_sources. Sans activation lisible ou sans
+    course calculable (SAISON, epreuve sans date ni jour public : compteurs
+    permanents), seul le nom de l'evenement fait foi."""
+    activation = global_doc.get("activation_timestamp")
+    if not isinstance(activation, datetime):
+        return True
     for nom in live_frequentation.event_names(ctx.db, ctx.event):
         course, _ = live_frequentation.race_moment(ctx.db, nom, ctx.year)
         if course is not None:
-            activation = _utc(global_doc.get("activation_timestamp"))
-            return activation is not None and course - live_frequentation.WINDOW_BEFORE \
-                <= activation < course + live_frequentation.WINDOW_AFTER
+            return course - ACTIVATION_AVANT_COURSE_MAX < _utc(activation) \
+                <= course + live_frequentation.WINDOW_AFTER
     return True
 
 
@@ -357,10 +364,12 @@ def _lire_portes(ctx):
         return _hors_direct()
     etat = portes_etat.etat(ctx.db, ctx.event, ctx.year, vue="tv", maintenant=_heure_de_paris(ctx))
     releve = _releve_principal(ctx, global_doc) or {}
-    if not etat["disponible"]:
+    # portes_etat a sa propre fenetre (course - 10 j) : hors d'elle, pas de
+    # donnees, et surtout pas celles d'une archive
+    if not (etat["disponible"] and etat["direct"]):
         return _resultat_compteur(
             {"direct": True, "totaux": None, "alertes": None, "portes": None},
-            releve.get("timestamp"), mention="aucune donnée de porte")
+            releve.get("timestamp"), mention="données des portes indisponibles")
     return _resultat_compteur(
         {"direct": True, "totaux": etat["totaux"], "alertes": etat["alertes"],
          "portes": [_porte(p) for p in etat["portes"]]}, releve.get("timestamp"))
