@@ -85,7 +85,7 @@
   // ========================================================================
 
   var radar = {
-    couche: null, images: [], index: 0, timer: null, bornes: null, actif: false,
+    couche: null, images: [], index: 0, timer: null, actif: false,
     rafraichissement: null
   };
 
@@ -103,9 +103,6 @@
     return get(API.sequence).then(function (d) {
       etat.sequence = d;
       radar.images = d.images || [];
-      if (d.bbox) {
-        radar.bornes = [[d.bbox.south, d.bbox.west], [d.bbox.north, d.bbox.east]];
-      }
       return d;
     });
   }
@@ -142,17 +139,21 @@
 
   function afficherImage(i) {
     var m = carte();
-    if (!m || !radar.images.length || !radar.bornes) return;
+    if (!m || !radar.images.length) return;
     i = ((i % radar.images.length) + radar.images.length) % radar.images.length;
     radar.index = i;
     var image = radar.images[i];
+    // Chaque image sur SA grille : la zone de collecte a pu changer entre deux
+    var b = image.bbox;
+    var bornes = [[b.south, b.west], [b.north, b.east]];
 
     if (!radar.couche) {
-      radar.couche = L.imageOverlay(image.url, radar.bornes, {
+      radar.couche = L.imageOverlay(image.url, bornes, {
         opacity: 0.72, interactive: false, zIndex: 450
       }).addTo(m);
     } else {
       radar.couche.setUrl(image.url);
+      radar.couche.setBounds(bornes);
     }
     majBarreRadar(image);
     // La couche Vent (meteo_vent.js) suit le meme curseur en mode Pluie + Vent.
@@ -180,18 +181,19 @@
     }
   }
 
-  // Echelle de tools/Meteo/grille.py (PALETTE_MMH) : chaque couleur couvre
-  // [borne precedente, borne[. A modifier EN MEME TEMPS que la palette de
-  // rendu, sinon la legende ment sur les images.
+  // Echelle de tools/Meteo/grille.py (PALETTE_MMH) : la-bas chaque couleur va
+  // JUSQU'A sa borne, ici `de` est la borne BASSE. La premiere couleur de la
+  // palette (sous 0,2 mm/h) n'est jamais dessinee. A modifier EN MEME TEMPS que
+  // la palette de rendu et LEGENDE d'ecrans_radar.js, sinon la legende ment.
   var LEGENDE_RADAR = [
-    { de: 0.2, rgb: "150,210,255" },
-    { de: 1,   rgb: "100,170,255" },
-    { de: 2.5, rgb: "50,120,245" },
-    { de: 5,   rgb: "40,200,120" },
-    { de: 10,  rgb: "245,220,60" },
-    { de: 20,  rgb: "250,150,40" },
-    { de: 40,  rgb: "235,60,50" },
-    { de: 80,  rgb: "170,30,110" }
+    { de: 0.2, rgb: "100,170,255" },
+    { de: 1,   rgb: "50,120,245" },
+    { de: 2.5, rgb: "40,200,120" },
+    { de: 5,   rgb: "245,220,60" },
+    { de: 10,  rgb: "250,150,40" },
+    { de: 20,  rgb: "235,60,50" },
+    { de: 40,  rgb: "170,30,110" },
+    { de: 80,  rgb: "110,20,130" }
   ];
 
   function majBoutonsLecture() {

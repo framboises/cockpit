@@ -813,11 +813,11 @@ def test_sequence_radar_reponse_identique(env, c, monkeypatch):
 
     def obs(h, m):
         return {"flux": "observation", "valid_at": "2026-07-15T%s:00Z" % h,
-                "url": "/static/meteo/radar/o%d.png" % m, "max_mmh": 0.5}
+                "url": "/static/meteo/radar/o%d.png" % m, "max_mmh": 0.5, "bbox": bbox}
 
     def prev(h, m):
         return {"flux": "prevision", "valid_at": "2026-07-15T%s:00Z" % h, "echeance_min": m,
-                "url": "/static/meteo/radar/p%d.png" % m, "max_mmh": 1.0}
+                "url": "/static/meteo/radar/p%d.png" % m, "max_mmh": 1.0, "bbox": bbox}
 
     images = [obs("11:50", 10), obs("11:55", 5), prev("12:05", 5), prev("12:10", 10)]
     client = A.app.test_client()
@@ -829,10 +829,14 @@ def test_sequence_radar_reponse_identique(env, c, monkeypatch):
         assert rep.get_data() == (json.dumps(
             {"images": attendu, "bbox": bbox, "n": len(attendu)},
             sort_keys=True, separators=(",", ":")) + "\n").encode()
-    # Son emprise reste celle de la premiere grille en base
-    env["meteo_grilles"].insert_one({"flux": "obs_lame_eau", "valid_at": base, "png_path": "o0.png",
-                                     "max_mmh": 0.5, "bbox": ANCIENNE, "fetched_at": base})
-    assert client.get("/api/meteo/radar/sequence").get_json()["bbox"] == bbox
+    # Zone de collecte changee : chaque image garde l'emprise de sa grille, et
+    # une grille sans emprise n'est pas servie
+    env["meteo_grilles"].insert_many([
+        {"flux": "obs_lame_eau", "valid_at": base, "png_path": "o0.png", "max_mmh": 0.5, "bbox": ANCIENNE},
+        {"flux": "obs_lame_eau", "valid_at": base, "png_path": "sans.png", "max_mmh": 0.5}])
+    rendu = client.get("/api/meteo/radar/sequence").get_json()
+    assert [i["bbox"] for i in rendu["images"]] == [bbox, bbox, ANCIENNE, bbox, bbox]
+    assert rendu["bbox"] == bbox and rendu["n"] == 5
 
 
 # ---------------------------------------------------------------------------
@@ -846,11 +850,17 @@ def test_temps_acces_pire_en_premier(env, c):
     assert t["perime"] is False and t["releve_a"].endswith("Z")
     assert t["donnees"] == {"terrains": [
         {"terrain": "Nord", "direction": "in", "currentTime": 1500, "historicTime": 300,
-         "deltaSeconds": 1200, "severity": 4},
+         "deltaSeconds": 1200, "partiel": False, "severity": 4},
         {"terrain": "Sud", "direction": "out", "currentTime": 400, "historicTime": 200,
-         "deltaSeconds": 200, "severity": 2},
+         "deltaSeconds": 200, "partiel": False, "severity": 2},
         {"terrain": "Ouest", "direction": "in", "currentTime": 700, "historicTime": 600,
-         "deltaSeconds": 100, "severity": 0}]}
+         "deltaSeconds": 100, "partiel": False, "severity": 0}]}
+
+
+def test_temps_acces_troncon_sans_mesure(env, c):
+    _waze(env, routes=[_route("#I# Ouest", 700, 600), _route("#I2# Ouest", 0, 900)])
+    t = _lire(c, "temps_acces")["sources"]["temps_acces"]["donnees"]["terrains"][0]
+    assert (t["currentTime"], t["historicTime"], t["partiel"]) == (700, 600, True)
 
 
 def test_trafic(env, c):
@@ -982,12 +992,23 @@ def test_portes_sans_donnee_inconnu_et_non_zero(env):
     assert s["mention"] == "données des portes indisponibles"
 
 
-def test_portes_archive_jamais_servie_comme_direct(env):
-    """Garde passee (montage) mais portes_etat sans direct : l'archive n'est pas
-    servie comme du direct."""
+def test_portes_en_direct_active_au_montage(env):
+    """Controle d'acces active 30 j avant la course, jamais reactive."""
     _acces(env)
     env["data_access"].update_one({"_id": "___GLOBAL___"}, {"$set": {
         "activation_timestamp": datetime(2026, 5, 14)}})
+    _parametrage(env)
+    _passages(env, datetime(2026, 6, 13, 13, 55))
+    s = _acces_lire(env, "portes")["portes"]
+    assert [p["porte"] for p in s["donnees"]["portes"]] == ["PORTE NORD"]
+
+
+def test_portes_archive_jamais_servie_comme_direct(env):
+    """Garde passee (activation absente) mais portes_etat sans direct : l'archive
+    n'est pas servie comme du direct."""
+    _acces(env)
+    env["data_access"].update_one({"_id": "___GLOBAL___"}, {"$set": {
+        "activation_timestamp": None}})
     _parametrage(env)
     env["hsh_archive_tx_" + lf.archive_tag(EPREUVE, 2026)].insert_one({
         "tranche": datetime(2026, 6, 13, 13, 0, tzinfo=timezone.utc), "checkpoint_id": "cp1",
@@ -1488,12 +1509,14 @@ def test_intrusions_surveillance_suit_le_planning_et_le_forcage(env):
 
 
 def test_intrusions_surveillance_inconnue_hors_de_la_carte(env):
-    """Le mur ne rend que les cameras placees sur sa carte : une intrusion sans
-    aucune d'elles prouve qu'une autre surveille, combien reste inconnu."""
+    """Une camera active non placee sur la carte du mur compte quand meme ; une
+    intrusion sans aucune camera connue prouve qu'une autre surveille."""
     _camera(env, "SANS POSITION", carte=False)
-    assert _surveillance(env) == {"actives": 0, "total": 0}
+    _camera(env, "EN PAUSE", {"mode": "off"})
+    assert _surveillance(env) == {"actives": 1, "total": 2}
     S.vider_cache()
-    _intrusion(env, "SANS POSITION", 40, MIDI.replace(tzinfo=None))
+    env["cockpit_cameras"].delete_many({})
+    _intrusion(env, "SUPPRIMEE", 40, MIDI.replace(tzinfo=None))
     assert _surveillance(env) is None
 
 

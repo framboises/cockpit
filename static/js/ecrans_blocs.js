@@ -194,7 +194,10 @@
   // La severite vaut 0 sans temps habituel ; un trajet de 0 s est un temps absent
   function etatAxe(t) {
     if (!(t.currentTime > 0)) return ["neutre", "Temps inconnu"];
-    return connu(t.deltaSeconds) && AXES[t.severity] || ["neutre", "Sans référence"];
+    var etat = connu(t.deltaSeconds) && AXES[t.severity] || ["neutre", "Sans référence"];
+    // Un troncon sans mesure peut cacher un bouchon : jamais vert. Un ralentissement
+    // mesure ailleurs reste vrai
+    return t.partiel && etat[0] === "ok" ? ["neutre", "Mesure partielle"] : etat;
   }
 
   // Pire d'abord (ordre recu), les axes sans etat a la fin
@@ -494,7 +497,7 @@
     }
     function minutes(s) { return Math.round(s / 60); }
     function trajet(t) {
-      return t.currentTime > 0 ? phrase(valeur(duree(minutes(t.currentTime))), " de trajet") : "trajet inconnu";
+      return t.currentTime > 0 ? phrase(valeur(duree(minutes(t.currentTime))), t.partiel ? " sur les tronçons mesurés" : " de trajet") : "trajet inconnu";
     }
     var axes = classerAxes(d.terrains);
     var pire = axes[0];

@@ -55,6 +55,22 @@ class TestAgregerTerrains:
         assert out[0]["currentTime"] == 180
         assert out[0]["historicTime"] == 150
 
+    def test_troncon_sans_mesure_ne_compte_pas_pour_zero(self):
+        # 300 s mesurees pour 100 habituelles : bouchon, et non 300 / 400
+        out = trafic_etat.agreger_terrains([
+            {"name": "#I# Ouest", "time": 300, "historicTime": 100},
+            {"name": "#I2# Ouest", "time": 0, "historicTime": 300},
+            {"name": "#I3# Ouest", "historicTime": 300},
+        ])[0]
+        assert (out["currentTime"], out["historicTime"], out["ratio"]) == (300, 100, 3.0)
+        assert (out["status"], out["severity"]) == ("bouchon", 4)
+        assert (out["routesCount"], out["routesSansMesure"]) == (3, 2)
+
+    def test_aucun_troncon_mesure_est_inconnu(self):
+        out = trafic_etat.agreger_terrains([{"name": "#I# Ouest", "time": 0, "historicTime": 100}])[0]
+        assert (out["status"], out["severity"], out["ratio"], out["deltaSeconds"]) == \
+            ("inconnu", 0, None, None)
+
     def test_ignore_les_itineraires_non_balises(self):
         routes = [{"name": "Fresne -> Leroy Merlin", "time": 173,
                    "historicTime": 162}]

@@ -56,4 +56,4 @@ Le code est dans `alfred_vent.py`. Les calculs sont ceux de `meteo_vent.py`.
 ## Pièges
 
 - **Mesure de station absente** tant que l'API « Données d'observation » n'est pas souscrite (HTTP 403). La carte affiche « Mesure de station indisponible », Alfred le dit.
-- **Pas de grille du vent dans `meteo_grilles`.** `sequence_radar` y prend la bbox d'un document quelconque, et une autre emprise décalerait le radar.
+- **Pas de grille du vent dans `meteo_grilles`.** `radar_images` y lit les images du radar, chacune posée sur l'emprise (`bbox`) de sa propre grille.

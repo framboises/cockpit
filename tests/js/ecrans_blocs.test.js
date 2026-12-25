@@ -100,6 +100,11 @@ test("etatAxe : sans reference ou sans temps, aucun etat", () => {
   assert.deepEqual(O.etatAxe(axe({ severity: null })), ["neutre", "Sans référence"]);
 });
 
+test("etatAxe : troncon sans mesure, jamais vert, un ralentissement reste", () => {
+  assert.deepEqual(O.etatAxe(axe({ partiel: true })), ["neutre", "Mesure partielle"]);
+  assert.deepEqual(O.etatAxe(axe({ partiel: true, severity: 4 })), ["critique", "Bouchon"]);
+});
+
 test("classerAxes : un axe sans etat ne passe pas en tete", () => {
   const sans = axe({ terrain: "Sans", deltaSeconds: null });
   assert.deepEqual(O.classerAxes([sans, axe()]).map((t) => t.terrain), ["Nord", "Sans"]);

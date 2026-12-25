@@ -41,6 +41,7 @@ from zoneinfo import ZoneInfo
 import anoloc
 import balises_mur
 import detection
+import detection_arming
 import event_courant as EC
 import meteo
 import live_frequentation
@@ -66,10 +67,6 @@ ATTENTE_REQUETE_S = 3
 # de la source. Le navigateur annonce « Non rafraichi » a 3 rythmes + 15 s
 # (lectureAncienne, ecrans_moteur.js) : au-dela, elle s'afficherait perimee
 SERVI_MAX_RYTHMES = 3
-# Le live-controle appartient a l'edition s'il a ete active moins de ce delai
-# avant la course : large, pour un reglage fait des le montage, mais sous un an,
-# pour ecarter celui de l'edition precedente
-ACTIVATION_AVANT_COURSE_MAX = timedelta(days=300)
 # Age maximal du releve d'un compteur (portes, presents, parkings)
 COMPTEUR_LIMITE_S = 600
 # Occupation des terrains (%) : valeurs de capColor dans templates/terrains.html,
@@ -344,6 +341,7 @@ def _lire_temps_acces(ctx):
     terrains = trafic_etat.agreger_terrains(trafic_etat.lire_routes(ctx.db))
     sortie = [{**{cle: t[cle] for cle in ("terrain", "direction", "currentTime", "historicTime",
                                           "deltaSeconds")},
+               "partiel": t["routesSansMesure"] > 0,
                "severity": trafic_etat.severite_axe(t)} for t in terrains]
     sortie.sort(key=lambda t: (t["severity"], t["deltaSeconds"] or 0), reverse=True)
     return _resultat({"terrains": sortie}, releve_a=releve_a, limite_s=TRAFIC_LIMITE_S)
@@ -385,8 +383,7 @@ def _lire_trafic(ctx):
 # ---------------------------------------------------------------------------
 
 def _active_pour_l_edition(ctx, global_doc):
-    """Activation entre course - ACTIVATION_AVANT_COURSE_MAX et la fin de la
-    fenetre de live_frequentation.find_sources. Sans activation lisible ou sans
+    """Regle de live_frequentation.find_sources. Sans activation lisible ou sans
     course calculable (SAISON, epreuve sans date ni jour public : compteurs
     permanents), seul le nom de l'evenement fait foi."""
     activation = global_doc.get("activation_timestamp")
@@ -395,8 +392,7 @@ def _active_pour_l_edition(ctx, global_doc):
     for nom in live_frequentation.event_names(ctx.db, ctx.event):
         course, _ = live_frequentation.race_moment(ctx.db, nom, ctx.year)
         if course is not None:
-            return course - ACTIVATION_AVANT_COURSE_MAX < _utc(activation) \
-                <= course + live_frequentation.WINDOW_AFTER
+            return live_frequentation.activation_de_l_edition(_utc(activation), course)
     return True
 
 
@@ -456,7 +452,7 @@ def _lire_portes(ctx):
         return _hors_direct()
     etat = portes_etat.etat(ctx.db, ctx.event, ctx.year, vue="tv", maintenant=_heure_de_paris(ctx))
     releve = _releve_principal(ctx, global_doc) or {}
-    # portes_etat a sa propre fenetre (course - 10 j) : hors d'elle, pas de
+    # portes_etat ne lit que sa fenetre (course - 10 j) : hors d'elle, pas de
     # donnees, et surtout pas celles d'une archive
     if not (etat["disponible"] and etat["direct"]):
         return _resultat_compteur(
@@ -599,15 +595,25 @@ def _intrusion(item, statut):
             "statut": statut}
 
 
-def _surveillance(etat):
-    """Cameras que le mur montre actives (au moins un canal dans son planning),
-    sur celles de sa carte. None = inconnu : sans camera placee, une intrusion
-    prouve qu'une autre surveille, sans dire combien."""
-    cameras = etat["cameras"]
+def _surveillance(ctx, etat):
+    """Cameras de detection actives (au moins un canal dans son planning, regle
+    de detection.etat_mur) sur leur total, PLACEES SUR LA CARTE OU NON : le mur
+    n'en montre que les placees. None = inconnu : une intrusion sans aucune
+    camera connue prouve qu'une autre surveille, sans dire laquelle."""
+    groupes = list(ctx.db["detection_groups"].find())
+    actifs = {str(g["_id"]) for g in groupes
+              if detection_arming.group_state(g, ctx.maintenant, ctx.db)[0]}
+    cameras = {}
+    for canal in detection._detection_channels(ctx.db):
+        if "alerte" not in canal["modes"]:
+            continue
+        siens = detection_arming.channel_groups(groupes, canal["camera_id"], canal["channel"])
+        arme = canal["enabled"] and (not siens or any(str(g["_id"]) in actifs for g in siens))
+        cameras[canal["camera_id"]] = cameras.get(canal["camera_id"], False) or bool(arme)
     if not cameras and (etat["totaux"]["intrusions"] or etat["a_traiter"]
                         or any(not i.get("test") for i in etat["en_cours"])):
         return None
-    return {"actives": sum(1 for c in cameras if c["arme"]), "total": len(cameras)}
+    return {"actives": sum(cameras.values()), "total": len(cameras)}
 
 
 def _lire_intrusions(ctx):
@@ -621,7 +627,7 @@ def _lire_intrusions(ctx):
     return _resultat({
         "en_cours": len(en_cours),
         "a_traiter": total,
-        "surveillance": _surveillance(etat),
+        "surveillance": _surveillance(ctx, etat),
         "totaux": {cle: etat["totaux"][cle] for cle in (
             "intrusions", "human", "vehicle", "filtrees", "hors_planning")},
         "liste": ([_intrusion(i, "en_cours") for i in en_cours]

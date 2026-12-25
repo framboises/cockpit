@@ -538,9 +538,7 @@
 .ecran-petit .ecran-edition { display: none; }
 .ecran-position { flex: none; color: var(--texte-3); }
 .ecran-petit .ecran-horloge { font-size: 1.1em; }
-.ecran-petit .ecran-plein { position: relative; z-index: 1; width: 3.5em; height: 100%; }
-/* Prise plus haute que la barre, sans rien prendre aux instruments */
-.ecran-petit .ecran-plein::after { content: ""; position: absolute; inset: 0 0 auto; height: max(100%, 40px); }
+.ecran-petit .ecran-plein { position: relative; z-index: 1; width: max(3.5em, 64px); height: 100%; }
 
 .eci { gap: 0; padding: 5px 6px; font-size: 16px; border-radius: 8px; }
 /* Alerte : le cadre aussi, visible du coin de l'oeil ; la lampe la double d'une forme */

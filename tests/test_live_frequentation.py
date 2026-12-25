@@ -165,6 +165,39 @@ def test_replay_matches_dashboard_formula():
     assert raw["phantom_days"] == ["2026-09-22"]
 
 
+def _direct(activation):
+    """L'edition encore en direct, compteurs dans data_access."""
+    g = {"_id": "___GLOBAL___", "evenement": "TEST EV", "activation_timestamp": activation}
+    return _db(global_doc=g, extra={"hsh_transactions_agg": [
+        dict(_tx(datetime(2026, 9, 26, 14, 0), "c1", "PORTE A", e=1), evenement="TEST EV")]})
+
+
+@pytest.mark.parametrize("activation,direct", [
+    (datetime(2026, 8, 20), True),        # montage, bien avant course - 10 j
+    (datetime(2026, 9, 21), True),
+    (datetime(2025, 9, 18), False),       # edition precedente
+    (datetime(2026, 10, 5), False)])      # apres l'edition
+def test_direct_selon_l_activation(activation, direct):
+    src = lf.find_sources(_direct(activation), "TEST EV", 2026)
+    assert src["direct"] is direct
+    # Les donnees restent celles de la fenetre de l'edition
+    assert src["window"][0] == datetime(2026, 9, 16, 13, 0)
+
+
+def test_remise_a_zero_entre_activation_et_fenetre():
+    """Active le 20/08, compteur remis a zero le 01/09 : les vehicules d'avant ne
+    sont plus dans le compteur, ils ne se retranchent pas."""
+    g = {"_id": "___GLOBAL___", "evenement": "TEST EV", "activation_timestamp": datetime(2026, 8, 20)}
+    db = _db(global_doc=g, extra={
+        "hsh_archive_compteurs_" + TAG: [
+            _cpt(datetime(2026, 8, 25, 8, 0), 500, 5000), _cpt(datetime(2026, 9, 1, 8, 0), 1, 1),
+            _cpt(datetime(2026, 9, 1, 8, 3), 2, 2), _cpt(datetime(2026, 9, 26, 12, 5), 950, 1100)],
+        "hsh_archive_tx_" + TAG: [
+            _tx(datetime(2026, 8, 25, 12, 0), "c1", "PORTE A", ve=300),
+            _tx(datetime(2026, 9, 26, 14, 0), "c1", "PORTE A", e=100, ve=20)]})
+    assert lf.load_live_edition(db, "TEST EV", 2026)["days_raw"]["2026-09-26"]["peak"] == 930
+
+
 def test_tranche_utc_trap_excludes_future_tranche():
     """Releve de 12:02 UTC = 14:02 Paris : la tranche 14:05 (etiquetee UTC mais
     en heure de Paris) n'est PAS encore comptee. Comparer en UTC brut

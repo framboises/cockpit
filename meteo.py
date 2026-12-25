@@ -425,6 +425,10 @@ def radar_images(db, minutes=60, champs=()):
     collecte, une fois, pour que les deux flux partagent la meme grille.
     Partage avec les ecrans personnalises (ecrans_sources.py), qui ajoutent a
     chaque image les `champs` du document dont ils ont besoin.
+
+    Chaque image porte l'emprise de SA grille : la zone de collecte est
+    reglable, et une image posee sur l'emprise d'une autre montrerait la pluie
+    au mauvais endroit. Sans emprise, une image ne peut pas etre posee : ecartee.
     """
     def plus(document):
         return {champ: document.get(champ) for champ in champs}
@@ -435,7 +439,10 @@ def radar_images(db, minutes=60, champs=()):
     for document in db["meteo_grilles"].find(
             {"flux": "obs_lame_eau", "valid_at": {"$gte": depuis}},
             {"valeurs": 0}).sort("valid_at", 1):
+        if not document.get("bbox"):
+            continue
         images.append({
+            "bbox": document["bbox"],
             "flux": "observation",
             "valid_at": _iso_utc(document["valid_at"]),
             "url": f"/static/meteo/radar/{document['png_path']}",
@@ -448,7 +455,10 @@ def radar_images(db, minutes=60, champs=()):
         for document in db["meteo_grilles"].find(
                 {"flux": "piaf", "run_at": dernier_run["run_at"]},
                 {"valeurs": 0}).sort("echeance_min", 1):
+            if not document.get("bbox"):
+                continue
             images.append({
+                "bbox": document["bbox"],
                 "flux": "prevision",
                 "valid_at": _iso_utc(document["valid_at"]),
                 "echeance_min": document.get("echeance_min"),
@@ -457,13 +467,7 @@ def radar_images(db, minutes=60, champs=()):
                 **plus(document),
             })
 
-    bornes = None
-    if images:
-        reference = db["meteo_grilles"].find_one({}, {"bbox": 1})
-        if reference:
-            bornes = reference.get("bbox")
-
-    return {"images": images, "bbox": bornes, "n": len(images)}
+    return {"images": images, "bbox": images[-1]["bbox"] if images else None, "n": len(images)}
 
 
 # ---------------------------------------------------------------------------
