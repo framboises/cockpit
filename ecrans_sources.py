@@ -194,7 +194,8 @@ def _lire_meteo(ctx):
     return _resultat({"temperature_c": actuel.get("temperature_c"), "picto": picto, "jour": jour,
                       "date": _creneau(ctx)[1], "heure": actuel.get("heure"),
                       "vigilance": vigilance},
-                     mention=_mention_prevision(ctx, actuel))
+                     mention=_mention_prevision(ctx, actuel) if etat["actuel"]
+                     else "prévision indisponible")
 
 
 def _pluie(prevue):
@@ -733,8 +734,8 @@ def _en_cache(source, ctx):
 
 
 def _erreur(code, source=None):
-    return {"ok": False, "erreur": code, "releve_a": None, "lu_a": None, "perime": False,
-            "mention": None, "rythme_s": source.rythme_s if source else None}
+    return {"ok": False, "erreur": code, "releve_a": None, "lu_a": None, "limite_s": None,
+            "perime": False, "mention": None, "rythme_s": source.rythme_s if source else None}
 
 
 def _une_source(ident, ctx, droits):
@@ -752,8 +753,8 @@ def _une_source(ident, ctx, droits):
         perime = bool(resultat.get("perime")) or bool(
             releve_a and limite is not None
             and (ctx.maintenant - releve_a).total_seconds() > limite)
-        return {"ok": True, "releve_a": _iso(releve_a), "lu_a": _iso(lu_a), "perime": perime,
-                "mention": resultat["mention"], "rythme_s": source.rythme_s,
+        return {"ok": True, "releve_a": _iso(releve_a), "lu_a": _iso(lu_a), "limite_s": limite,
+                "perime": perime, "mention": resultat["mention"], "rythme_s": source.rythme_s,
                 "donnees": resultat["donnees"]}
     except Exception:
         logger.exception("ecrans : source %s indisponible", ident)

@@ -120,9 +120,13 @@ def test_forme_de_la_reponse(env):
     assert (d["event"], type(d["year"])) == ("SAISON", int) and d["maintenant"].endswith("Z")
     assert list(sorted(d["sources"])) == sorted(TOUTES)
     for ident, s in d["sources"].items():
-        assert set(s) == {"ok", "releve_a", "lu_a", "perime", "mention", "rythme_s", "donnees"}, ident
+        assert set(s) == {"ok", "releve_a", "lu_a", "limite_s", "perime", "mention", "rythme_s",
+                          "donnees"}, ident
         assert s["ok"] is True, ident
         assert s["lu_a"].endswith("Z") and s["rythme_s"] == S.SOURCES[ident].rythme_s
+    # Le navigateur juge l'age de la mesure avec la limite du serveur
+    assert {i: s["limite_s"] for i, s in d["sources"].items() if s["limite_s"] is not None} == {
+        "radar": 1200, "temps_acces": 300, "trafic": 300}
 
 
 def test_source_en_panne_isolee_et_non_mise_en_cache(env, c, monkeypatch):
@@ -432,7 +436,7 @@ def test_meteo_sans_donnees(c):
     d = _lire(c, "meteo", "pluie_vent")["sources"]
     assert d["meteo"]["donnees"] == {"temperature_c": None, "picto": None, "jour": None,
                                      "date": None, "heure": None, "vigilance": None}
-    assert d["meteo"]["mention"] is None
+    assert d["meteo"]["mention"] == "prévision indisponible"
     # Pas de PIAF : inconnu, et non « pas de pluie »
     assert d["pluie_vent"]["donnees"]["prochaine_pluie"] is None
     assert d["pluie_vent"]["perime"] is True

@@ -2,6 +2,8 @@
 
   GET    /mes-ecrans       page de gestion (static/js/mes_ecrans.js), hors de
                            PAGE_REGISTRY : ouverte a tout compte humain
+  GET    /mes-ecrans/<id>  affichage d'un ecran (static/js/ecrans_moteur.js),
+                           404 s'il n'est pas a l'utilisateur
   GET    /api/ecrans       ecrans de l'utilisateur, version et catalogue autorise
                            (liste ordonnee des blocs autorises ayant une source)
   GET    /api/ecrans/donnees?sources=a,b
@@ -237,6 +239,13 @@ def _version_a_jour(data, version):
 def page_mes_ecrans(_user_id):
     return render_template("mes_ecrans.html", user=request.user_payload,
                            max_ecrans=MAX_ECRANS, nom_max=NOM_MAX, grilles_petit=GRILLES["petit"])
+
+
+@ecrans_bp.route("/mes-ecrans/<ident>", methods=["GET"])
+@_proprietaire
+def page_ecran(user_id, ident):
+    ecran = next((e for e in _charger(user_id)[1] if e["id"] == ident), None)
+    return render_template("ecran_perso.html", ecran=ecran, blocs=BLOCS), 200 if ecran else 404
 
 
 @ecrans_bp.route("/api/ecrans", methods=["GET"])

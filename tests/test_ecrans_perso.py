@@ -307,3 +307,41 @@ def test_page_refusee_a_un_afficheur(env):
 def test_page_sans_jeton_renvoyee_au_portail(env):
     rep = A.app.test_client().get("/mes-ecrans", headers={"Accept": "text/html"})
     assert rep.status_code == 302 and "mes-ecrans" in rep.location
+
+
+# ---------------------------------------------------------------------------
+# Affichage d'un ecran : /mes-ecrans/<id>
+# ---------------------------------------------------------------------------
+
+def _page(c, ident):
+    rep = c.get("/mes-ecrans/" + ident)
+    return rep.status_code, rep.get_data(as_text=True)
+
+
+@pytest.mark.parametrize("type_,echelle", [("tele", True), ("ordinateur", False)])
+def test_page_d_un_ecran(env, type_, echelle):
+    """Type et disposition viennent du serveur ; seule la tele suit mur_echelle."""
+    c = _client(env)
+    ident = _creer(c, type=type_, nom="PC </script> course").get_json()["ecran"]["id"]
+    _restreindre(["portes"])        # hors de PAGE_REGISTRY, comme /mes-ecrans
+    statut, html = _page(c, ident)
+    assert statut == 200
+    assert "js/ecrans_moteur.js" in html and "js/ecrans_blocs.js" in html
+    assert ("css/mur_echelle.css" in html) is echelle
+    assert 'class="ecran ecran-%s"' % type_ in html and '"id": "%s"' % ident in html
+    assert "PC </script> course" not in html
+
+
+@pytest.mark.parametrize("role", ["user", "admin"])
+def test_page_de_l_ecran_d_autrui(env, role):
+    ident = _creer(_client(env)).get_json()["ecran"]["id"]
+    statut, html = _page(_client(env, role=role), ident)
+    assert statut == 404
+    assert "PC course" not in html and "js/ecrans_moteur.js" not in html
+    assert 'href="/mes-ecrans"' in html
+
+
+def test_page_d_un_ecran_refusee_a_un_afficheur(env):
+    c = A.app.test_client()
+    c.set_cookie("access_token", _jeton(env))
+    _erreur(c.get("/mes-ecrans/abc"), 403, "borne_refusee")

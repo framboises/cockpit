@@ -1,6 +1,6 @@
-/* ecrans.css -- ecrans personnalises : page de gestion /mes-ecrans.
-   Page claire comme le reste de Cockpit ; seuls les apercus sont sombres,
-   comme les ecrans qu'ils representent. */
+/* ecrans.css -- ecrans personnalises.
+   1. .ecr-*          page de gestion /mes-ecrans, claire comme Cockpit (style.css)
+   2. .ecran, .ecb-*  affichage /mes-ecrans/<id>, sombre, sans style.css */
 
 .ecr-header-ico { font-size: 22px; color: var(--brand); }
 .ecr-compte {
@@ -180,3 +180,171 @@
 @media (prefers-reduced-motion: reduce) {
   .ecr-vide { transition: none; }
 }
+
+/* =====================================================================
+   Affichage d'un ecran (/mes-ecrans/<id>)
+   Tout se deduit de --base, taille du texte courant d'un bloc : en rem sur
+   Tele (mur_echelle.css fait grandir le rem), selon la fenetre sur Ordinateur.
+   Dans les blocs : des em, jamais de px au-dela des filets.
+   La couleur est reservee aux etats, toujours doublee d'un mot ou d'une icone.
+   ===================================================================== */
+
+.ecran-page { margin: 0; background: #0b1220; }
+.ecran, .ecran * { box-sizing: border-box; }
+.ecran {
+  --fond: #0b1220; --bloc: #162033; --filet: rgba(148, 163, 184, .2);
+  --texte-1: #f1f5f9; --texte-2: #b6c2d3; --texte-3: #8fa0b6;
+  --ok: #4ade80; --vigilance: #facc15; --danger: #fb923c; --critique: #f87171; --neutre: #b6c2d3;
+  --marge: calc(var(--base) * .5);
+  position: relative; display: flex; flex-direction: column; height: 100vh; height: 100dvh; overflow: hidden;
+  font-family: 'Outfit', system-ui, sans-serif; font-size: var(--base); line-height: 1.25;
+  font-variant-numeric: tabular-nums; color: var(--texte-1); background: var(--fond);
+}
+.ecran-tele { --base: 1.5rem; }
+.ecran-ordinateur, .ecran-petit { --base: clamp(12px, min(1vw, 1.6vh), 18px); }
+.ecran :is(h1, h2, p, ul) { margin: 0; padding: 0; font: inherit; list-style: none; }
+.ecran [hidden] { display: none; }
+/* Police d'icones absente ou en retard : le nom de l'icone reste cache */
+.ecran .material-symbols-outlined { flex: none; width: 1em; height: 1em; overflow: hidden; font-size: 1.25em; line-height: 1; }
+
+.ecran-tete { display: flex; align-items: center; gap: 1em; flex: none; height: 2.3em; padding: 0 calc(var(--marge) * 2); }
+.ecran .ecran-nom { overflow: hidden; font-weight: 700; white-space: nowrap; text-overflow: ellipsis; }
+.ecran-edition { flex: none; color: var(--texte-3); }
+.ecran-liaison { flex: none; font-weight: 600; color: var(--vigilance); }
+.ecran-horloge { flex: none; margin-left: auto; font-size: 1.3em; font-weight: 700; }
+.ecran :is(.ecran-plein, .ecran-fermer) {
+  display: grid; place-items: center; flex: none; width: 2em; height: 2em; padding: 0; font-size: 1em;
+  color: var(--texte-2); background: none; border: none; border-radius: .4em; cursor: pointer;
+}
+.ecran :is(.ecran-plein, .ecran-fermer):hover { color: var(--texte-1); background: var(--bloc); }
+.ecran :is(button, a):focus-visible { outline: .15em solid #7dd3fc; outline-offset: -.15em; }
+
+.ecran-grille {
+  flex: 1; display: grid; min-height: 0; gap: var(--marge); padding: 0 var(--marge) var(--marge);
+  grid-template-columns: repeat(var(--c), minmax(0, 1fr));
+  grid-template-rows: repeat(var(--l), minmax(0, 1fr));
+}
+/* Fenetre trop petite : elle defile, les blocs restent lisibles */
+.ecran-ordinateur { overflow: auto; }
+.ecran-ordinateur .ecran-grille { min-width: 74em; min-height: 53em; }
+
+/* Tele en plein ecran : rien a toucher */
+@media (display-mode: fullscreen) {
+  .ecran-tele { cursor: none; }
+  .ecran-tele .ecran-plein { display: none; }
+}
+
+/* --- Bloc ------------------------------------------------------------ */
+
+.ecb {
+  position: relative; container-type: size; display: flex; flex-direction: column; gap: .35em;
+  min-width: 0; min-height: 0; padding: .55em .75em; overflow: hidden;
+  font-size: calc(var(--base) * var(--texte, 1));
+  background: var(--bloc); border: 1px solid var(--filet); border-radius: .5em;
+}
+.ecran .ecb-titre { display: flex; align-items: center; gap: .4em; flex: none; font-size: .85em; font-weight: 600; color: var(--texte-2); white-space: nowrap; }
+.ecb-corps { flex: 1; display: flex; flex-direction: column; gap: .5em; min-height: 0; overflow: hidden; }
+.ecb-pied { flex: none; font-size: .75em; color: var(--texte-3); }
+.ecb-pied > * + * { margin-left: .8em; }
+.ecb-ouvrir { position: absolute; inset: 0; padding: 0; background: none; border: none; border-radius: inherit; cursor: pointer; }
+.ecb:has(> .ecb-ouvrir:hover) { border-color: var(--texte-3); }
+
+.ecb-tete { flex: none; display: flex; flex-direction: column; gap: .4em; min-width: 0; }
+.ecb-vedette { display: flex; align-items: center; gap: .8em; min-width: 0; }
+.ecb-chiffre { flex: none; font-size: calc(3em * var(--chiffre, 1) / var(--texte, 1)); font-weight: 700; line-height: 1; white-space: nowrap; }
+.ecb-chiffre small { margin-left: .2em; font-size: .4em; font-weight: 600; color: var(--texte-2); }
+.ecb-chiffre .ecb-inconnu { font-size: .5em; }
+.ecb-cote { display: flex; flex-direction: column; align-items: flex-start; gap: .15em; min-width: 0; font-weight: 600; }
+.ecb-cote > * { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.ecran .ecb-ciel { font-size: 2em; }
+
+.ecb-inconnu { font-weight: 500; font-style: italic; color: var(--texte-3); }
+.ecb-note, .ecb-secondaire { font-weight: 500; color: var(--texte-2); }
+.ecb-note, .ecb-secondaire { font-size: .85em; }
+.ecb-nul { color: var(--texte-3); }
+
+/* Etats */
+.ecb-t-ok { --t: var(--ok); }
+.ecb-t-vigilance { --t: var(--vigilance); }
+.ecb-t-danger { --t: var(--danger); }
+.ecb-t-critique { --t: var(--critique); }
+.ecb-t-neutre { --t: var(--neutre); }
+[class*="ecb-t-"] { color: var(--t); }
+.ecb-pastille { display: inline-flex; align-items: center; gap: .35em; min-width: 0; font-weight: 600; }
+.ecb-groupe { display: flex; flex-wrap: wrap; align-items: center; gap: .1em 1em; }
+
+.ecb-fait { display: flex; align-items: center; gap: .4em; min-width: 0; }
+.ecb-comptes { display: flex; flex-wrap: wrap; gap: .1em 1em; white-space: nowrap; }
+.ecb-comptes .ecb-v { font-weight: 700; }
+.ecb-verdict { display: flex; align-items: center; gap: .3em; font-size: calc(2.2em * var(--chiffre, 1) / var(--texte, 1)); font-weight: 700; line-height: 1; }
+
+.ecb-jauge { position: relative; height: .6em; margin: .1em 0; background: rgba(148, 163, 184, .22); border-radius: .3em; }
+.ecb-jauge span { display: block; height: 100%; background: var(--t); border-radius: inherit; }
+.ecb-jauge i { position: absolute; top: -.15em; bottom: -.15em; width: .12em; background: var(--texte-1); }
+
+.ecb-prochain { display: flex; align-items: baseline; justify-content: space-between; gap: .8em; white-space: nowrap; }
+.ecb-delai { font-size: calc(1.7em * var(--chiffre, 1) / var(--texte, 1)); font-weight: 700; line-height: 1.1; }
+.ecb-quand { font-weight: 600; color: var(--texte-2); }
+.ecb-titre-evenement { font-weight: 600; font-size: 1.1em; }
+.ecb-titre-evenement, .ecb-secondaire { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+
+/* Liste : seules les lignes entieres restent (poser(), ecrans_blocs.js) */
+.ecb-liste { position: relative; flex: 1; min-height: 0; overflow: hidden; }
+.ecb-ligne { display: flex; align-items: center; gap: .6em; padding: .3em 0; border-top: 1px solid var(--filet); }
+.ecb-gauche { flex: none; min-width: 1.5em; font-weight: 600; white-space: nowrap; }
+.ecb-texte { flex: 1; min-width: 0; }
+.ecb-texte > * { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.ecb-texte b { font-weight: 600; }
+.ecb-sous { font-size: .8em; color: var(--texte-2); }
+.ecb-droite { flex: none; max-width: 40%; font-weight: 600; text-align: right; }
+.ecb-taux { display: inline-flex; align-items: center; gap: .4em; }
+.ecb-reste { padding-top: .3em; font-size: .8em; color: var(--texte-2); border-top: 1px solid var(--filet); }
+.ecb-groupe-icone { color: var(--groupe, inherit); }
+
+/* Bloc large : l'essentiel a gauche, la liste a droite */
+@container (min-width: 32em) {
+  .ecb-corps:has(> .ecb-liste) { flex-direction: row; gap: 1.5em; }
+  .ecb-corps:has(> .ecb-liste) > .ecb-tete { flex: 0 0 40%; }
+}
+
+.ecb-message { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: .3em; text-align: center; color: var(--texte-2); }
+.ecran .ecb-message .material-symbols-outlined { font-size: 2em; color: var(--texte-3); }
+.ecb-message p { max-width: 24ch; font-weight: 600; text-wrap: balance; }
+.ecb-message p::first-letter { text-transform: uppercase; }
+
+/* Perime : barre, sans couleur d'etat, et l'heure de la mesure en clair */
+.ecb[data-etat="perime"] { border-color: var(--vigilance); border-style: dashed; }
+.ecb[data-etat="perime"] .ecb-corps { filter: grayscale(1); opacity: .7; }
+:is(.ecb[data-etat="perime"], .ecb-perimee) .ecb-v { text-decoration: line-through; text-decoration-thickness: .1em; }
+.ecb-perimee { color: var(--texte-3); }
+.ecb-alerte { display: flex; align-items: center; gap: .4em; font-weight: 600; font-size: 1.1em; color: var(--vigilance); }
+.ecb-alerte + * { margin-left: 0; }
+
+/* --- Detail d'un bloc (Ordinateur) ------------------------------------ */
+
+.ecran-detail {
+  width: min(48em, calc(100vw - 2em)); height: min(44em, calc(100dvh - 2em)); padding: 0; overflow: hidden;
+  font-size: calc(var(--base) * 1.1); color: inherit; background: var(--bloc);
+  border: 1px solid var(--texte-3); border-radius: .5em;
+}
+.ecran-detail[open] { display: flex; flex-direction: column; }
+.ecran-detail::backdrop { background: rgba(2, 6, 23, .7); }
+.ecran-detail-tete { display: flex; align-items: center; justify-content: space-between; flex: none; padding: .5em .5em .5em 1em; border-bottom: 1px solid var(--filet); }
+.ecran .ecran-detail-tete .ecb-titre { font-size: 1.1em; }
+.ecb-detail { flex: 1; container-type: inline-size; padding: 1em; overflow-y: auto; font-size: 1em; border: none; border-radius: 0; }
+.ecb-detail .ecb-corps { flex: 1 0 auto; }
+.ecb-detail .ecb-texte > * { white-space: normal; }
+.ecb-unite { padding-left: 2em; }
+
+/* --- Message sur tout l'ecran ------------------------------------------ */
+
+.ecran-voile {
+  position: absolute; inset: 0; z-index: 1; display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: .8em; padding: 2em; font-size: 1.3em; text-align: center; color: var(--texte-2); background: var(--fond);
+}
+.ecran .ecran-voile-titre { font-size: 2.4em; font-weight: 700; line-height: 1.1; color: var(--texte-1); text-wrap: balance; }
+.ecran-voile p { max-width: 45ch; }
+.ecran .ecran-lien { margin-top: .6em; padding: .6em 1.2em; font-weight: 600; color: #0b1220; text-decoration: none; background: #f1f5f9; border-radius: .4em; }
+.ecran .ecran-lien:hover { background: #fff; }
+/* Le message plein ecran porte deja le lien de reconnexion */
+.ecran-page #session-portail-bandeau { display: none; }
