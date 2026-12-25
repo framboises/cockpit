@@ -2,15 +2,17 @@
 //
 //   EcransInstruments[id](noeud, donnees, contexte)   meme contrat qu'EcransBlocs[id]
 //   EcransInstruments.lire[id](donnees, contexte)     ce que l'instrument montre (pur, teste) :
-//     { titre, valeur, unite, sous, quand, libelle, note, etat, cadran, ciel, vent, voyants }
+//     { titre, valeur, unite, sous, quand, libelle, note, age, etat, cadran, ciel, vent, voyants }
 //       etat    [teinte, mot] des blocs, ou null sans etat a dire
 //       cadran  { valeur (null : aiguille absente), max, seuils } depuis 0
+//       age     valeur perimee d'elle-meme, montree barree : son age
 //       note    ligne secondaire, remplacee par l'age quand la mesure est perimee
 //     ou { titre, message } sans donnee a montrer
 //
 // Un coup d'oeil doit suffire : un chiffre ou un etat, son nom, une ligne au plus.
 // Etats, mots et choix viennent d'EcransBlocs.outils : un instrument ne peut pas
-// contredire son bloc. Donnees posees par textContent seulement.
+// contredire son bloc. Un resume dit combien d'elements il ne connait pas, et n'est
+// alors jamais vert. Donnees posees par textContent seulement.
 (function () {
   "use strict";
 
@@ -31,6 +33,11 @@
   function angle(valeur, min, max) {
     return Math.max(0, Math.min(1, (valeur - min) / (max - min))) * 240 - 120;
   }
+
+  function compte(n, mot) { return n + " " + O.pluriel(n, mot); }
+
+  // Etat d'un resume : sain seulement si rien ne manque
+  function saufInconnus(etat, manque) { return etat[0] === "ok" && manque ? ["neutre", manque] : etat; }
 
   function majuscule(texte) { return texte.charAt(0).toUpperCase() + texte.slice(1); }
 
@@ -80,8 +87,11 @@
       if (!d.direct || !d.totaux) return sansDonnees("portes", c);
       var n = d.alertes ? d.alertes.filter(function (a) { return a.niveau !== "info"; }).length : null;
       var bilan = O.bilanPortes(d.alertes, d.portes) || ["neutre", "Alertes inconnues"];
+      var inconnues = (d.portes || []).filter(function (p) { return !p.fermee && O.etatPorte(p)[0] === "neutre"; }).length;
       var ordre = ["critique", "danger", "vigilance", "neutre", "ok", "fermee"];
-      return { titre: TITRES.portes, valeur: formater(n), sous: O.pluriel(n, "alerte"), note: bilan[1], etat: bilan,
+      return { titre: TITRES.portes, valeur: formater(n), sous: O.pluriel(n, "alerte"), etat: bilan,
+        // Sans alerte, le bilan compte deja les charges inconnues
+        note: bilan[1] + (inconnues && bilan[0] !== "neutre" ? ", " + compte(inconnues, "charge") + " " + O.pluriel(inconnues, "inconnue") : ""),
         voyants: (d.portes || []).map(function (p) { return p.fermee ? "fermee" : O.etatPorte(p)[0]; })
           .sort(function (a, b) { return ordre.indexOf(a) - ordre.indexOf(b); }) };
     },
@@ -97,10 +107,23 @@
 
     parkings: function (d, c) {
       if (!d.direct || !d.terrains.length) return sansDonnees("parkings", c);
-      var r = O.classerTerrains(d.terrains, c.reponse.limite_s, c.maintenant).rempli;
-      return { titre: r ? majuscule(r.type) : TITRES.parkings, valeur: formater(r && r.taux), unite: "%",
-        libelle: r ? r.nom : "Aucun taux à jour", cadran: { valeur: r && r.taux, max: 100 },
-        etat: r && O.etatRemplissage(r) || ["neutre", "Remplissage inconnu"] };
+      var classes = O.classerTerrains(d.terrains, c.reponse.limite_s, c.maintenant);
+      // Aucun taux a jour : le dernier connu, barre, avec son age
+      var r = classes.rempli || classes.terrains.filter(function (t) { return connu(t.taux); })[0];
+      if (!r) {
+        return { titre: TITRES.parkings, valeur: INCONNU, libelle: "Aucun taux à jour", cadran: { valeur: null, max: 100 },
+          etat: ["neutre", "Remplissage inconnu"] };
+      }
+      var lu = { titre: majuscule(r.type), valeur: formater(r.taux), unite: "%", libelle: r.nom, cadran: { valeur: r.taux, max: 100 } };
+      if (r.perime) {
+        lu.age = r.releve_a ? O.ilYA(r.releve_a, c.maintenant) : "aucune mesure à jour";
+        lu.etat = ["neutre", "Taux périmé"];
+        return lu;
+      }
+      var sans = classes.terrains.filter(function (t) { return t.perime || !connu(t.taux); }).length;
+      if (sans) lu.note = sans + " sans taux à jour";
+      lu.etat = saufInconnus(O.etatRemplissage(r) || ["neutre", "Remplissage inconnu"], lu.note);
+      return lu;
     },
 
     temps_acces: function (d) {
@@ -108,15 +131,22 @@
       var pire = O.classerAxes(d.terrains)[0];
       var retard = O.retardAxe(pire);
       var etat = O.etatAxe(pire);
+      var sans = d.terrains.filter(function (t) { return O.etatAxe(t)[0] === "neutre"; }).length;
+      var manque = sans ? compte(sans, "axe") + " non " + O.pluriel(sans, "évalué") : "";
       return { titre: TITRES.temps_acces, valeur: retard === "inconnu" ? INCONNU : retard, unite: "min",
-        libelle: pire.terrain + ", " + O.sensAxe(pire), note: etat[1], etat: etat };
+        libelle: pire.terrain + ", " + O.sensAxe(pire), etat: saufInconnus(etat, manque),
+        // Pire axe sans etat : aucun n'en a
+        note: etat[0] !== "neutre" ? etat[1] + (manque && ", " + manque) : sans > 1 ? manque : etat[1] };
     },
 
     trafic: function (d) {
       var v = O.etatTrafic(d);
       var n = d.comptes.ACCIDENT;
-      return { titre: TITRES.trafic, valeur: v.mot, mot: true, etat: [v.teinte, v.mot],
-        note: v.note || O.nombre(n) + " " + O.pluriel(n, "accident") };
+      var sans = d.axes.suivis - d.axes.evalues;
+      var note = v.note || O.nombre(n) + " " + O.pluriel(n, "accident");
+      // Au calme, la note du bloc compte deja les axes sans reference
+      if (d.verdict > 0 && sans > 0) note = (n > 0 ? note : "retards") + ", " + compte(sans, "axe") + " sans référence";
+      return { titre: TITRES.trafic, valeur: v.mot, mot: true, etat: [v.teinte, v.mot], note: note };
     },
 
     fiches: function (d, c) {
@@ -131,7 +161,7 @@
     intrusions: function (d) {
       return { titre: TITRES.intrusions, valeur: formater(d.en_cours), sous: "en cours",
         note: "À traiter : " + O.aTraiter(d.a_traiter),
-        etat: [O.etatIntrusions(d.en_cours), connu(d.en_cours) ? d.en_cours > 0 ? "Intrusion en cours" : "Rien en cours" : "Inconnu"] };
+        etat: O.bilanIntrusions(d.en_cours, d.a_traiter) };
     },
 
     timeline: function (d, c) {
@@ -146,7 +176,8 @@
       if (!d.groupes || !d.groupes.length) return sansDonnees("balises", c);
       var n = O.compterUnites(d.groupes);
       return { titre: TITRES.balises, valeur: formater(n.en_ligne), unite: "/\u00a0" + formater(n.total), sous: "en ligne",
-        note: O.nombre(n.engagees) + " " + O.pluriel(n.engagees, "engagée"), etat: null };
+        note: O.nombre(n.engagees) + " " + O.pluriel(n.engagees, "engagée") +
+          (n.inconnues ? ", " + compte(n.inconnues, "inconnue") : ""), etat: null };
     }
   };
 
@@ -200,8 +231,10 @@
       n.append(svg("path", { class: i % 2 ? "eci-trait eci-fin" : "eci-trait", d: "M" + point(i % 2 ? 37 : 35, a) + "L" + point(40, a) }));
       // Chiffres sur les echelles de 0 a 100 seulement ; masques si l'instrument est petit
       if (c.max === 100 && i % 4 === 0) {
-        var ou = point(28, a).split(" ");
-        n.append(svg("text", { class: "eci-chiffre-cadran", x: ou[0], y: ou[1] }, String(i * 5)));
+        // Hors de l'arc, que l'aiguille ne couvre pas ; les deux bouts remontes
+        // pour laisser la place au chiffre principal
+        var ou = point(49, Math.max(-110, Math.min(110, a))).split(" ");
+        n.append(svg("text", { class: "eci-chiffre-cadran", x: ou[0], y: ou[1], "text-anchor": a < 0 ? "end" : "start" }, String(i * 5)));
       }
     }
     if (mesure !== null) {
@@ -265,7 +298,7 @@
 
   function dessiner(noeud, m) {
     if (m.message) return annoncer(noeud, m.titre, m.message, "do_not_disturb_on");
-    var corps = el("div", "eci-corps" + (m.cadran ? " eci-a-cadran" : ""),
+    var corps = el("div", "eci-corps" + (m.cadran ? " eci-a-cadran" : "") + (m.age ? " ecb-perimee" : ""),
       m.cadran ? dessinerCadran(noeud, m.cadran, m.etat ? m.etat[0] : "neutre") : null,
       m.ciel ? O.icone(m.ciel[0], "eci-ciel") : null,
       m.mot ? O.icone(O.teintes[m.etat[0]], "eci-ciel ecb-t-" + m.etat[0]) : null,
@@ -275,6 +308,7 @@
     noeud.replaceChildren(tete(m.titre, m.mot ? null : m.etat), corps);
     if (m.vent) noeud.append(dessinerVent(m.vent));
     if (m.libelle) noeud.append(el("div", "eci-libelle", m.libelle));
+    if (m.age) noeud.append(el("div", "eci-age ecb-alerte", O.icone("history"), el("span", "", m.age)));
     if (m.note) noeud.append(el("div", "eci-note", note(m.note)));
   }
 

@@ -85,7 +85,7 @@ test("portes : alertes, bilan et voyants du pire au meilleur", () => {
   const totaux = { debit_entree: 1 };
   let m = lire("portes", { direct: true, totaux, alertes: [{ niveau: "critique" }, { niveau: "info" }],
     portes: [porte(), porte({ fermee: true }), porte({ niveau: "saturation" }), porte({ charge: null })] });
-  assert.deepEqual([m.valeur, m.sous, m.note, m.etat[0]], ["1", "alerte", "Critique", "critique"]);
+  assert.deepEqual([m.valeur, m.sous, m.note, m.etat[0]], ["1", "alerte", "Critique, 1 charge inconnue", "critique"]);
   assert.deepEqual(m.voyants, ["critique", "neutre", "ok", "fermee"]);
   m = lire("portes", { direct: true, totaux, alertes: [], portes: [porte({ charge: null })] });
   assert.deepEqual([m.valeur, m.note, m.etat[0]], ["0", "1 charge inconnue", "neutre"]);
@@ -117,18 +117,47 @@ test("parkings : le plus rempli des terrains a jour", () => {
     ["Camping", "95", "%", "ROUGE", "critique", 95]);
   m = lire("parkings", { direct: true, terrains: [terrain({ taux: 112 })] });
   assert.deepEqual([m.valeur, m.cadran.max], ["112", 100]);
-  m = lire("parkings", { direct: true, terrains: [terrain({ perime: true })] });
+  m = lire("parkings", { direct: true, terrains: [terrain({ taux: null, niveau: null })] });
   assert.deepEqual([m.titre, m.valeur, m.cadran.valeur, m.libelle, m.etat[0]],
     ["Parkings", "--", null, "Aucun taux à jour", "neutre"]);
   assert.equal(lire("parkings", { direct: true, terrains: [] }, { mention: "aucun parking suivi" }).message, "aucun parking suivi");
+});
+
+test("parkings : les taux perimes ou inconnus sont annonces et otent le vert", () => {
+  const p = (...terrains) => lire("parkings", { direct: true, terrains });
+  const vieux = terrain({ nom: "VIEUX", taux: 99, perime: true });
+  const sans = terrain({ nom: "SANS", taux: null, niveau: null });
+  const calme = terrain({ nom: "BLEU", taux: 20, niveau: "normal" });
+  let m = p(vieux, calme, sans);
+  assert.deepEqual([m.libelle, m.valeur, m.note, m.etat], ["BLEU", "20", "2 sans taux à jour", ["neutre", "2 sans taux à jour"]]);
+  assert.deepEqual([p(calme).note, p(calme).etat[0]], [undefined, "ok"]);
+  m = p(terrain(), vieux);                                  // un vrai niveau reste
+  assert.deepEqual([m.note, m.etat[0]], ["1 sans taux à jour", "critique"]);
+});
+
+test("parkings : tous perimes, la derniere valeur connue avec son age", () => {
+  const m = lire("parkings", { direct: true, terrains: [
+    terrain({ nom: "VIEUX", taux: 99, perime: true, releve_a: "2026-07-15T11:40:00Z" }),
+    terrain({ nom: "AUTRE", taux: 50, perime: true }), terrain({ taux: null, niveau: null })] });
+  assert.deepEqual([m.titre, m.valeur, m.libelle, m.cadran.valeur, net(m.age), m.etat[0]],
+    ["Camping", "99", "VIEUX", 99, "il y a 20 min", "neutre"]);
+  assert.equal(lire("parkings", { direct: true, terrains: [terrain({ perime: true, releve_a: null })] }).age, "aucune mesure à jour");
 });
 
 const axe = (plus) => Object.assign({ terrain: "Nord", direction: "in", currentTime: 1500, historicTime: 300,
   deltaSeconds: 1200, severity: 4 }, plus);
 
 test("temps_acces : retard du pire axe", () => {
-  let m = lire("temps_acces", { terrains: [axe({ terrain: "Sans", deltaSeconds: null, severity: 0 }), axe()] });
-  assert.deepEqual([m.valeur, m.unite, m.libelle, m.note, m.etat[0]], ["+20", "min", "Nord, entrée", "Bouchon", "critique"]);
+  const sans = axe({ terrain: "Sans", deltaSeconds: null, severity: 0 });
+  const fluide = axe({ deltaSeconds: 0, severity: 0 });
+  let m = lire("temps_acces", { terrains: [sans, axe()] });
+  assert.deepEqual([m.valeur, m.unite, m.libelle, m.note, m.etat[0]],
+    ["+20", "min", "Nord, entrée", "Bouchon, 1 axe non évalué", "critique"]);
+  m = lire("temps_acces", { terrains: [sans, fluide, sans] });
+  assert.deepEqual([m.note, m.etat[0]], ["Fluide, 2 axes non évalués", "neutre"]);
+  m = lire("temps_acces", { terrains: [fluide] });
+  assert.deepEqual([m.note, m.etat[0]], ["Fluide", "ok"]);
+  assert.equal(lire("temps_acces", { terrains: [sans, sans] }).note, "2 axes non évalués");
   m = lire("temps_acces", { terrains: [axe({ deltaSeconds: null, severity: 0 })] });
   assert.deepEqual([m.valeur, m.note, m.etat[0]], ["--", "Sans référence", "neutre"]);
   assert.ok(lire("temps_acces", { terrains: [] }).message);
@@ -141,6 +170,9 @@ test("trafic : le verdict du bloc", () => {
   assert.deepEqual([t(0, 0, 4).valeur, t(0, 0, 4).note], ["Fluide", "0 accident"]);
   assert.deepEqual([t(0, 0, 0).valeur, t(0, 0, 0).note, t(0, 0, 0).etat[0]], ["Sans référence", "aucun axe évaluable", "neutre"]);
   assert.equal(t(2, 0, 4).note, "retards sur les axes");
+  assert.equal(t(3, 2, 3).note, "2 accidents, 1 axe sans référence");
+  assert.equal(t(2, 0, 2).note, "retards, 2 axes sans référence");
+  assert.equal(t(0, 0, 3).note, "1 axe sur 4 sans référence");
 });
 
 test("fiches : total et urgences", () => {
@@ -156,6 +188,11 @@ test("intrusions : en cours, et borne basse a traiter", () => {
   const i = (en_cours, a_traiter) => lire("intrusions", { en_cours, a_traiter, totaux: {}, liste: [] });
   assert.deepEqual([i(1, 3).valeur, net(i(1, 3).note), i(1, 3).etat[0]], ["1", "À traiter : au moins 3", "critique"]);
   assert.deepEqual([i(0, 0).valeur, i(0, 0).note, i(0, 0).etat[0]], ["0", "À traiter : 0", "ok"]);
+  // Des intrusions en attente ne sont pas un etat sain, un compte inconnu non plus
+  assert.deepEqual([i(0, 12).etat, net(i(0, 12).note)], [["vigilance", "À traiter"], "À traiter : au moins 12"]);
+  assert.deepEqual([i(0, null).etat[0], i(0, null).note], ["neutre", "À traiter : inconnu"]);
+  assert.deepEqual([i(null, 12).valeur, i(null, 12).etat[0], net(i(null, 12).note)], ["--", "neutre", "À traiter : au moins 12"]);
+  assert.deepEqual([i(2, null).valeur, i(2, null).etat[0], i(2, null).note], ["2", "critique", "À traiter : inconnu"]);
   assert.deepEqual([i(null, null).valeur, i(null, null).note, i(null, null).etat[0]], ["--", "À traiter : inconnu", "neutre"]);
 });
 
@@ -174,7 +211,7 @@ test("timeline : compte a rebours du prochain", () => {
 test("balises : en ligne sur total, une balise comptee une fois", () => {
   const u = { ref: 1, nom: "VL 1", en_ligne: true, activite: "engagee" };
   const m = lire("balises", { groupes: [{ unites: [u, { ref: 2, en_ligne: false, activite: null }] }, { unites: [u] }] });
-  assert.deepEqual([m.valeur, net(m.unite), m.sous, m.note], ["1", "/ 2", "en ligne", "1 engagée"]);
+  assert.deepEqual([m.valeur, net(m.unite), m.sous, m.note], ["1", "/ 2", "en ligne", "1 engagée, 1 inconnue"]);
   assert.equal(lire("balises", { groupes: null }, { mention: "balises GPS désactivées" }).message, "balises GPS désactivées");
 });
 

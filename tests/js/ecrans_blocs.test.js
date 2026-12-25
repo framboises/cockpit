@@ -81,7 +81,7 @@ test("compterUnites : par balise, et non par nom", () => {
   assert.deepEqual(O.compterUnites([
     { unites: [vl1, { ref: 2, nom: "VL", en_ligne: false, activite: null }] },
     { unites: [vl1, { ref: 3, nom: "VL", en_ligne: true, activite: "libre" }] }
-  ]), { total: 3, en_ligne: 2, engagees: 1 });
+  ]), { total: 3, en_ligne: 2, engagees: 1, inconnues: 1 });
 });
 
 // ------------------------------------------------------------------
@@ -134,6 +134,16 @@ test("etatRafale, etatRemplissage, etatIntrusions : null n'est pas sain", () => 
   assert.equal(O.etatRemplissage({ taux: null, niveau: "normal" }), null);
   assert.deepEqual(O.etatRemplissage({ taux: 0, niveau: "normal" }), ["ok", "Normal"]);
   assert.deepEqual([null, 0, 2].map(O.etatIntrusions), ["neutre", "ok", "critique"]);
+});
+
+test("bilanIntrusions : en cours, inconnu, a traiter, puis rien", () => {
+  assert.deepEqual(O.bilanIntrusions(1, 3), ["critique", "En cours"]);
+  assert.deepEqual(O.bilanIntrusions(1, null), ["critique", "En cours"]);
+  assert.deepEqual(O.bilanIntrusions(null, 12), ["neutre", "En cours : inconnu"]);
+  assert.deepEqual(O.bilanIntrusions(null, null), ["neutre", "En cours : inconnu"]);
+  assert.deepEqual(O.bilanIntrusions(0, null), ["neutre", "À traiter : inconnu"]);
+  assert.deepEqual(O.bilanIntrusions(0, 12), ["vigilance", "À traiter"]);
+  assert.deepEqual(O.bilanIntrusions(0, 0), ["ok", "Rien à signaler"]);
 });
 
 test("etatTrafic : ce que les comptes n'expliquent pas", () => {

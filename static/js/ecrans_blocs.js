@@ -101,7 +101,8 @@
     var unites = Object.keys(vues).map(function (n) { return vues[n]; });
     return { total: unites.length,
       en_ligne: unites.filter(function (u) { return u.en_ligne; }).length,
-      engagees: unites.filter(function (u) { return ["engagee", "sur_place", "fin"].indexOf(u.activite) >= 0; }).length };
+      engagees: unites.filter(function (u) { return ["engagee", "sur_place", "fin"].indexOf(u.activite) >= 0; }).length,
+      inconnues: unites.filter(function (u) { return !u.activite; }).length };
   }
 
   // Terrains a jour d'abord ; `rempli` : le plus rempli d'entre eux, ou null.
@@ -170,6 +171,14 @@
   function etatRemplissage(t) { return connu(t.taux) && REMPLISSAGES[t.niveau] || null; }
 
   function etatIntrusions(enCours) { return !connu(enCours) ? "neutre" : enCours > 0 ? "critique" : "ok"; }
+
+  // Les deux comptes a la fois. Une intrusion en cours l'emporte sur un inconnu
+  function bilanIntrusions(enCours, attente) {
+    if (enCours > 0) return ["critique", "En cours"];
+    if (!connu(enCours)) return ["neutre", "En cours : inconnu"];
+    if (!connu(attente)) return ["neutre", "À traiter : inconnu"];
+    return attente > 0 ? ["vigilance", "À traiter"] : ["ok", "Rien à signaler"];
+  }
 
   // La severite vaut 0 sans temps habituel ; un trajet de 0 s est un temps absent
   function etatAxe(t) {
@@ -598,7 +607,7 @@
       jourRelatif: jourRelatif, horaire: horaire, aTraiter: aTraiter, textePluie: textePluie,
       classerTerrains: classerTerrains, compterUnites: compterUnites, texteReste: texteReste,
       intrusionsOmises: intrusionsOmises, etatPorte: etatPorte, bilanPortes: bilanPortes, etatRafale: etatRafale,
-      etatRemplissage: etatRemplissage, etatIntrusions: etatIntrusions, etatAxe: etatAxe, classerAxes: classerAxes,
+      etatRemplissage: etatRemplissage, etatIntrusions: etatIntrusions, bilanIntrusions: bilanIntrusions, etatAxe: etatAxe, classerAxes: classerAxes,
       retardAxe: retardAxe, etatTrafic: etatTrafic, vigilance: vigilance,
       evenementsAVenir: evenementsAVenir, quandEvenement: quandEvenement, sensAxe: sensAxe, ciel: ciel,
       pluriel: pluriel, urgences: URGENCES, teintes: TEINTES,

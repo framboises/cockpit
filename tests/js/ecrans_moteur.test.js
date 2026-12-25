@@ -155,6 +155,8 @@ test("choisirVoile : priorites et contenu", () => {
     assert.deepEqual([v(s).motif, v(s).lien], ["session", "https://portail/login"]);
   }
   assert.deepEqual([v({ supprime: true, coupee: true }).motif, v({ supprime: true }).lien], ["supprime", "/mes-ecrans"]);
+  assert.doesNotMatch(v({ supprime: true }).texte, /Glissez/);
+  assert.match(v({ supprime: true, autres: true }).texte, /Glissez/);
 });
 
 test("agePeremption : l'age seul, pour un instrument", () => {
@@ -181,5 +183,8 @@ test("ecranVoisin : en boucle, rien s'il est seul", () => {
   assert.equal(M.ecranVoisin(l, "a", -1).id, "c");
   assert.equal(M.ecranVoisin([{ id: "a" }], "a", 1), null);
   assert.equal(M.ecranVoisin([], "a", 1), null);
-  assert.equal(M.ecranVoisin(l, "disparu", 1), null);
+  // Ecran supprime : les autres restent accessibles
+  assert.equal(M.ecranVoisin(l, "disparu", 1).id, "a");
+  assert.equal(M.ecranVoisin(l, "disparu", -1).id, "c");
+  assert.equal(M.ecranVoisin([{ id: "a" }], "disparu", 1).id, "a");
 });

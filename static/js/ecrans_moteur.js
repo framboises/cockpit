@@ -107,21 +107,22 @@
     return r.perime || mesureAncienne(r, maintenant) || lectureAncienne(r, maintenant) ? "perime" : "ok";
   }
 
-  function raisonPeremption(r, maintenant) {
-    if (mesureAncienne(r, maintenant) || (r.perime && r.releve_a)) {
-      return "Périmé : relevé de " + outils.heure(r.releve_a) + ", " + outils.ilYA(r.releve_a, maintenant);
-    }
-    if (lectureAncienne(r, maintenant)) {
-      return "Non rafraîchi : lu à " + outils.heure(r.lu_a) + ", " + outils.ilYA(r.lu_a, maintenant);
-    }
-    return "Mesure absente ou trop ancienne, lu à " + outils.heure(r.lu_a);
+  // { motif, instant } ; instant null si aucune mesure n'est datee
+  function causePeremption(r, maintenant) {
+    if (mesureAncienne(r, maintenant) || (r.perime && r.releve_a)) return { motif: "Périmé : relevé de ", instant: r.releve_a };
+    if (lectureAncienne(r, maintenant)) return { motif: "Non rafraîchi : lu à ", instant: r.lu_a };
+    return { motif: "Mesure absente ou trop ancienne, lu à ", instant: null };
   }
 
-  // La meme chose pour un instrument : l'age seul
+  function raisonPeremption(r, maintenant) {
+    var c = causePeremption(r, maintenant);
+    return c.motif + outils.heure(c.instant || r.lu_a) + (c.instant ? ", " + outils.ilYA(c.instant, maintenant) : "");
+  }
+
+  // Pour un instrument : l'age seul
   function agePeremption(r, maintenant) {
-    if (mesureAncienne(r, maintenant) || (r.perime && r.releve_a)) return outils.ilYA(r.releve_a, maintenant);
-    if (lectureAncienne(r, maintenant)) return outils.ilYA(r.lu_a, maintenant);
-    return "aucune mesure à jour";
+    var instant = causePeremption(r, maintenant).instant;
+    return instant ? outils.ilYA(instant, maintenant) : "aucune mesure à jour";
   }
 
   // Ce dont depend le dessin d'un bloc entre deux reponses : l'etat, la minute
@@ -133,13 +134,15 @@
   }
 
   // Message sur tout l'ecran, le plus grave d'abord, ou null.
-  // s : { supprime, refus, coupee, connexion, injoignable, vide, succes (ms ou null) }
+  // s : { supprime, refus, coupee, connexion, injoignable, vide, succes (ms ou null),
+  //       autres (petits ecrans ou glisser) }
   function choisirVoile(s) {
     var derniere = s.succes ? " Dernières données reçues à " + outils.heure(s.succes) + "." : "";
     function versEcrans(motif, titre, texte) {
       return { motif: motif, titre: titre, texte: texte, lien: "/mes-ecrans", action: "Voir mes écrans" };
     }
-    if (s.supprime) return versEcrans("supprime", "Cet écran a été supprimé", "Il n'existe plus dans « Mes écrans ».");
+    if (s.supprime) return versEcrans("supprime", "Cet écran a été supprimé", "Il n'existe plus dans « Mes écrans »."
+      + (s.autres ? " Glissez pour passer à un autre écran." : ""));
     if (s.refus === "session" || s.coupee) {
       return { motif: "session", titre: "Votre session a expiré", lien: s.connexion, action: "Se reconnecter",
         texte: "Reconnectez-vous pour reprendre l'affichage." + derniere };
@@ -169,10 +172,12 @@
 
   function rang(ecrans, id) { return ecrans.map(function (e) { return e.id; }).indexOf(id); }
 
-  // En boucle ; null s'il n'y a pas d'autre ecran
+  // En boucle ; null s'il n'y a pas d'autre ecran. Depuis un ecran supprime : le
+  // premier ou le dernier de ceux qui restent
   function ecranVoisin(ecrans, id, pas) {
     var i = rang(ecrans, id);
-    return i < 0 || ecrans.length < 2 ? null : ecrans[(i + pas + ecrans.length) % ecrans.length];
+    if (i < 0) return ecrans[pas > 0 ? 0 : ecrans.length - 1] || null;
+    return ecrans.length < 2 ? null : ecrans[(i + pas + ecrans.length) % ecrans.length];
   }
 
   // ------------------------------------------------------------------
@@ -326,12 +331,15 @@
 
     // Sans recharger la page : elle quitterait le plein ecran
     function passer(pas) {
-      var voisin = supprime ? null : ecranVoisin(petits, ecran.id, pas);
-      if (!voisin) return;
+      var voisin = ecranVoisin(petits, ecran.id, pas);
+      if (!voisin) return false;
+      supprime = false;
+      ecranLu = -Infinity;       // relire la liste juste apres : il a pu etre supprime ailleurs
       ecran = voisin;
       history.replaceState(null, "", "/mes-ecrans/" + ecran.id);
       construire();
       tic();
+      return true;
     }
 
     function ecouterGestes() {
@@ -360,8 +368,11 @@
       });
       document.addEventListener("keydown", function (e) {
         if (fenetre.open || e.altKey || e.ctrlKey || e.metaKey) return;
-        if (e.key === "ArrowRight") passer(1);
-        else if (e.key === "ArrowLeft") passer(-1);
+        var pas = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
+        if (!pas || !passer(pas)) return;
+        // La case qui avait le focus n'existe plus
+        var cible = racine.querySelector(voile.hidden ? ".ecb-ouvrir" : ".ecran-lien");
+        if (cible) cible.focus();
       });
     }
 
@@ -438,7 +449,8 @@
       var session = window.CockpitSession;
       var v = choisirVoile({ supprime: supprime, refus: refus, coupee: Boolean(session && session.coupee()),
         connexion: session ? session.lienConnexion() : window.location.href,
-        injoignable: injoignable(etat, performance.now()), vide: !ecran.blocs.length, succes: succes });
+        injoignable: injoignable(etat, performance.now()), vide: !ecran.blocs.length, succes: succes,
+        autres: petit && petits.length > 0 });
       var cle = v ? JSON.stringify(v) : "";
       if (cle === voileAffiche) return;
       voileAffiche = cle;
@@ -525,10 +537,8 @@
         majPosition();
       }
       var lu = d.ecrans.filter(function (e) { return e.id === ecran.id; })[0];
-      if (!lu) {
-        supprime = true;
-        clearInterval(minuterie);
-      } else if (JSON.stringify(lu) !== JSON.stringify(ecran)) {
+      if (!lu) supprime = true;      // plus aucune requete : voir interroger()
+      else if (JSON.stringify(lu) !== JSON.stringify(ecran)) {
         ecran = lu;
         construire();
       }
@@ -583,7 +593,7 @@
     if (petit) ecouterGestes();
     construire();
     garderAllume();
-    var minuterie = setInterval(tic, S);
+    setInterval(tic, S);
     tic();
   }
 

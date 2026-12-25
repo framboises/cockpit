@@ -358,7 +358,9 @@
 .ecran-petit .ecran-edition { display: none; }
 .ecran-position { flex: none; color: var(--texte-3); }
 .ecran-petit .ecran-horloge { font-size: 1.1em; }
-.ecran-petit .ecran-plein { width: 3.5em; height: 100%; }
+.ecran-petit .ecran-plein { position: relative; z-index: 1; width: 3.5em; height: 100%; }
+/* Prise plus haute que la barre, sans rien prendre aux instruments */
+.ecran-petit .ecran-plein::after { content: ""; position: absolute; inset: 0 0 auto; height: max(100%, 40px); }
 
 .eci { gap: 0; padding: 5px 6px; font-size: 16px; border-radius: 8px; }
 /* Alerte : le cadre aussi, visible du coin de l'oeil ; la lampe la double d'une forme */
@@ -390,13 +392,13 @@
 .eci-urgences { display: flex; flex-wrap: wrap; justify-content: center; gap: 0 .8em; font-weight: 700; }
 .eci-voyants { display: none; flex-wrap: wrap; justify-content: center; gap: .3em; }
 
-.eci-cadran { flex: 1; width: 100%; min-height: 0; }
+.eci-cadran { flex: 1; width: 100%; min-height: 0; overflow: visible; }
 .eci-cadran :is(path, circle), .eci-vent :is(path, circle) { fill: none; }
 .eci-cadran .eci-arc { stroke: var(--t); stroke-width: 5; }
 .eci-cadran .eci-fond { stroke: #3a4450; }
 .eci-trait { stroke: #fff; stroke-width: 1.6; }
 .eci-fin { stroke-width: .8; }
-.eci-chiffre-cadran { display: none; font-size: 7.5px; font-weight: 600; text-anchor: middle; dominant-baseline: central; fill: #fff; }
+.eci-chiffre-cadran { display: none; font-size: 7.5px; font-weight: 600; dominant-baseline: central; fill: #fff; }
 .eci-cadran .eci-aiguille { fill: #fff; stroke: #000; stroke-width: 1; paint-order: stroke; transform-origin: 50px 48px; }
 .eci-cadran .eci-moyeu { fill: #2b333d; stroke: #fff; stroke-width: 1.4; }
 
@@ -417,6 +419,11 @@
 .eci .ecb-message p { max-width: 100%; }
 
 /* L'age remplace la ligne secondaire */
+.eci-age { flex: none; justify-content: center; gap: .25em; line-height: 1.15; }
+.eci:has(.eci-age) > .ecb-pied { display: none; }
+.eci-corps.ecb-perimee .eci-cadran { opacity: .6; }
+/* Souvent toute la source est perimee aussi : l'age garde sa couleur */
+.eci[data-etat="perime"]:has(.eci-age) .ecb-corps { filter: none; opacity: 1; }
 .eci > .ecb-pied { font-size: max(11px, 10cqmin); line-height: 1.15; text-align: center; }
 .eci > .ecb-pied:empty, .eci[data-etat="perime"] .eci-note { display: none; }
 .eci > .ecb-pied .ecb-alerte { justify-content: center; gap: .25em; font-size: 1em; }
