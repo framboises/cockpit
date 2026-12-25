@@ -8,23 +8,35 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 import app as A
+import live_frequentation as lf
 import ecrans_perso as E
 import ecrans_sources as S
 import meteo
 import meteo_etat
+import portes_etat
+import presents_etat
 import traffic
 from test_afficheur_tv import _jeton, env  # noqa: F401  (fixture)
 
-TOUTES = ["meteo", "pluie_vent", "radar", "temps_acces", "trafic"]
+TOUTES = ["meteo", "pluie_vent", "radar", "portes", "presents", "parkings", "temps_acces",
+          "trafic"]
+ACCES = ["portes", "presents", "parkings"]
 # Un point dans le geofence du mur trafic
 DANS_ZONE = {"x": 0.223, "y": 47.938}
 
 
 @pytest.fixture(autouse=True)
 def _cache_vide():
-    S.vider_cache()
+    def vider():
+        S.vider_cache()
+        # Caches de module, indexes sans le nom de la base
+        portes_etat.clear_cache()
+        portes_etat._SECU_CACHE.clear()
+        portes_etat._ACCUEIL_CACHE.clear()
+        presents_etat._BASELINE_CACHE.clear()
+    vider()
     yield
-    S.vider_cache()
+    vider()
 
 
 @pytest.fixture
@@ -79,7 +91,7 @@ def _ctx(db, maintenant, **kw):
 
 def test_registre():
     assert list(S.SOURCES) == TOUTES and set(S.SOURCES) <= set(E.BLOCS)
-    assert [s.rythme_s for s in S.SOURCES.values()] == [60, 60, 60, 30, 30]
+    assert [s.rythme_s for s in S.SOURCES.values()] == [60, 60, 60, 60, 30, 30, 30, 30]
     assert all(ident == source.id for ident, source in S.SOURCES.items())
 
 
@@ -125,10 +137,12 @@ def test_droit_retire_avec_cache_chaud(env, c):
     ("widget-right-1", {"meteo", "pluie_vent", "radar"}),
     ("widget-parkings", {"temps_acces"}),
     ("widget-traffic", {"trafic"}),
+    ("widget-counters", {"presents"}),
     ("timeline-main", set()),
 ])
 def test_droit_par_bloc(env, c, bloc, sources):
     _droits(bloc)
+    sources = sources | {"portes", "parkings"}    # soumises aux pages, ici toutes ouvertes
     assert S.blocs_autorises({"email": "inconnu@test", "app_role": "user"}) == sources
     assert [b["id"] for b in c.get("/api/ecrans").get_json()["catalogue"]] \
         == [i for i in E.BLOCS if i in sources]
@@ -140,9 +154,9 @@ def test_catalogue_liste_ordonnee(c):
 
 
 def test_bloc_sans_source(env, c):
-    assert _lire(c, "portes")["sources"]["portes"]["erreur"] == "source_inconnue"
+    assert _lire(c, "fiches")["sources"]["fiches"]["erreur"] == "source_inconnue"
     rep = c.post("/api/ecrans", json={"nom": "x", "type": "tele", "version": 0, "blocs": [
-        {"bloc": "portes", "x": 0, "y": 0, "w": 3, "h": 2}]})
+        {"bloc": "fiches", "x": 0, "y": 0, "w": 3, "h": 2}]})
     assert rep.status_code == 403 and rep.get_json()["erreur"] == "bloc_non_autorise"
 
 
@@ -270,11 +284,13 @@ def test_attente_du_verrou_bornee(env, monkeypatch):
 def test_droits_lus_une_fois_par_requete(env, c, monkeypatch):
     appels = []
     reel = A.get_user_allowed_blocks
+    pages, reel_pages = [], A._user_allowed_pages
     monkeypatch.setattr(A, "get_user_allowed_blocks", lambda p: appels.append(1) or reel(p))
+    monkeypatch.setattr(A, "_user_allowed_pages", lambda p: pages.append(1) or reel_pages(p))
     _lire(c, *TOUTES)
-    assert len(appels) == 1
+    assert len(appels) == len(pages) == 1
     _lire(c, *TOUTES)                     # relus a la requete suivante, cache chaud
-    assert len(appels) == 2
+    assert len(appels) == len(pages) == 2
     c.get("/api/ecrans")
     assert len(appels) == 3
 
@@ -562,3 +578,204 @@ def test_trafic_sans_releve_indisponible(env, c, absente, sources):
     env[absente].delete_many({})
     d = _lire(c, *sources)["sources"]
     assert [d[i]["erreur"] for i in sources] == ["indisponible"] * len(sources)
+
+
+# ---------------------------------------------------------------------------
+# Controle d'acces : portes, presents, parkings
+# ---------------------------------------------------------------------------
+
+EPREUVE = "24H AUTOS"
+# 14 h a Paris (UTC+2)
+MIDI = datetime(2026, 6, 13, 12, 0, tzinfo=timezone.utc)
+HORS_DIRECT = ({"direct": False}, "pas de contrôle d'accès en cours")
+
+
+def _releve(db, lieu, age_min, current="1200", maintenant=MIDI, **kw):
+    db["data_access"].insert_one(dict(
+        {"requested_location_id": lieu, "requested_location_type": "Area", "current": current,
+         "entries": "5000", "timestamp": maintenant.replace(tzinfo=None) - timedelta(minutes=age_min)},
+        **kw))
+
+
+def _acces(db, evenement=EPREUVE, age_min=2, locations=(("1", "ENCEINTE GENERALE"),), **releve):
+    """Live-controle regle sur `evenement`, un releve par compteur."""
+    db["data_access"].insert_one({
+        "_id": "___GLOBAL___", "evenement": evenement, "compteur_principal_id": locations[0][0],
+        "activation_timestamp": MIDI.replace(tzinfo=None) - timedelta(days=1),
+        "locations_selectionnees": [{"id": i, "type": "Area", "name": n} for i, n in locations]})
+    for lieu, _nom in locations:
+        if age_min is not None:
+            _releve(db, lieu, age_min, **releve)
+
+
+def _passages(db, tranche, entrees=150, porte="PORTE NORD"):
+    """Une tranche 5 min ; `tranche` en heure de Paris."""
+    db["hsh_transactions_agg"].insert_one({
+        "evenement": EPREUVE, "tranche": tranche.replace(tzinfo=timezone.utc),
+        "checkpoint_id": "cp1", "checkpoint_name": "TRI-1", "gate_name": porte,
+        "entrees": entrees, "sorties": 0, "entrees_valides": entrees, "sorties_valides": 0})
+
+
+def _parametrage(db, **data):
+    db["parametrages"].insert_one({
+        "event": EPREUVE, "year": "2026", "data": dict({"race": "2026-06-13T16:00:00"}, **data),
+        "tickets": {"products": {"P": {"ventes": 100}, "Q": {"ventes": 9000}}}})
+
+
+def _acces_lire(db, *ids, maintenant=MIDI, event=EPREUVE):
+    ctx = S.Contexte(db, {"is_super_admin": True}, event, 2026, maintenant)
+    return S.lire_sources(list(ids) or ACCES, ctx)
+
+
+def test_acces_regle_sur_une_autre_epreuve(env):
+    _acces(env, evenement="24H MOTOS")
+    _parametrage(env)
+    _passages(env, datetime(2026, 6, 13, 13, 55))
+    for ident, s in _acces_lire(env).items():
+        assert s["ok"] is True, ident
+        assert (s["donnees"], s["mention"]) == HORS_DIRECT, ident
+        assert (s["releve_a"], s["perime"]) == (None, False), ident
+
+
+def test_portes_champs_du_bloc_seulement(env):
+    _acces(env)
+    _parametrage(env)
+    for m in (45, 50, 55):
+        _passages(env, datetime(2026, 6, 13, 13, m))
+    s = _acces_lire(env, "portes")["portes"]
+    d = s["donnees"]
+    assert set(d) == {"direct", "totaux", "alertes", "portes"} and d["direct"] is True
+    assert d["portes"] == [{"porte": "PORTE NORD", "mode": "entree", "niveau": "saturation",
+                            "charge": 2.0, "debit": {"entree": 1800, "sortie": 0}, "fermee": False}]
+    assert d["totaux"]["debit_entree"] == 1800 and d["totaux"]["portes_actives"] == 1
+    assert [a["porte"] for a in d["alertes"]][:1] == ["PORTE NORD"]
+    texte = json.dumps(s)
+    for interdit in ('"presents"', '"series"', '"fiches"', '"vignettes"'):
+        assert interdit not in texte
+
+
+def test_portes_sans_donnee_inconnu_et_non_zero(env):
+    _acces(env)
+    _parametrage(env)
+    s = _acces_lire(env, "portes")["portes"]
+    assert s["donnees"] == {"direct": True, "totaux": None, "alertes": None, "portes": None}
+    assert s["mention"] == "aucune donnée de porte"
+
+
+def test_portes_archive_jamais_servie_comme_direct(env):
+    """Live-controle au nom de l'epreuve mais active hors de sa fenetre : les
+    portes d'une archive ne passent pas pour du direct."""
+    _acces(env)
+    env["data_access"].update_one({"_id": "___GLOBAL___"}, {"$set": {
+        "activation_timestamp": datetime(2025, 6, 1)}})
+    _parametrage(env)
+    env["hsh_archive_tx_" + lf.archive_tag(EPREUVE, 2026)].insert_one({
+        "tranche": datetime(2026, 6, 13, 13, 0, tzinfo=timezone.utc), "checkpoint_id": "cp1",
+        "gate_name": "PORTE NORD", "entrees": 10, "sorties": 0})
+    s = _acces_lire(env, "portes")["portes"]
+    assert (s["donnees"], s["mention"]) == HORS_DIRECT
+
+
+@pytest.mark.parametrize("age,perime", [(2, False), (11, True)])
+def test_nuit_sans_passage(env, age, perime):
+    """Derniere tranche de 3 h : c'est le compteur qui dit si la collecte vit."""
+    _acces(env, age_min=age)
+    _parametrage(env)
+    _passages(env, datetime(2026, 6, 13, 11, 0))
+    d = _acces_lire(env, "portes", "presents")
+    for ident, s in d.items():
+        assert s["ok"] is True and s["perime"] is perime, ident
+        assert s["releve_a"] == meteo._iso_utc(MIDI - timedelta(minutes=age)), ident
+
+
+def test_sans_aucun_releve(env):
+    _acces(env, age_min=None)
+    _parametrage(env)
+    _passages(env, datetime(2026, 6, 13, 13, 55))
+    d = _acces_lire(env, "portes", "presents")
+    for ident, s in d.items():
+        assert s["perime"] is True and s["releve_a"] is None, ident
+        assert s["mention"] == "aucun relevé du compteur", ident
+    assert d["presents"]["donnees"] == {"direct": True, "valeur": None, "maximum": None}
+
+
+@pytest.mark.parametrize("current,limite,valeur,maximum", [
+    ("1200", "150000", 1200, 150000), ("1200", "0", 1200, None), ("0", None, 0, None),
+    ("N/A", "-1", None, None), ("", "", None, None)])
+def test_presents_valeur_et_maximum(env, current, limite, valeur, maximum):
+    _acces(env, current=current, upper_limit=limite)
+    s = _acces_lire(env, "presents")["presents"]
+    assert s["donnees"] == {"direct": True, "valeur": valeur, "maximum": maximum}
+
+
+def test_presents_vehicules_retires(env):
+    """Le meme calcul que l'accueil (presents_etat)."""
+    _acces(env, current="1200")
+    env["data_access"].update_one({"_id": "___GLOBAL___"}, {"$set": {
+        "corrections_compteurs": {"1": 100}}})
+    env["hsh_structure"].insert_one({"location_type": "Checkpoint", "location_id": "v1",
+                                     "parent_area": {"id": "1"}})
+    env["hsh_transactions_agg"].insert_one({
+        "checkpoint_id": "v1", "tranche": datetime(2026, 6, 13, 9, 0, tzinfo=timezone.utc),
+        "entrees_vehicules": 70, "sorties_vehicules": 20})
+    assert _acces_lire(env, "presents")["presents"]["donnees"]["valeur"] == 1050
+
+
+def _terrains(db, *terrains, **acces):
+    """terrains : (nom, cle, capacite, presents)."""
+    locations = [("1", "ENCEINTE GENERALE")] + [
+        (str(10 + n), t[0]) for n, t in enumerate(terrains) if t[3] is not None]
+    _acces(db, locations=locations, age_min=None, **acces)
+    for n, (_nom, _cle, _cap, presents) in enumerate(terrains):
+        if presents is not None:
+            _releve(db, str(10 + n), 2 + n, current=str(presents))
+    data = {"parkingsHoraires": [], "campingsHoraires": []}
+    for n, (nom, cle, capacite, _p) in enumerate(terrains):
+        data[cle].append({"id": n, "name": nom, "capacite": capacite,
+                          "ticketing": [{"product": "Q" if nom == "BLEU" else "P"}]})
+    _parametrage(db, **data)
+
+
+def test_parkings_tries_par_occupation_sans_vente(env):
+    # Les ventes rangeraient BLEU (9000) apres les autres : ordre par occupation
+    _terrains(env, ("VERT", "parkingsHoraires", 100, 79), ("ROUGE", "campingsHoraires", 100, 95),
+              ("BLEU", "parkingsHoraires", 100, 80), ("GRIS", "parkingsHoraires", 0, 500),
+              ("NOIR", "campingsHoraires", 200, None))
+    s = _acces_lire(env, "parkings")["parkings"]
+    t = lambda nom, genre, occupe, capacite, taux, niveau: {
+        "nom": nom, "type": genre, "occupe": occupe, "capacite": capacite, "taux": taux,
+        "niveau": niveau}
+    assert s["donnees"] == {"direct": True, "terrains": [
+        t("ROUGE", "camping", 95, 100, 95, "critique"),
+        t("BLEU", "parking", 80, 100, 80, "vigilance"),
+        t("VERT", "parking", 79, 100, 79, "normal"),
+        t("GRIS", "parking", 500, None, None, None),
+        t("NOIR", "camping", None, 200, None, None)]}
+    # Le releve le plus recent des terrains
+    assert s["releve_a"] == meteo._iso_utc(MIDI - timedelta(minutes=2)) and s["perime"] is False
+    plus_tard = _acces_lire(env, "parkings", maintenant=MIDI + timedelta(minutes=9))["parkings"]
+    assert plus_tard["perime"] is True
+
+
+def test_parkings_sans_releve(env):
+    _terrains(env, ("VERT", "parkingsHoraires", 100, None))
+    s = _acces_lire(env, "parkings")["parkings"]
+    assert s["perime"] is True and s["releve_a"] is None
+    assert s["mention"] == "aucun relevé des parkings"
+    assert s["donnees"]["terrains"][0]["occupe"] is None
+
+
+@pytest.mark.parametrize("pages,sources", [
+    (["portes"], {"portes"}), (["parkings"], {"parkings"}), (["cockpit"], set())])
+def test_droit_par_page_avec_cache_chaud(env, c, pages, sources):
+    _droits("widget-counters")
+    avant = _lire(c, *ACCES)["sources"]
+    assert all(s["ok"] for s in avant.values())
+    A.COL_GROUPS.update_one({"name": A.DEFAULT_GROUP_NAME}, {"$set": {"allowed_pages": pages}})
+    d = _lire(c, *ACCES)["sources"]
+    for ident in ("portes", "parkings"):
+        if ident in sources:
+            assert d[ident]["ok"] is True
+        else:
+            assert d[ident]["erreur"] == "non_autorise" and "donnees" not in d[ident]
+    assert d["presents"]["ok"] is True

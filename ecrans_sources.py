@@ -16,7 +16,8 @@ Une source = un bloc du catalogue (ecrans_perso.BLOCS) :
     cle(ctx)          part de la cle de cache propre a l'utilisateur (son filtre)
 
 Ajouter une source : ecrire lire(ctx) et l'inscrire dans SOURCES. Les calculs et
-les seuils sont ceux de Cockpit, jamais recopies ici ; une donnee absente leve
+les seuils sont ceux de Cockpit, jamais recopies ici (seule exception :
+TERRAIN_*, qui n'existent que dans un gabarit) ; une donnee absente leve
 (« indisponible ») ou vaut None, jamais zero.
 
 Conception : docs/superpowers/specs/2026-12-25-ecrans-personnalises-design.md
@@ -33,6 +34,9 @@ from zoneinfo import ZoneInfo
 import meteo
 import meteo_etat
 import meteo_horaire
+import portes_etat
+import presents_etat
+import terrains_fill
 import traffic
 import trafic_etat
 from titan_shared.meteo import seuils
@@ -45,6 +49,12 @@ TRAFIC_LIMITE_S = traffic.MONGO_MAX_AGE_SECONDS
 # Attente maximale d'un calcul deja en cours : au-dela « indisponible », pour ne
 # pas immobiliser les fils Waitress derriere une source lente
 ATTENTE_VERROU_S = 10
+# Age maximal du releve d'un compteur (portes, presents, parkings)
+COMPTEUR_LIMITE_S = 600
+# Occupation des terrains (%) : valeurs de capColor dans templates/terrains.html,
+# qu'on ne modifie pas ; reprises ici et nulle part ailleurs
+TERRAIN_VIGILANCE_PCT = 80
+TERRAIN_CRITIQUE_PCT = 95
 
 
 @dataclass
@@ -90,6 +100,17 @@ def _bloc_accueil(bloc):
             droits["blocs_accueil"] = get_user_allowed_blocks(payload)
         autorises = droits["blocs_accueil"]
         return autorises is None or bloc in autorises
+    return autorise
+
+
+def _page(page):
+    """Droit d'une page de la barre laterale (Configuration > Groupes)."""
+    def autorise(payload, droits):
+        if "pages" not in droits:
+            from app import _user_allowed_pages
+            droits["pages"] = _user_allowed_pages(payload)
+        pages = droits["pages"]
+        return pages is None or page in pages
     return autorise
 
 
@@ -262,10 +283,126 @@ def _lire_trafic(ctx):
                      releve_a=min(releves), limite_s=TRAFIC_LIMITE_S)
 
 
+# ---------------------------------------------------------------------------
+# Controle d'acces
+# ---------------------------------------------------------------------------
+
+def _acces_en_direct(ctx):
+    """Document global du live-controle, ou None s'il suit une autre epreuve :
+    jamais les chiffres d'une autre edition."""
+    if "acces" not in ctx.partage:
+        global_doc = presents_etat.read_global(ctx.db)
+        ctx.partage["acces"] = global_doc \
+            if presents_etat.edition_en_direct(global_doc, ctx.event) else None
+    return ctx.partage["acces"]
+
+
+def _hors_direct():
+    return _resultat({"direct": False}, mention="pas de contrôle d'accès en cours")
+
+
+def _releve_principal(ctx, global_doc):
+    """Dernier releve du compteur principal, ou None."""
+    if "releve_principal" not in ctx.partage:
+        lieu = presents_etat.principal_location(global_doc)
+        ctx.partage["releve_principal"] = lieu and ctx.db["data_access"].find_one(
+            {"requested_location_id": str(lieu.get("id")),
+             "requested_location_type": lieu.get("type") or "Area"},
+            sort=[("timestamp", -1)])
+    return ctx.partage["releve_principal"]
+
+
+def _resultat_compteur(donnees, releve_a, mention=None, sans_releve="aucun relevé du compteur"):
+    """La fraicheur vient du compteur, pas des passages : une nuit calme n'est
+    pas une panne. Sans aucun releve : perime, et dit."""
+    if releve_a is None:
+        mention = " ; ".join(m for m in (mention, sans_releve) if m)
+    return _resultat(donnees, releve_a=releve_a, limite_s=COMPTEUR_LIMITE_S, mention=mention,
+                     perime=releve_a is None)
+
+
+def _porte(p):
+    """Les champs du bloc ; la charge est celle qu'affiche le mur des portes."""
+    charge = p["charge"]
+    if p["fermee"]:
+        valeur = None
+    elif p["mode"] == "mixte":
+        connues = [v for v in (charge["entree"], charge["sortie"]) if v is not None]
+        valeur = max(connues) if connues else None
+    else:
+        valeur = charge["sortie" if p["mode"] == "sortie" else "entree"]
+    return {"porte": p["porte"], "mode": p["mode"], "niveau": p["niveau"], "charge": valeur,
+            "debit": {sens: p["debit"][sens] for sens in ("entree", "sortie")},
+            "fermee": p["fermee"]}
+
+
+def _lire_portes(ctx):
+    global_doc = _acces_en_direct(ctx)
+    if global_doc is None:
+        return _hors_direct()
+    etat = portes_etat.etat(ctx.db, ctx.event, ctx.year, vue="tv", maintenant=_heure_de_paris(ctx))
+    if etat["disponible"] and not etat["direct"]:
+        return _hors_direct()      # le jour d'une archive, pas celui-ci
+    releve = _releve_principal(ctx, global_doc) or {}
+    if not etat["disponible"]:
+        return _resultat_compteur(
+            {"direct": True, "totaux": None, "alertes": None, "portes": None},
+            releve.get("timestamp"), mention="aucune donnée de porte")
+    return _resultat_compteur(
+        {"direct": True, "totaux": etat["totaux"], "alertes": etat["alertes"],
+         "portes": [_porte(p) for p in etat["portes"]]}, releve.get("timestamp"))
+
+
+def _entier_positif(valeur):
+    try:
+        entier = int(valeur)
+    except (TypeError, ValueError):
+        return None
+    return entier if entier > 0 else None
+
+
+def _lire_presents(ctx):
+    global_doc = _acces_en_direct(ctx)
+    if global_doc is None:
+        return _hors_direct()
+    releve = _releve_principal(ctx, global_doc)
+    valeur = presents_etat.presents_principal(ctx.db, releve, global_doc, ctx.maintenant)
+    releve = releve or {}
+    return _resultat_compteur(
+        {"direct": True, "valeur": valeur,
+         "maximum": _entier_positif(releve.get("upper_limit"))}, releve.get("timestamp"))
+
+
+def _niveau_terrain(taux):
+    if taux is None:
+        return None
+    if taux >= TERRAIN_CRITIQUE_PCT:
+        return "critique"
+    return "vigilance" if taux >= TERRAIN_VIGILANCE_PCT else "normal"
+
+
+def _lire_parkings(ctx):
+    global_doc = _acces_en_direct(ctx)
+    if global_doc is None:
+        return _hors_direct()
+    terrains = terrains_fill.remplissage(ctx.db, ctx.event, str(ctx.year), global_doc)
+    # remplissage suit l'ordre des ventes : retrier, occupation inconnue en dernier
+    terrains.sort(key=lambda t: (t["taux"] is None, -(t["taux"] or 0), t["nom"]))
+    sortie = [{**{cle: t[cle] for cle in ("nom", "type", "occupe", "capacite", "taux")},
+               "niveau": _niveau_terrain(t["taux"])} for t in terrains]
+    return _resultat_compteur(
+        {"direct": True, "terrains": sortie},
+        max((t["releve"] for t in terrains if t["releve"]), default=None),
+        sans_releve="aucun relevé des parkings")
+
+
 SOURCES = {s.id: s for s in (
     Source("meteo", _lire_meteo, _bloc_accueil("widget-right-1"), 60),
     Source("pluie_vent", _lire_pluie_vent, _bloc_accueil("widget-right-1"), 60),
     Source("radar", _lire_radar, _bloc_accueil("widget-right-1"), 60),
+    Source("portes", _lire_portes, _page("portes"), 60),
+    Source("presents", _lire_presents, _bloc_accueil("widget-counters"), 30),
+    Source("parkings", _lire_parkings, _page("parkings"), 30),
     Source("temps_acces", _lire_temps_acces, _bloc_accueil("widget-parkings"), 30),
     Source("trafic", _lire_trafic, _bloc_accueil("widget-traffic"), 30),
 )}
