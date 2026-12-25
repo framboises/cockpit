@@ -1,5 +1,7 @@
-"""Ecrans personnalises : stockage et API.
+"""Ecrans personnalises : page "Mes ecrans", stockage et API.
 
+  GET    /mes-ecrans       page de gestion (static/js/mes_ecrans.js), hors de
+                           PAGE_REGISTRY : ouverte a tout compte humain
   GET    /api/ecrans       ecrans de l'utilisateur, version et catalogue autorise
                            (liste ordonnee des blocs autorises ayant une source)
   GET    /api/ecrans/donnees?sources=a,b
@@ -22,7 +24,7 @@ from datetime import datetime, timezone
 from functools import wraps
 
 from bson import ObjectId
-from flask import Blueprint, jsonify, request
+from flask import Blueprint, jsonify, render_template, request
 from pymongo.errors import DuplicateKeyError
 
 import ecrans_sources
@@ -229,6 +231,13 @@ def _version_a_jour(data, version):
 # ---------------------------------------------------------------------------
 # Routes
 # ---------------------------------------------------------------------------
+
+@ecrans_bp.route("/mes-ecrans", methods=["GET"])
+@_proprietaire
+def page_mes_ecrans(_user_id):
+    return render_template("mes_ecrans.html", user=request.user_payload,
+                           max_ecrans=MAX_ECRANS, nom_max=NOM_MAX, grilles_petit=GRILLES["petit"])
+
 
 @ecrans_bp.route("/api/ecrans", methods=["GET"])
 @_proprietaire

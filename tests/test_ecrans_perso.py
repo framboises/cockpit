@@ -267,3 +267,43 @@ def test_csrf_actif(env, monkeypatch):
     jeton = c.get("/api/csrf-token").get_json()["csrf_token"]
     rep = c.post("/api/ecrans", json=corps, headers={"X-CSRFToken": jeton})
     assert rep.status_code == 200, rep.get_data(as_text=True)
+
+
+def _restreindre(pages):
+    A.COL_GROUPS.delete_many({})
+    A.COL_GROUPS.insert_one({"name": A.DEFAULT_GROUP_NAME, "allowed_pages": pages})
+
+
+def test_page_ouverte_a_un_groupe_restreint(env):
+    """Hors de PAGE_REGISTRY : une restriction de pages ne la ferme pas."""
+    c = _client(env)
+    _restreindre(["cockpit"])
+    assert c.get("/doors").status_code == 302       # la restriction agit bien
+    rep = c.get("/mes-ecrans")
+    assert rep.status_code == 200
+    html = rep.get_data(as_text=True)
+    assert "js/mes_ecrans.js" in html and 'name="csrf-token"' in html
+
+
+def test_lien_de_la_barre_laterale(env):
+    c = _client(env)
+    _restreindre(["cockpit"])
+    html = c.get("/mes-ecrans").get_data(as_text=True)
+    assert html.count('href="/mes-ecrans"') == 1
+    assert 'href="/mes-ecrans" class="nav-btn is-active"' in html
+    # Juste apres Cockpit, avant le groupe << Ecrans TV >>
+    assert html.index('href="/"') < html.index('href="/mes-ecrans"') < html.index('href="/?tv=1"')
+    # Lien present aussi pour un groupe sans la page Cockpit
+    _restreindre(["portes"])
+    assert 'href="/mes-ecrans"' in c.get("/mes-ecrans").get_data(as_text=True)
+
+
+def test_page_refusee_a_un_afficheur(env):
+    c = A.app.test_client()
+    c.set_cookie("access_token", _jeton(env))
+    _erreur(c.get("/mes-ecrans"), 403, "borne_refusee")
+
+
+def test_page_sans_jeton_renvoyee_au_portail(env):
+    rep = A.app.test_client().get("/mes-ecrans", headers={"Accept": "text/html"})
+    assert rep.status_code == 302 and "mes-ecrans" in rep.location

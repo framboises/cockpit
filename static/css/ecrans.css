@@ -1,0 +1,182 @@
+/* ecrans.css -- ecrans personnalises : page de gestion /mes-ecrans.
+   Page claire comme le reste de Cockpit ; seuls les apercus sont sombres,
+   comme les ecrans qu'ils representent. */
+
+.ecr-header-ico { font-size: 22px; color: var(--brand); }
+.ecr-compte {
+  font-size: .78rem; font-weight: 700; color: var(--brand-strong);
+  background: var(--brand-light); padding: 2px 8px; border-radius: 999px;
+}
+.ecr-compte:empty { display: none; }
+
+.ecr-main { flex: 1; min-height: 0; overflow-y: auto; padding: 24px 24px 72px; } /* bas : bulle Alfred */
+.ecr-intro { max-width: 70ch; margin: 0 0 20px; line-height: 1.5; color: var(--muted); }
+.ecr-liste {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr));
+  gap: 20px; max-width: 1400px;
+}
+
+/* --- Emplacements --------------------------------------------------- */
+
+.ecr-carte, .ecr-vide { border-radius: var(--radius-lg); min-width: 0; }
+.ecr-carte {
+  display: flex; flex-direction: column; padding: 14px;
+  background: var(--card); border: 1px solid var(--line); box-shadow: var(--shadow-sm);
+}
+.ecr-nom { margin-top: 14px; font-size: 1.15rem; line-height: 1.3; overflow-wrap: anywhere; }
+.ecr-infos { display: flex; align-items: center; gap: 6px; margin: 4px 0 0; font-size: .88rem; color: var(--text); }
+.ecr-infos .material-symbols-outlined { font-size: 19px; color: var(--muted); }
+.ecr-contenu { margin: 8px 0 16px; font-size: .88rem; line-height: 1.45; color: var(--muted); }
+.ecr-pied { margin-top: auto; }
+.ecr-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.ecr-actions[hidden] { display: none; }
+
+.ecr-vide {
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px;
+  min-height: 220px; padding: 24px; font: inherit; color: var(--text); cursor: pointer;
+  background: transparent; border: 2px dashed #a9b8c9;
+  transition: border-color .15s, background .15s;
+}
+.ecr-vide .material-symbols-outlined { font-size: 34px; color: var(--brand); }
+.ecr-vide-titre { font-size: 1.05rem; font-weight: 600; }
+.ecr-vide-texte { font-size: .88rem; color: var(--muted); }
+.ecr-vide:hover { border-color: var(--brand); background: var(--card); }
+
+.ecr-panne {
+  grid-column: 1 / -1; padding: 18px; background: var(--card);
+  border: 1px solid var(--line); border-radius: var(--radius-lg);
+}
+.ecr-panne p { margin: 0 0 14px; line-height: 1.5; }
+
+/* --- Apercu schematique --------------------------------------------- */
+
+.ecr-apercu {
+  display: grid; place-items: center; height: 200px; padding: 12px;
+  background: var(--bg); border-radius: var(--radius-md);
+}
+.ecr-dalle {
+  display: grid; gap: 3px;
+  grid-template-columns: repeat(var(--c), minmax(0, 1fr));
+  grid-template-rows: repeat(var(--l), minmax(0, 1fr));
+  background: #0f172a; border: 4px solid #334155; border-radius: 8px;
+}
+.ecr-apercu-tele .ecr-dalle { height: 160px; max-width: 100%; aspect-ratio: 16 / 9; border-width: 3px; border-radius: 4px; }
+.ecr-apercu-ordinateur .ecr-dalle { height: 160px; max-width: 100%; aspect-ratio: 16 / 10; border-bottom-width: 12px; }
+.ecr-bloc {
+  display: grid; place-items: center; overflow: hidden;
+  color: #e2e8f0; background: #29415f; border-radius: 3px;
+}
+.ecr-bloc .material-symbols-outlined { font-size: 22px; }
+
+/* Petit afficheur : des cadrans ronds dans un boitier */
+.ecr-apercu-petit .ecr-dalle {
+  --cote: min(64px, (100cqw - 40px) / var(--c));
+  grid-template-columns: repeat(var(--c), var(--cote));
+  grid-template-rows: repeat(var(--l), var(--cote));
+  gap: 6px; padding: 8px; border-radius: 12px;
+}
+.ecr-apercu-petit { container-type: inline-size; }
+.ecr-case { border: 1px dashed #64748b; border-radius: 50%; }
+.ecr-apercu-petit .ecr-bloc { border-radius: 50%; box-shadow: inset 0 0 0 2px #7dd3fc; }
+
+/* --- Boutons et champs ---------------------------------------------- */
+
+.ecr-btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  min-height: 40px; padding: 0 12px; font: inherit; font-size: .88rem; font-weight: 600;
+  color: var(--text); background: var(--card); cursor: pointer;
+  border: 1px solid var(--line); border-radius: var(--radius-sm);
+}
+.ecr-btn .material-symbols-outlined { font-size: 19px; }
+.ecr-btn:hover { background: var(--bg); color: var(--text); }
+.ecr-btn-principal { color: #fff; background: var(--brand); border-color: var(--brand); }
+.ecr-btn-principal:hover { color: #fff; background: var(--brand-hover); }
+.ecr-btn-danger { color: #b91c1c; }
+.ecr-btn-danger:hover { color: #b91c1c; background: var(--danger-light); }
+.ecr-btn-rouge { color: #fff; background: var(--danger); border-color: var(--danger); }
+.ecr-btn-rouge:hover { color: #fff; background: #b91c1c; }
+.ecr-btn:disabled { opacity: .55; cursor: default; }
+
+.ecr-champ {
+  display: block; width: 100%; min-height: 44px; padding: 0 12px;
+  font: inherit; font-size: 1rem; color: var(--text);
+  background: var(--card); border: 1px solid #94a3b8; border-radius: var(--radius-sm);
+}
+.ecr-champ[aria-invalid="true"] { border-color: var(--danger); }
+
+.ecr-main :is(a, button, input):focus-visible,
+.ecr-dialogue :is(button, .ecr-champ):focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+
+.ecr-adresse { display: block; margin-top: 12px; font-size: .85rem; color: var(--muted); }
+.ecr-adresse .ecr-champ { margin-top: 6px; font-size: .9rem; }
+
+.ecr-confirmation { padding: 12px; background: var(--danger-light); border-radius: var(--radius-md); }
+.ecr-confirmation p { margin: 0 0 12px; font-size: .92rem; line-height: 1.4; overflow-wrap: anywhere; }
+
+/* --- Creation ------------------------------------------------------- */
+
+.ecr-dialogue {
+  width: min(760px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); padding: 0;
+  color: var(--text); background: var(--card);
+  border: none; border-radius: var(--radius-lg); box-shadow: var(--shadow-lg);
+}
+.ecr-dialogue::backdrop { background: rgba(15, 23, 42, .55); }
+.ecr-dialogue form { display: flex; flex-direction: column; max-height: calc(100dvh - 24px); }
+.ecr-dialogue-tete, .ecr-dialogue-pied { display: flex; align-items: center; gap: 10px; padding: 14px 20px; flex-shrink: 0; }
+.ecr-dialogue-tete { border-bottom: 1px solid var(--line); }
+.ecr-dialogue-tete h2 { font-size: 1.15rem; }
+.ecr-etape { font-size: .85rem; color: var(--muted); }
+.ecr-fermer {
+  display: grid; place-items: center; width: 40px; height: 40px; margin-left: auto; padding: 0;
+  color: var(--text); background: transparent; border: none; border-radius: var(--radius-sm); cursor: pointer;
+}
+.ecr-fermer:hover { background: var(--bg); }
+.ecr-dialogue-corps { min-height: 0; overflow-y: auto; padding: 20px; }
+.ecr-dialogue-pied { justify-content: space-between; border-top: 1px solid var(--line); }
+
+.ecr-label { display: block; margin-bottom: 8px; padding: 0; font-weight: 600; }
+.ecr-aide { margin: 8px 0 0; font-size: .88rem; line-height: 1.45; color: var(--muted); }
+.ecr-erreur { margin: 14px 0 0; font-weight: 500; line-height: 1.45; color: #b91c1c; }
+.ecr-erreur:empty { display: none; }
+.ecr-groupe { min-width: 0; margin: 0 0 18px; padding: 0; border: none; }
+
+/* Cartes a choix unique : le bouton radio reste la, invisible, pour le
+   clavier et les lecteurs d'ecran */
+.ecr-type, .ecr-grille { position: relative; cursor: pointer; }
+.ecr-type input, .ecr-grille input { position: absolute; inset: 0; margin: 0; opacity: 0; cursor: pointer; }
+.ecr-type-corps, .ecr-grille-corps {
+  display: flex; flex-direction: column; height: 100%;
+  border: 2px solid var(--line); border-radius: var(--radius-md);
+}
+:is(.ecr-type, .ecr-grille):hover > span { border-color: #94a3b8; }
+:is(.ecr-type, .ecr-grille) input:checked + span { border-color: var(--brand); background: var(--brand-light); }
+:is(.ecr-type, .ecr-grille) input:focus-visible + span { outline: 2px solid var(--brand); outline-offset: 2px; }
+
+.ecr-types { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.ecr-type-corps { gap: 4px; padding: 18px 16px; }
+.ecr-type-corps .material-symbols-outlined { font-size: 40px; color: var(--brand); }
+.ecr-type-titre { margin-top: 6px; font-size: 1.05rem; font-weight: 600; }
+.ecr-type-texte { font-size: .88rem; line-height: 1.4; color: var(--muted); }
+
+.ecr-grilles { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; }
+.ecr-grille-corps { align-items: center; justify-content: space-between; gap: 10px; padding: 12px 6px; font-size: .88rem; }
+.ecr-grille-dessin { display: grid; grid-template-columns: repeat(var(--c), 14px); gap: 4px; margin: auto; }
+.ecr-grille-dessin i { height: 14px; border: 2px solid var(--brand); border-radius: 50%; }
+.ecr-grille-dim { color: var(--muted); }
+
+@media (max-width: 640px) {
+  .ecr-main { padding: 16px 12px 72px; }
+  .ecr-actions .ecr-btn { flex-grow: 1; }
+  .ecr-vide { min-height: 150px; }
+  .ecr-types { grid-template-columns: minmax(0, 1fr); gap: 10px; }
+  .ecr-type-corps { display: grid; grid-template-columns: 40px minmax(0, 1fr); column-gap: 14px; row-gap: 2px; padding: 12px; }
+  .ecr-type-corps .material-symbols-outlined { grid-row: span 2; align-self: center; }
+  .ecr-type-titre { margin-top: 0; }
+  .ecr-grilles { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .ecr-dialogue-tete, .ecr-dialogue-pied { padding: 12px 16px; }
+  .ecr-dialogue-corps { padding: 16px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ecr-vide { transition: none; }
+}
