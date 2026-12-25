@@ -238,7 +238,8 @@ def _version_a_jour(data, version):
 @_proprietaire
 def page_mes_ecrans(_user_id):
     return render_template("mes_ecrans.html", user=request.user_payload,
-                           max_ecrans=MAX_ECRANS, nom_max=NOM_MAX, grilles_petit=GRILLES["petit"])
+                           max_ecrans=MAX_ECRANS, nom_max=NOM_MAX, grilles_petit=GRILLES["petit"],
+                           blocs=BLOCS)
 
 
 @ecrans_bp.route("/mes-ecrans/<ident>", methods=["GET"])

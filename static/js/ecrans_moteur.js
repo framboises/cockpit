@@ -181,6 +181,107 @@
   }
 
   // ------------------------------------------------------------------
+  // Un bloc : { noeud, corps, pied, options, reponse, succes, vu, erreur }. Commun
+  // a l'affichage, a son detail et a l'apercu de l'editeur.
+  // ------------------------------------------------------------------
+
+  function entete(info) { return [icone(info.icone), el("span", "", info.label)]; }
+
+  function rendu(id, type, enDetail) {
+    var f = (type === "petit" && !enDetail ? window.EcransInstruments : window.EcransBlocs)[id];
+    return typeof f === "function" ? f : null;
+  }
+
+  // Un bloc plus grand que son minimum grossit, chiffre principal en tete
+  function placerNoeud(noeud, b, type, info) {
+    noeud.style.gridColumn = (b.x + 1) + " / span " + b.w;
+    noeud.style.gridRow = (b.y + 1) + " / span " + b.h;
+    var part = type === "petit" ? 1 : Math.min(b.w / info.min_w, b.h / info.min_h);
+    noeud.style.setProperty("--texte", Math.min(1.5, Math.sqrt(part)).toFixed(3));
+    noeud.style.setProperty("--chiffre", Math.min(1.8, Math.sqrt(part)).toFixed(3));
+  }
+
+  function creerNoeud(b, type, info) {
+    var corps = el("div", "ecb-corps");
+    var pied = el("div", "ecb-pied");
+    // Un instrument porte son propre titre, plus court
+    var titre = type === "petit" ? null : el.apply(null, ["h2", "ecb-titre"].concat(entete(info)));
+    var noeud = el("section", type === "petit" ? "ecb eci" : "ecb", titre, corps, pied);
+    placerNoeud(noeud, b, type, info);
+    return { noeud: noeud, corps: corps, pied: pied };
+  }
+
+  function situationDe(id, b, type, maintenant) {
+    return !b.reponse && rendu(id, type) ? "attente" : etatBloc(b.reponse, maintenant);
+  }
+
+  // cible : le bloc lui-meme, ou la fenetre de detail
+  function remplir(cible, id, b, type, situation, maintenant, enDetail) {
+    var r = b.reponse;
+    var instrument = type === "petit" && !enDetail;       // sans pied, sauf l'age d'une mesure perimee
+    function annoncer(texte, nomIcone) {
+      if (instrument) window.EcransInstruments.annoncer(cible.corps, window.EcransInstruments.titres[id] || id, texte, nomIcone);
+      else cible.corps.replaceChildren(outils.message(texte, nomIcone));
+    }
+    cible.noeud.dataset.etat = situation;
+    cible.pied.replaceChildren();
+    if (situation === "attente") {
+      annoncer("Chargement", "hourglass_empty");
+      return;
+    }
+    if (situation === "refuse") {
+      annoncer("Non autorisé", "lock");
+      if (!instrument) cible.pied.append("Votre groupe n'a pas accès à cette donnée.");
+      return;
+    }
+    if (situation === "perime") {
+      cible.pied.append(el("strong", "ecb-alerte", icone("history"), el("span", "",
+        (instrument ? agePeremption : raisonPeremption)(r, maintenant))));
+    }
+    var mention = r && r.mention ? el("span", "", r.mention) : "";
+    if (situation !== "panne") {
+      // Le pied d'abord : le rendu coupe ses listes a la hauteur qui reste
+      if (!instrument) cible.pied.append(mention);
+      if (situation === "ok" && !instrument) {
+        cible.pied.append(el("span", "", r.releve_a ? "relevé de " + outils.heure(r.releve_a) : "lu à " + outils.heure(r.lu_a)));
+      }
+      try {
+        var mentionAffichee = rendu(id, type, enDetail)(cible.corps, r.donnees, { type: type, options: b.options,
+          reponse: r, maintenant: maintenant, detail: enDetail });
+        if (mentionAffichee && mention) mention.remove();
+        return;
+      } catch (e) {
+        if (!b.erreur) console.error("[Ecran] bloc " + id, e);   // une fois, pas a chaque lecture
+        b.erreur = true;
+        cible.noeud.dataset.etat = "panne";
+      }
+    }
+    annoncer("Données indisponibles", "cloud_off");
+    cible.pied.replaceChildren(b.succes && !instrument ? "Dernières données à " + outils.heure(b.succes) : "");
+  }
+
+  // ------------------------------------------------------------------
+  // Requetes
+  // ------------------------------------------------------------------
+
+  // Rend le corps JSON, ou rejette : "session", "compte" ou "reseau"
+  function lire(url) {
+    var controle = new AbortController();
+    var garde = setTimeout(function () { controle.abort(); }, DELAI_MS);
+    return fetch(url, { cache: "no-store", credentials: "same-origin", redirect: "manual", signal: controle.signal })
+      .then(function (rep) {
+        if (rep.status === 401) throw "session";
+        // Redirection : compte sans acces a Cockpit (role_required)
+        if (rep.type === "opaqueredirect" || rep.status === 403 || rep.status === 404) throw "compte";
+        if (!rep.ok) throw "reseau";
+        return rep.json();
+      })
+      .finally(function () { clearTimeout(garde); });
+  }
+
+  function urlDonnees(ids) { return "/api/ecrans/donnees?sources=" + ids.join(","); }
+
+  // ------------------------------------------------------------------
   // Affichage
   // ------------------------------------------------------------------
 
@@ -261,8 +362,6 @@
       racine.append(fenetre);
     }
 
-    function entete(info) { return [icone(info.icone), el("span", "", info.label)]; }
-
     function ouvrirDetail(id) {
       detail = id;
       grand.titre.replaceChildren.apply(grand.titre, entete(catalogue[id]));
@@ -270,11 +369,6 @@
       fenetre.showModal();
       grand.noeud.scrollTop = 0;
       dessinerBloc(id);
-    }
-
-    function rendu(id, enDetail) {
-      var f = (petit && !enDetail ? window.EcransInstruments : window.EcransBlocs)[id];
-      return typeof f === "function" ? f : null;
     }
 
     function construire() {
@@ -290,31 +384,21 @@
       grille.replaceChildren();
       ecran.blocs.forEach(function (b) {
         var info = catalogue[b.bloc] || { label: b.bloc, icone: "help", min_w: 3, min_h: 2 };
-        var corps = el("div", "ecb-corps");
-        var pied = el("div", "ecb-pied");
-        // Un instrument porte son propre titre, plus court
-        var titre = petit ? null : el.apply(null, ["h2", "ecb-titre"].concat(entete(info)));
-        var noeud = el("section", petit ? "ecb eci" : "ecb", titre, corps, pied);
-        noeud.style.gridColumn = (b.x + 1) + " / span " + b.w;
-        noeud.style.gridRow = (b.y + 1) + " / span " + b.h;
-        // Un bloc plus grand que son minimum grossit, chiffre principal en tete
-        var part = petit ? 1 : Math.min(b.w / info.min_w, b.h / info.min_h);
-        noeud.style.setProperty("--texte", Math.min(1.5, Math.sqrt(part)).toFixed(3));
-        noeud.style.setProperty("--chiffre", Math.min(1.8, Math.sqrt(part)).toFixed(3));
-        if (fenetre && rendu(b.bloc, true)) {
+        var cree = creerNoeud(b, ecran.type, info);
+        if (fenetre && rendu(b.bloc, ecran.type, true)) {
           var bouton = el("button", "ecb-ouvrir");
           bouton.type = "button";
           bouton.setAttribute("aria-label", "Détail : " + info.label);
           bouton.addEventListener("click", function () { ouvrirDetail(b.bloc); });
-          noeud.append(bouton);
+          cree.noeud.append(bouton);
         }
-        grille.append(noeud);
+        grille.append(cree.noeud);
         var ancien = anciens[b.bloc] || {};
-        blocs[b.bloc] = { noeud: noeud, corps: corps, pied: pied, options: b.options || {},
-          reponse: ancien.reponse, succes: ancien.succes || null, vu: "" };
+        blocs[b.bloc] = Object.assign(cree, { options: b.options || {},
+          reponse: ancien.reponse, succes: ancien.succes || null, vu: "" });
       });
       var avant = etat;
-      etat = creerEtat(Object.keys(blocs).filter(function (id) { return rendu(id); }));
+      etat = creerEtat(Object.keys(blocs).filter(function (id) { return rendu(id, ecran.type); }));
       if (avant) {
         Object.keys(etat.sources).forEach(function (id) { if (avant.sources[id]) etat.sources[id] = avant.sources[id]; });
         // Requete en vol, echecs et reprise ne dependent pas de l'ecran montre
@@ -378,68 +462,20 @@
 
     // --- Blocs -------------------------------------------------------
 
-    function remplir(cible, id, situation, enDetail) {
-      var b = blocs[id];
-      var r = b.reponse;
-      var instrument = petit && !enDetail;       // sans pied, sauf l'age d'une mesure perimee
-      function annoncer(texte, nomIcone) {
-        if (instrument) window.EcransInstruments.annoncer(cible.corps, window.EcransInstruments.titres[id] || id, texte, nomIcone);
-        else cible.corps.replaceChildren(outils.message(texte, nomIcone));
-      }
-      cible.noeud.dataset.etat = situation;
-      cible.pied.replaceChildren();
-      if (situation === "attente") {
-        annoncer("Chargement", "hourglass_empty");
-        return;
-      }
-      if (situation === "refuse") {
-        annoncer("Non autorisé", "lock");
-        if (!instrument) cible.pied.append("Votre groupe n'a pas accès à cette donnée.");
-        return;
-      }
-      if (situation === "perime") {
-        cible.pied.append(el("strong", "ecb-alerte", icone("history"), el("span", "",
-          (instrument ? agePeremption : raisonPeremption)(r, maintenant()))));
-      }
-      var mention = r && r.mention ? el("span", "", r.mention) : "";
-      if (situation !== "panne") {
-        // Le pied d'abord : le rendu coupe ses listes a la hauteur qui reste
-        if (!instrument) cible.pied.append(mention);
-        if (situation === "ok" && !instrument) {
-          cible.pied.append(el("span", "", r.releve_a ? "relevé de " + outils.heure(r.releve_a) : "lu à " + outils.heure(r.lu_a)));
-        }
-        try {
-          var mentionAffichee = rendu(id, enDetail)(cible.corps, r.donnees, { type: ecran.type, options: b.options,
-            reponse: r, maintenant: maintenant(), detail: enDetail });
-          if (mentionAffichee && mention) mention.remove();
-          return;
-        } catch (e) {
-          if (!b.erreur) console.error("[Ecran] bloc " + id, e);   // une fois, pas a chaque lecture
-          b.erreur = true;
-          cible.noeud.dataset.etat = "panne";
-        }
-      }
-      annoncer("Données indisponibles", "cloud_off");
-      cible.pied.replaceChildren(b.succes && !instrument ? "Dernières données à " + outils.heure(b.succes) : "");
-    }
-
-    function situationDe(id) {
-      var r = blocs[id].reponse;
-      return !r && rendu(id) ? "attente" : etatBloc(r, maintenant());
-    }
+    function etatActuel(id) { return situationDe(id, blocs[id], ecran.type, maintenant()); }
 
     function dessinerBloc(id) {
       var b = blocs[id];
-      var situation = situationDe(id);
+      var situation = etatActuel(id);
       b.vu = cleDessin(b.reponse, situation, maintenant());
-      remplir(b, id, situation, false);
-      if (detail === id) remplir(grand, id, situation, true);
+      remplir(b, id, b, ecran.type, situation, maintenant(), false);
+      if (detail === id) remplir(grand, id, b, ecran.type, situation, maintenant(), true);
     }
 
     // Redessine ce que le temps a change ; tout si `force`
     function dessiner(force) {
       Object.keys(blocs).forEach(function (id) {
-        if (force || blocs[id].vu !== cleDessin(blocs[id].reponse, situationDe(id), maintenant())) dessinerBloc(id);
+        if (force || blocs[id].vu !== cleDessin(blocs[id].reponse, etatActuel(id), maintenant())) dessinerBloc(id);
       });
     }
 
@@ -469,21 +505,6 @@
     }
 
     // --- Requetes ----------------------------------------------------
-
-    // Rend le corps JSON, ou rejette : "session", "compte" ou "reseau"
-    function lire(url) {
-      var controle = new AbortController();
-      var garde = setTimeout(function () { controle.abort(); }, DELAI_MS);
-      return fetch(url, { cache: "no-store", credentials: "same-origin", redirect: "manual", signal: controle.signal })
-        .then(function (rep) {
-          if (rep.status === 401) throw "session";
-          // Redirection : compte sans acces a Cockpit (role_required)
-          if (rep.type === "opaqueredirect" || rep.status === 403 || rep.status === 404) throw "compte";
-          if (!rep.ok) throw "reseau";
-          return rep.json();
-        })
-        .finally(function () { clearTimeout(garde); });
-    }
 
     function demander(url, recevoir) {
       noterEnvoi(etat, performance.now());
@@ -548,7 +569,7 @@
       var t = performance.now();
       if (supprime || !libre(etat, t) || (window.CockpitSession && window.CockpitSession.coupee())) return;
       var dues = sourcesDues(etat, t);
-      if (dues.length) demander("/api/ecrans/donnees?sources=" + dues.join(","), recevoirDonnees);
+      if (dues.length) demander(urlDonnees(dues), recevoirDonnees);
       else if (t - ecranLu >= RYTHME_DEFAUT_S * S) demander("/api/ecrans", recevoirEcrans);
     }
 
@@ -597,8 +618,113 @@
     tic();
   }
 
+  // ------------------------------------------------------------------
+  // Apercu de l'editeur : les memes blocs, en direct, sans page autour
+  // ------------------------------------------------------------------
+
+  // grille : le noeud .ecran-grille ; signaler(code) : apres chaque requete, null si
+  // elle a abouti, sinon "session", "compte" ou "reseau".
+  // Reponses et rythmes sont gardes quand un bloc est retire ou l'editeur ferme :
+  // le remettre ou rouvrir ne redemande rien avant l'heure.
+  function creerApercu(grille, catalogue, signaler) {
+    var blocs = {};            // id -> bloc ; noeud null s'il n'est pas montre
+    var etat = creerEtat([]);
+    var type = "";
+    var decalage = 0;
+    var minuterie = null;
+
+    function maintenant() { return Date.now() + decalage; }
+
+    function montres() { return Object.keys(blocs).filter(function (id) { return blocs[id].noeud; }); }
+
+    function dessinerBloc(id) {
+      var b = blocs[id];
+      var situation = situationDe(id, b, type, maintenant());
+      b.vu = cleDessin(b.reponse, situation, maintenant());
+      remplir(b, id, b, type, situation, maintenant(), false);
+    }
+
+    function dessiner(force) {
+      montres().forEach(function (id) {
+        var b = blocs[id];
+        if (force || b.vu !== cleDessin(b.reponse, situationDe(id, b, type, maintenant()), maintenant())) dessinerBloc(id);
+      });
+    }
+
+    function retirer(id) {
+      blocs[id].noeud.remove();
+      blocs[id].noeud = null;
+    }
+
+    // Garde les noeuds deja poses : le focus et un geste en cours y tiennent
+    function montrer(ecran) {
+      var dims = ecran.grille.split("x");
+      grille.style.setProperty("--c", dims[0]);
+      grille.style.setProperty("--l", dims[1]);
+      var voulus = ecran.blocs.map(function (b) { return b.bloc; });
+      montres().forEach(function (id) { if (type !== ecran.type || voulus.indexOf(id) < 0) retirer(id); });
+      type = ecran.type;
+      ecran.blocs.forEach(function (pose) {
+        var id = pose.bloc;
+        var b = blocs[id] = blocs[id] || { noeud: null, reponse: undefined, succes: null, vu: "" };
+        b.options = pose.options;
+        if (b.noeud) placerNoeud(b.noeud, pose, type, catalogue[id]);
+        else {
+          Object.assign(b, creerNoeud(pose, type, catalogue[id]), { erreur: false });
+          grille.append(b.noeud);
+        }
+        if (rendu(id, type) && !etat.sources[id]) etat.sources[id] = creerEtat([id]).sources[id];
+      });
+      dessiner(true);
+    }
+
+    function recevoir(d) {
+      decalage = Date.parse(d.maintenant) - Date.now();
+      noterReponse(etat, d.sources, performance.now());
+      Object.keys(d.sources).forEach(function (id) {
+        var r = blocs[id].reponse = d.sources[id];
+        if (r.ok) blocs[id].succes = r.releve_a || r.lu_a;
+        if (blocs[id].noeud) dessinerBloc(id);
+      });
+      signaler(null);
+    }
+
+    function tic() {
+      var t = performance.now();
+      dessiner();
+      var dues = sourcesDues(etat, t).filter(function (id) { return blocs[id].noeud; });
+      if (!dues.length) return;
+      noterEnvoi(etat, t);
+      lire(urlDonnees(dues)).then(function (d) {
+        try { recevoir(d); } catch (e) {
+          console.error("[Ecran] réponse non traitée", e);
+          noterAnomalie(etat, performance.now());
+        }
+      }, function (e) {
+        noterEchec(etat, performance.now());
+        signaler(typeof e === "string" ? e : "reseau");
+      });
+    }
+
+    if (document.fonts) document.fonts.ready.then(function () { dessiner(true); });
+
+    return {
+      montrer: montrer,
+      noeud: function (id) { return blocs[id].noeud; },
+      demarrer: function () {
+        if (minuterie !== null) return;
+        minuterie = setInterval(tic, S);
+        tic();
+      },
+      arreter: function () {
+        clearInterval(minuterie);
+        minuterie = null;
+      }
+    };
+  }
+
   var EcransMoteur = {
-    demarrer: demarrer, creerEtat: creerEtat, sourcesDues: sourcesDues, noterEnvoi: noterEnvoi,
+    demarrer: demarrer, creerApercu: creerApercu, creerEtat: creerEtat, sourcesDues: sourcesDues, noterEnvoi: noterEnvoi,
     noterReponse: noterReponse, noterEchec: noterEchec, noterReveil: noterReveil,
     noterAnomalie: noterAnomalie, estPanne: estPanne, injoignable: injoignable, etatBloc: etatBloc,
     raisonPeremption: raisonPeremption, agePeremption: agePeremption, geste: geste, ecranVoisin: ecranVoisin,

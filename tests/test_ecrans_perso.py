@@ -1,5 +1,8 @@
 """Ecrans personnalises : stockage et API (ecrans_perso.py), sur la vraie
 application et ses hooks, contre un MongoDB local jetable."""
+import json
+import re
+
 import pytest
 
 import app as A
@@ -283,6 +286,9 @@ def test_page_ouverte_a_un_groupe_restreint(env):
     assert rep.status_code == 200
     html = rep.get_data(as_text=True)
     assert "js/mes_ecrans.js" in html and 'name="csrf-token"' in html
+    # L'editeur connait aussi les blocs dont le droit a ete retire
+    catalogue = json.loads(re.search(r"window\.__ecranBlocs = (.*);", html).group(1))
+    assert catalogue == E.BLOCS
 
 
 def test_lien_de_la_barre_laterale(env):
@@ -296,6 +302,25 @@ def test_lien_de_la_barre_laterale(env):
     # Lien present aussi pour un groupe sans la page Cockpit
     _restreindre(["portes"])
     assert 'href="/mes-ecrans"' in c.get("/mes-ecrans").get_data(as_text=True)
+
+
+@pytest.mark.parametrize("chemin", ["/", "/doors"])
+def test_lien_absent_pour_un_compte_borne(env, chemin):
+    """Un compte borne n'a pas d'ecrans : le lien menerait a un refus. Le reste
+    de la barre laterale est le meme que pour un humain de meme role."""
+    args = "?event=SAISON&year=2026"
+    humain = _client(env).get(chemin + args)
+    c = A.app.test_client()
+    c.set_cookie("access_token", _jeton(env))
+    borne = c.get(chemin + args)
+    assert humain.status_code == borne.status_code == 200
+
+    def liens(rep):
+        html = rep.get_data(as_text=True)
+        nav = html[html.index('<nav class="sidebar-nav">'):html.index("</nav>")]
+        return re.findall(r'<a href="([^"]+)"', nav)
+    assert "/mes-ecrans" in liens(humain) and "/mes-ecrans" not in liens(borne)
+    assert [h for h in liens(humain) if h != "/mes-ecrans"] == liens(borne)
 
 
 def test_page_refusee_a_un_afficheur(env):

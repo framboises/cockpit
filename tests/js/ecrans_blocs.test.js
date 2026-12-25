@@ -126,14 +126,13 @@ test("etatPorte et bilanPortes : charge inconnue", () => {
   assert.deepEqual(O.bilanPortes([{ niveau: "vigilance" }, { niveau: "critique" }], []), ["critique", "Critique"]);
 });
 
-test("etatRafale, etatRemplissage, etatIntrusions : null n'est pas sain", () => {
+test("etatRafale, etatRemplissage : null n'est pas sain", () => {
   const s = [40, 60, 80];
   assert.equal(O.etatRafale(null, s), null);
   assert.deepEqual([0, 40, 63, 80].map((r) => O.etatRafale(r, s)[0]), ["ok", "vigilance", "danger", "critique"]);
   assert.equal(O.etatRemplissage({ taux: null, niveau: null }), null);
   assert.equal(O.etatRemplissage({ taux: null, niveau: "normal" }), null);
   assert.deepEqual(O.etatRemplissage({ taux: 0, niveau: "normal" }), ["ok", "Normal"]);
-  assert.deepEqual([null, 0, 2].map(O.etatIntrusions), ["neutre", "ok", "critique"]);
 });
 
 test("bilanIntrusions : en cours, inconnu, a traiter, puis rien", () => {
@@ -190,4 +189,25 @@ test("evenementsAVenir : la minute en cours compte encore", () => {
   const e = (debut) => ({ debut });
   const l = [e("2026-07-15T11:59:00Z"), e("2026-07-15T12:00:00Z"), e("2026-07-15T13:00:00Z")];
   assert.deepEqual(O.evenementsAVenir(l, T0 + 30000), l.slice(1));
+});
+
+// Juste assez de DOM pour lire les classes et le texte d'un rendu
+function noeud(tag) {
+  return { tag, className: "", style: {}, enfants: [], setAttribute() {},
+    append(...n) { this.enfants.push(...n); }, replaceChildren(...n) { this.enfants = n; } };
+}
+function parcourir(n) { return typeof n === "string" ? [] : [n].concat(...n.enfants.map(parcourir)); }
+
+test("bloc intrusions : meme etat que l'instrument", (t) => {
+  global.document = { createElement: noeud };
+  t.after(() => { delete global.document; });
+  const Blocs = require("../../static/js/ecrans_blocs.js");
+  const teinte = (en_cours, a_traiter) => {
+    const n = noeud("div");
+    Blocs.intrusions(n, { en_cours, a_traiter, liste: [], totaux: { intrusions: 0, human: 0, vehicle: 0 } }, { detail: true });
+    const cote = parcourir(n).filter((x) => x.className === "ecb-cote")[0];
+    return cote.enfants[0].className.match(/ecb-t-(\w+)/)[1];
+  };
+  [[0, 0], [0, 12], [0, null], [null, 12], [2, 0]].forEach(([c, a]) => assert.equal(teinte(c, a), O.bilanIntrusions(c, a)[0]));
+  assert.equal(teinte(0, 12), "vigilance");
 });

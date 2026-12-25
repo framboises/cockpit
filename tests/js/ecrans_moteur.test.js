@@ -188,3 +188,59 @@ test("ecranVoisin : en boucle, rien s'il est seul", () => {
   assert.equal(M.ecranVoisin(l, "disparu", -1).id, "c");
   assert.equal(M.ecranVoisin([{ id: "a" }], "disparu", 1).id, "a");
 });
+
+// ---------------------------------------------------------------------------
+// Apercu de l'editeur : assez de DOM pour suivre ses requetes
+// ---------------------------------------------------------------------------
+
+function noeud() {
+  return { style: { setProperty() {} }, dataset: {}, setAttribute() {}, append() {}, replaceChildren() {}, remove() {} };
+}
+
+const attendre = () => new Promise((r) => setImmediate(r));
+
+test("apercu : rythme des sources garde au retrait et a la fermeture, plus rien une fois ferme", async (t) => {
+  let t0 = 0;
+  const demandes = [];
+  t.mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
+  t.mock.method(performance, "now", () => t0);
+  const rendu = () => {};
+  global.window = { EcransBlocs: { meteo: rendu, balises: rendu } };
+  global.document = { createElement: noeud };
+  global.fetch = (url) => {
+    const ids = url.split("sources=")[1].split(",");
+    demandes.push(ids.join());
+    const sources = {};
+    ids.forEach((id) => { sources[id] = reponse({ rythme_s: id === "meteo" ? 60 : 10, lu_a: new Date().toISOString() }); });
+    return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ maintenant: new Date().toISOString(), sources }) });
+  };
+  t.after(() => { delete global.window; delete global.document; delete global.fetch; });
+  async function passer(secondes) {
+    for (let i = 0; i < secondes; i++) { t0 += S; t.mock.timers.tick(S); await attendre(); }
+    return demandes.splice(0);
+  }
+  const info = { label: "x", icone: "x", min_w: 3, min_h: 2 };
+  const pose = (bloc) => ({ bloc, x: 0, y: 0, w: 3, h: 2, options: {} });
+  const ecran = (...ids) => ({ type: "tele", grille: "12x6", blocs: ids.map(pose) });
+  const a = M.creerApercu(noeud(), { meteo: info, balises: info, radar: info }, () => {});
+
+  a.montrer(ecran("meteo", "radar"));              // radar : pas encore de rendu, jamais demande
+  a.demarrer();
+  await attendre();
+  assert.deepEqual(await passer(5), ["meteo"]);
+  a.montrer(ecran("meteo", "balises"));            // ajout : lui seul est demande
+  assert.deepEqual(await passer(1), ["balises"]);
+  a.montrer(ecran("meteo"));                       // retire puis remis avant l'heure : rien
+  a.montrer(ecran("meteo", "balises"));
+  assert.deepEqual(await passer(5), []);
+  a.montrer(ecran("meteo"));                       // retire : plus demande
+  assert.deepEqual(await passer(30), []);
+  a.arreter();
+  assert.deepEqual(await passer(300), []);
+  a.demarrer();
+  await attendre();
+  assert.deepEqual(await passer(1), ["meteo"]);
+  a.arreter();
+  a.demarrer();                                    // rouvert aussitot : rien avant l'heure
+  assert.deepEqual(await passer(5), []);
+});

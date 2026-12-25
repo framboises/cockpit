@@ -1,5 +1,6 @@
 // mes_ecrans.js - Page "Mes ecrans" (/mes-ecrans) : liste des emplacements,
-// creation en deux temps, affichage, copie de l'adresse, suppression.
+// creation en deux temps, affichage, copie de l'adresse, suppression. Edition :
+// ecrans_editeur.js, ouvert par window.MesEcrans.ouvrirEditeur(ecran).
 //
 // Chaque ecriture porte la version lue (ecrans_perso.py) : si la liste a
 // change ailleurs, le serveur rend 409 et la page se recharge sans rien ecraser.
@@ -8,7 +9,9 @@
   "use strict";
 
   var API = "/api/ecrans";
-  var MAX = window.__ecransMax;
+  var DELAI_MS = 15000;      // reponse attendue au plus tard
+  var enNode = typeof module === "object" && module.exports;
+  var MAX = enNode ? 0 : window.__ecransMax;
   var TYPES = {
     tele: { label: "Télé", icone: "tv" },
     ordinateur: { label: "Écran d'ordinateur", icone: "desktop_windows" },
@@ -27,9 +30,9 @@
     bloc_non_autorise: "Vous n'avez pas accès aux données d'un des blocs.",
     borne_refusee: "Un compte d'afficheur ne peut pas avoir d'écrans personnalisés.",
     utilisateur_inconnu: "Votre compte est introuvable dans Cockpit. Contactez un administrateur.",
-    ecran_inconnu: "Cet écran n'existe plus. La liste a été rechargée.",
+    ecran_inconnu: "Cet écran n'existe plus.",
     limite_atteinte: "Vous avez déjà " + MAX + " écrans, le maximum. Supprimez-en un pour en créer un autre.",
-    version_perimee: "Vos écrans ont changé entre-temps, sans doute dans un autre onglet. La liste a été rechargée : vérifiez, puis recommencez.",
+    version_perimee: "Vos écrans ont changé entre-temps, sans doute dans un autre onglet.",
     session: "Votre session a expiré. Reconnectez-vous pour continuer.",
     csrf: "La page est restée ouverte trop longtemps. Rechargez-la, puis recommencez.",
     reseau: "Cockpit ne répond pas. Vérifiez votre connexion, puis recommencez.",
@@ -37,6 +40,59 @@
   };
   // La liste affichee ne correspond plus a celle du serveur
   var LISTE_DEPASSEE = ["version_perimee", "limite_atteinte", "ecran_inconnu"];
+
+  // ------------------------------------------------------------------
+  // API : rend les donnees, ou rejette avec un code de MESSAGES
+  // ------------------------------------------------------------------
+
+  function appeler(methode, url, corps, rejeu) {
+    var controle = new AbortController();
+    var garde = setTimeout(function () { controle.abort(); }, DELAI_MS);
+    var options = { method: methode, cache: "no-store", credentials: "same-origin", headers: {}, signal: controle.signal };
+    if (corps) {
+      options.headers["Content-Type"] = "application/json";
+      options.headers["X-CSRFToken"] = document.querySelector('meta[name="csrf-token"]').content;
+      options.body = JSON.stringify(corps);
+    }
+    return fetch(url, options).then(function (rep) {
+      return rep.json().catch(function (e) {
+        if (e.name !== "SyntaxError") throw e;     // coupure ou delai, et non un corps qui n'est pas du JSON
+        return {};
+      }).then(function (d) { return { rep: rep, d: d }; });
+    }).catch(function () { throw "reseau"; }).finally(function () { clearTimeout(garde); }).then(function (lu) {
+      var rep = lu.rep, d = lu.d;
+      if (rep.ok && d.version !== undefined) return d;
+      if (rep.status === 401) throw "session";
+      if (d.code === "csrf" && !rejeu) {
+        return nouveauJeton().then(function (r) {
+          if (r.ok) return appeler(methode, url, corps, true);
+          throw r.expired ? "session" : "reseau";
+        });
+      }
+      throw d.erreur || d.code || "inconnue";
+    });
+  }
+
+  // csrf_refresh.js n'a pas de delai maximal
+  function nouveauJeton() {
+    var garde;
+    return Promise.race([window.CockpitCsrf.refresh(), new Promise(function (fini) {
+      garde = setTimeout(function () { fini({ ok: false }); }, DELAI_MS);
+    })]).finally(function () { clearTimeout(garde); });
+  }
+
+  // relue : la liste a pu etre rechargee apres un refus de LISTE_DEPASSEE
+  function message(code, relue) {
+    var texte = Object.prototype.hasOwnProperty.call(MESSAGES, code) ? MESSAGES[code] : MESSAGES.inconnue;
+    if (code !== "version_perimee" && code !== "ecran_inconnu") return texte;
+    return texte + (relue ? " La liste a été rechargée : vérifiez, puis recommencez."
+      : " La liste n'a pas pu être rechargée : recommencez dans un instant.");
+  }
+
+  if (enNode) {
+    module.exports = { appeler: appeler, message: message };
+    return;
+  }
 
   var etat = { version: 0, ecrans: [], catalogue: {} };
   var occupe = false;   // une ecriture a la fois
@@ -71,36 +127,6 @@
     return b;
   }
 
-  // ------------------------------------------------------------------
-  // API : rend les donnees, ou rejette avec un code de MESSAGES
-  // ------------------------------------------------------------------
-
-  function appeler(methode, url, corps, rejeu) {
-    var options = { method: methode, cache: "no-store", credentials: "same-origin", headers: {} };
-    if (corps) {
-      options.headers["Content-Type"] = "application/json";
-      options.headers["X-CSRFToken"] = document.querySelector('meta[name="csrf-token"]').content;
-      options.body = JSON.stringify(corps);
-    }
-    return fetch(url, options).catch(function () { throw "reseau"; }).then(function (rep) {
-      return rep.json().catch(function () { return {}; }).then(function (d) {
-        if (rep.ok && d.version !== undefined) return d;
-        if (rep.status === 401) throw "session";
-        if (d.code === "csrf" && !rejeu) {
-          return window.CockpitCsrf.refresh().then(function (r) {
-            if (r.ok) return appeler(methode, url, corps, true);
-            throw r.expired ? "session" : "reseau";
-          });
-        }
-        throw d.erreur || d.code || "inconnue";
-      });
-    });
-  }
-
-  function message(code) {
-    return Object.prototype.hasOwnProperty.call(MESSAGES, code) ? MESSAGES[code] : MESSAGES.inconnue;
-  }
-
   // Rend true si la liste est a jour a l'ecran
   function charger() {
     liste.setAttribute("aria-busy", "true");
@@ -118,7 +144,7 @@
   }
 
   // Ecriture : la version est ajoutee ici. En cas d'echec, recharge la liste si
-  // elle est depassee, puis rejette avec le code.
+  // elle est depassee, puis rejette avec { code, relue }.
   function ecrire(methode, url, corps) {
     occupe = true;
     return appeler(methode, url, Object.assign({}, corps, { version: etat.version })).then(function (d) {
@@ -127,7 +153,7 @@
       return d.ecran;
     }, function (code) {
       var suite = LISTE_DEPASSEE.indexOf(code) >= 0 ? charger() : Promise.resolve();
-      return suite.then(function () { occupe = false; throw code; });
+      return suite.then(function (relue) { occupe = false; throw { code: code, relue: relue }; });
     });
   }
 
@@ -202,6 +228,9 @@
     afficher.appendChild(icone("open_in_new"));
     afficher.appendChild(el("span", "", "Afficher"));
     actions.appendChild(afficher);
+    var modifier = bouton("ecr-btn", "edit", "Modifier", function () { if (!occupe) ouvrirEditeur(ecran); });
+    modifier.dataset.modifier = ecran.id;
+    actions.appendChild(modifier);
     actions.appendChild(bouton("ecr-btn", "link", "Copier l'adresse", function () {
       copier(window.location.origin + url, pied, ecran);
     }));
@@ -298,8 +327,8 @@
         dessiner();
         liste.querySelector(".ecr-vide").focus();
         showToast("success", "« " + ecran.nom + " » est supprimé.");
-      }, function (code) {
-        showToast("error", message(code), 8000);
+      }, function (e) {
+        showToast("error", message(e.code, e.relue), 8000);
         if (boite.isConnected) fermer();
         else focusListe();
       });
@@ -376,18 +405,18 @@
       etat.ecrans.push(ecran);
       dessiner();
       dialogue.close();
-      liste.children[etat.ecrans.length - 1].querySelector("a").focus();
-      showToast("success", "« " + ecran.nom + " » est créé.");
-    }, function (code) {
-      if (code === "nom_invalide") return refuserNom();
+      ouvrirEditeur(ecran);
+      showToast("success", "« " + ecran.nom + " » est créé. Il ne reste qu'à le remplir.");
+    }, function (e) {
+      if (e.code === "nom_invalide") return refuserNom();
       // Plus de place, ou session expiree : le bandeau de reconnexion de
       // session_portail.js serait inaccessible sous le dialogue
-      if (code === "session" || !liste.querySelector(".ecr-vide")) {
+      if (e.code === "session" || etat.ecrans.length >= MAX) {
         dialogue.close();
         focusListe();
-        showToast("error", message(code), 8000);
+        showToast("error", message(e.code, e.relue), 8000);
       } else {
-        erreurCreation(message(code));
+        erreurCreation(message(e.code, e.relue));
       }
     }).finally(function () { $("ecr-valider").disabled = false; });
   }
@@ -416,8 +445,25 @@
     }
   });
 
-  // Editeur : ouvrirEditeur(ecran) n'est pas encore fourni
-  window.MesEcrans = { ouvrirEditeur: undefined };
+  // ------------------------------------------------------------------
+  // Editeur (ecrans_editeur.js)
+  // ------------------------------------------------------------------
 
-  charger();
+  var hote = {
+    etat: etat, appeler: appeler, message: message, charger: charger,
+    // Editeur ferme : la liste, a jour, et le bouton d'ou l'on venait
+    revenir: function (id) {
+      (liste.querySelector(".ecr-panne") ? charger() : Promise.resolve(dessiner())).then(function () {
+        var origine = liste.querySelector('[data-modifier="' + id + '"]');
+        if (origine) origine.focus();
+        else focusListe();
+      });
+    }
+  };
+
+  function ouvrirEditeur(ecran) { window.EcransEditeur.ouvrir(ecran, hote); }
+
+  window.MesEcrans = { ouvrirEditeur: ouvrirEditeur };
+
+  charger().then(function (lue) { if (lue) window.EcransEditeur.reprendre(hote); });
 })();

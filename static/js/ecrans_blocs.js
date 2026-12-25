@@ -170,8 +170,6 @@
 
   function etatRemplissage(t) { return connu(t.taux) && REMPLISSAGES[t.niveau] || null; }
 
-  function etatIntrusions(enCours) { return !connu(enCours) ? "neutre" : enCours > 0 ? "critique" : "ok"; }
-
   // Les deux comptes a la fois. Une intrusion en cours l'emporte sur un inconnu
   function bilanIntrusions(enCours, attente) {
     if (enCours > 0) return ["critique", "En cours"];
@@ -534,7 +532,7 @@
 
   function intrusions(noeud, d, c) {
     var t = d.totaux;
-    var etat = etatIntrusions(d.en_cours);
+    var etat = bilanIntrusions(d.en_cours, d.a_traiter)[0];
     poser(noeud, c, [
       vedette(nombre(d.en_cours), null, el("span", "ecb-pastille ecb-t-" + etat, icone(TEINTES[etat]), el("span", "", "en cours")),
         el("span", "ecb-pastille" + (d.a_traiter > 0 ? " ecb-t-vigilance" : ""), icone("pending_actions"),
@@ -607,7 +605,7 @@
       jourRelatif: jourRelatif, horaire: horaire, aTraiter: aTraiter, textePluie: textePluie,
       classerTerrains: classerTerrains, compterUnites: compterUnites, texteReste: texteReste,
       intrusionsOmises: intrusionsOmises, etatPorte: etatPorte, bilanPortes: bilanPortes, etatRafale: etatRafale,
-      etatRemplissage: etatRemplissage, etatIntrusions: etatIntrusions, bilanIntrusions: bilanIntrusions, etatAxe: etatAxe, classerAxes: classerAxes,
+      etatRemplissage: etatRemplissage, bilanIntrusions: bilanIntrusions, etatAxe: etatAxe, classerAxes: classerAxes,
       retardAxe: retardAxe, etatTrafic: etatTrafic, vigilance: vigilance,
       evenementsAVenir: evenementsAVenir, quandEvenement: quandEvenement, sensAxe: sensAxe, ciel: ciel,
       pluriel: pluriel, urgences: URGENCES, teintes: TEINTES,

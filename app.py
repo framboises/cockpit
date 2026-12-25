@@ -1123,7 +1123,8 @@ def _inject_page_access():
             "alfred_chat_allowed": _alfred_chat_allowed_for_request,
             "bibler_allowed": _bibler_allowed_for_request,
             "bibler_publish_allowed": _bibler_publish_allowed_for_request,
-            "ecran_tv": _ecran_tv}
+            "ecran_tv": _ecran_tv,
+            "compte_borne": lambda: est_jeton_borne(_request_payload_peek())}
 
 
 def _user_dispatch_categories(payload):

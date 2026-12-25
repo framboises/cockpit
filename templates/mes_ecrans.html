@@ -18,6 +18,8 @@
   Mes ecrans (/mes-ecrans, ecrans_perso.py) : emplacements de l'utilisateur,
   creation en deux temps (nom, puis type) dans un <dialog> natif, qui retient
   le focus et se ferme par Echap. Rendu : static/js/mes_ecrans.js.
+  Editeur : dans la meme page, a la place de la liste (ecrans_editeur.js). Il
+  reste sous le bandeau de session expiree, qu'un <dialog> rendrait inaccessible.
 #}
 {% set _u = user or {} %}
 {% set user_roles = _u.get('roles') or [] %}
@@ -34,6 +36,27 @@
     <span class="ecr-type-texte">{{ texte }}</span>
   </span>
 </label>
+{% endmacro %}
+
+{% macro choix_grille(champ, defaut='') %}
+<div class="ecr-grilles">
+  {% for g in grilles_petit %}
+  {% set c, l = g.split('x') | map('int') %}
+  <label class="ecr-grille">
+    <input type="radio" name="{{ champ }}" value="{{ g }}"{{ ' checked' if g == defaut }}>
+    <span class="ecr-grille-corps">
+      <span class="ecr-grille-dessin" style="--c: {{ c }}" aria-hidden="true">{% for _ in range(c * l) %}<i></i>{% endfor %}</span>
+      <span><b>{{ c * l }}</b> <span class="ecr-grille-dim">({{ c }} x {{ l }})</span></span>
+    </span>
+  </label>
+  {% endfor %}
+</div>
+{% endmacro %}
+
+{% macro action(nom, pas, icone, titre) %}
+<button type="button" class="ecr-btn ecr-btn-carre" data-action="{{ nom }}" data-pas="{{ pas }}" aria-label="{{ titre }}" title="{{ titre }}">
+  <span class="material-symbols-outlined" aria-hidden="true">{{ icone }}</span>
+</button>
 {% endmacro %}
 
 <body>
@@ -53,9 +76,71 @@
       <span class="ecr-compte" id="ecr-compte"></span>
     </header>
 
-    <main class="ecr-main">
+    <main class="ecr-main" id="ecr-accueil">
       <p class="ecr-intro">Composez jusqu'à {{ max_ecrans }} écrans avec les données de votre choix, puis affichez-les sur une télé, un ordinateur ou un petit afficheur posé devant vous.</p>
       <div class="ecr-liste" id="ecr-liste" aria-busy="true"></div>
+    </main>
+
+    <main class="ecr-editeur" id="ecr-editeur" tabindex="-1" aria-label="Modifier un écran" hidden>
+      <div class="ecr-ed-barre">
+        <button type="button" class="ecr-btn" id="ecr-ed-fermer">
+          <span class="material-symbols-outlined" aria-hidden="true">arrow_back</span><span>Mes écrans</span>
+        </button>
+        <label class="ecr-ed-nom"><span>Nom</span>
+          <input class="ecr-champ" type="text" id="ecr-ed-nom" maxlength="{{ nom_max }}" autocomplete="off">
+        </label>
+        <span class="ecr-ed-etat" id="ecr-ed-etat"></span>
+        <button type="button" class="ecr-btn ecr-btn-principal" id="ecr-ed-enregistrer">
+          <span class="material-symbols-outlined" aria-hidden="true">save</span><span>Enregistrer</span>
+        </button>
+        <p class="ecr-ed-message" id="ecr-ed-message" role="status"></p>
+      </div>
+
+      <div class="ecr-ed-corps">
+        <section class="ecr-ed-scene" aria-label="Aperçu de l'écran">
+          <fieldset class="ecr-groupe" id="ecr-ed-grilles" hidden>
+            <legend class="ecr-lu">Nombre d'instruments</legend>
+            {{ choix_grille('ed-grille') }}
+          </fieldset>
+          <div class="ecr-scene-zone">
+            <div class="ecr-scene" id="ecr-scene"></div>
+            <p class="ecr-ed-vide" id="ecr-ed-vide">Cet écran est vide.<br>Choisissez un premier bloc dans la liste.</p>
+          </div>
+          <p class="ecr-ed-panne" id="ecr-ed-panne"></p>
+
+          <div class="ecr-panneau" id="ecr-panneau" role="group" aria-labelledby="ecr-panneau-nom" hidden>
+            <div class="ecr-panneau-titre">
+              <h2 id="ecr-panneau-nom"></h2>
+              <span id="ecr-panneau-position"></span>
+            </div>
+            <div class="ecr-panneau-groupe" role="group" aria-label="Déplacer"><span aria-hidden="true">Déplacer</span>
+              {{ action('bouger', '-1,0', 'arrow_back', 'Déplacer à gauche') }}
+              {{ action('bouger', '0,-1', 'arrow_upward', 'Déplacer vers le haut') }}
+              {{ action('bouger', '0,1', 'arrow_downward', 'Déplacer vers le bas') }}
+              {{ action('bouger', '1,0', 'arrow_forward', 'Déplacer à droite') }}
+            </div>
+            <div class="ecr-panneau-groupe" id="ecr-panneau-taille">
+              <span aria-hidden="true">Largeur</span>
+              {{ action('tailler', '-1,0', 'remove', 'Moins large') }}
+              {{ action('tailler', '1,0', 'add', 'Plus large') }}
+              <span aria-hidden="true">Hauteur</span>
+              {{ action('tailler', '0,-1', 'remove', 'Moins haut') }}
+              {{ action('tailler', '0,1', 'add', 'Plus haut') }}
+            </div>
+            <button type="button" class="ecr-btn ecr-btn-danger" data-action="retirer">
+              <span class="material-symbols-outlined" aria-hidden="true">delete</span><span>Retirer</span>
+            </button>
+            <p class="ecr-panneau-droit" id="ecr-panneau-droit">Vous n'avez plus accès à cette donnée. Le bloc peut rester ici sans rien montrer ; une fois retiré, vous ne pourrez plus le remettre.</p>
+            <div class="ecr-panneau-options" id="ecr-panneau-options"></div>
+          </div>
+          <p class="ecr-aide ecr-ed-clavier" id="ecr-ed-clavier">Au clavier : flèches pour déplacer le bloc choisi, Maj + flèches pour changer sa taille, Suppr pour le retirer.</p>
+        </section>
+
+        <section class="ecr-ed-catalogue" aria-labelledby="ecr-catalogue-titre">
+          <h2 id="ecr-catalogue-titre">Blocs</h2>
+          <ul id="ecr-catalogue"></ul>
+        </section>
+      </div>
     </main>
 
     <footer class="app-footer">
@@ -92,18 +177,7 @@
         </fieldset>
         <fieldset class="ecr-groupe" id="ecr-grilles" hidden>
           <legend class="ecr-label">Combien d'instruments ?</legend>
-          <div class="ecr-grilles">
-            {% for g in grilles_petit %}
-            {% set c, l = g.split('x') | map('int') %}
-            <label class="ecr-grille">
-              <input type="radio" name="grille" value="{{ g }}"{{ ' checked' if g == '2x2' }}>
-              <span class="ecr-grille-corps">
-                <span class="ecr-grille-dessin" style="--c: {{ c }}" aria-hidden="true">{% for _ in range(c * l) %}<i></i>{% endfor %}</span>
-                <span><b>{{ c * l }}</b> <span class="ecr-grille-dim">({{ c }} x {{ l }})</span></span>
-              </span>
-            </label>
-            {% endfor %}
-          </div>
+          {{ choix_grille('grille', '2x2') }}
         </fieldset>
         <p class="ecr-aide" id="ecr-type-aide">Le type ne se change plus ensuite : il faudra supprimer l'écran et le recréer.</p>
       </div>
@@ -118,12 +192,30 @@
   </form>
 </dialog>
 
+<dialog class="ecr-dialogue ecr-question" id="ecr-question" aria-labelledby="ecr-question-titre" aria-describedby="ecr-question-texte">
+  <form method="dialog">
+    <div class="ecr-dialogue-corps">
+      <h2 id="ecr-question-titre"></h2>
+      <p id="ecr-question-texte"></p>
+    </div>
+    <div class="ecr-dialogue-pied" id="ecr-question-choix"></div>
+  </form>
+</dialog>
+
 <div id="toast-container"></div>
 
-<script>window.__ecransMax = {{ max_ecrans }};</script>
+<script>
+window.__ecransMax = {{ max_ecrans }};
+window.__ecranBlocs = {{ blocs|tojson }};
+</script>
 <script src="{{ url_for('static', filename='js/toast.js') }}"></script>
 <script src="{{ url_for('static', filename='js/csrf_refresh.js') }}"></script>
 <script src="{{ url_for('static', filename='js/sidebar.js') }}"></script>
+<script src="{{ url_for('static', filename='js/ecrans_blocs.js') }}"></script>
+<script src="{{ url_for('static', filename='js/ecrans_instruments.js') }}"></script>
+<script src="{{ url_for('static', filename='js/ecrans_moteur.js') }}"></script>
+<script src="{{ url_for('static', filename='js/ecrans_grille.js') }}"></script>
+<script src="{{ url_for('static', filename='js/ecrans_editeur.js') }}"></script>
 <script src="{{ url_for('static', filename='js/mes_ecrans.js') }}"></script>
 </body>
 </html>
