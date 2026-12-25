@@ -15,6 +15,7 @@ import meteo
 import meteo_etat
 import portes_etat
 import presents_etat
+import terrains_fill
 import traffic
 from test_afficheur_tv import _jeton, env  # noqa: F401  (fixture)
 
@@ -742,15 +743,17 @@ def test_parkings_tries_par_occupation_sans_vente(env):
               ("BLEU", "parkingsHoraires", 100, 80), ("GRIS", "parkingsHoraires", 0, 500),
               ("NOIR", "campingsHoraires", 200, None))
     s = _acces_lire(env, "parkings")["parkings"]
-    t = lambda nom, genre, occupe, capacite, taux, niveau: {
-        "nom": nom, "type": genre, "occupe": occupe, "capacite": capacite, "taux": taux,
-        "niveau": niveau}
+    def t(nom, genre, occupe, capacite, taux, niveau, age):
+        return {"nom": nom, "type": genre, "occupe": occupe, "capacite": capacite, "taux": taux,
+                "niveau": niveau, "perime": age is None,
+                "releve_a": None if age is None else meteo._iso_utc(MIDI - timedelta(minutes=age))}
+
     assert s["donnees"] == {"direct": True, "terrains": [
-        t("ROUGE", "camping", 95, 100, 95, "critique"),
-        t("BLEU", "parking", 80, 100, 80, "vigilance"),
-        t("VERT", "parking", 79, 100, 79, "normal"),
-        t("GRIS", "parking", 500, None, None, None),
-        t("NOIR", "camping", None, 200, None, None)]}
+        t("ROUGE", "camping", 95, 100, 95, "critique", 3),
+        t("BLEU", "parking", 80, 100, 80, "vigilance", 4),
+        t("VERT", "parking", 79, 100, 79, "normal", 2),
+        t("GRIS", "parking", 500, None, None, None, 5),
+        t("NOIR", "camping", None, 200, None, None, None)]}
     # Le releve le plus recent des terrains
     assert s["releve_a"] == meteo._iso_utc(MIDI - timedelta(minutes=2)) and s["perime"] is False
     plus_tard = _acces_lire(env, "parkings", maintenant=MIDI + timedelta(minutes=9))["parkings"]
@@ -763,6 +766,7 @@ def test_parkings_sans_releve(env):
     assert s["perime"] is True and s["releve_a"] is None
     assert s["mention"] == "aucun relevé des parkings"
     assert s["donnees"]["terrains"][0]["occupe"] is None
+    assert s["donnees"]["terrains"][0]["perime"] is True
 
 
 @pytest.mark.parametrize("pages,sources", [
@@ -779,3 +783,132 @@ def test_droit_par_page_avec_cache_chaud(env, c, pages, sources):
         else:
             assert d[ident]["erreur"] == "non_autorise" and "donnees" not in d[ident]
     assert d["presents"]["ok"] is True
+
+
+# -- Edition du live-controle ----------------------------------------------
+
+def _edition(db, activation, evenement=EPREUVE):
+    _terrains(db, ("VERT", "parkingsHoraires", 100, 50), evenement=evenement)
+    db["data_access"].update_one({"_id": "___GLOBAL___"},
+                                 {"$set": {"activation_timestamp": activation}})
+    _releve(db, "1", 2)
+
+
+def test_meme_nom_edition_precedente(env):
+    """Live-controle reste regle sur le meme nom depuis l'an dernier."""
+    _edition(env, datetime(2025, 6, 12, 8, 0))
+    for ident, s in _acces_lire(env).items():
+        assert s["ok"] is True, ident
+        assert (s["donnees"], s["mention"]) == HORS_DIRECT, ident
+
+
+def test_jamais_active_hors_direct(env):
+    _edition(env, None)
+    for ident, s in _acces_lire(env).items():
+        assert s["donnees"] == {"direct": False}, ident
+
+
+@pytest.mark.parametrize("activation", [
+    datetime(2026, 6, 3, 16, 0),      # ouverture de la fenetre : course - 10 j
+    datetime(2026, 6, 12, 8, 0)])
+def test_edition_courante_en_direct(env, activation):
+    _edition(env, activation)
+    d = _acces_lire(env)
+    assert [s["donnees"]["direct"] for s in d.values()] == [True, True, True]
+    assert d["presents"]["donnees"]["valeur"] == 1200
+    assert d["parkings"]["donnees"]["terrains"][0]["occupe"] == 50
+
+
+@pytest.mark.parametrize("activation", [
+    datetime(2026, 6, 3, 15, 59), datetime(2026, 6, 16, 16, 0)])
+def test_activation_hors_fenetre(env, activation):
+    _edition(env, activation)
+    for ident, s in _acces_lire(env).items():
+        assert s["donnees"] == {"direct": False}, ident
+
+
+@pytest.mark.parametrize("evenement", ["SAISON", "SANS DATE"])
+def test_edition_sans_fenetre_garde_sur_le_nom(env, evenement):
+    """SAISON ou epreuve sans date de course : la fenetre ne peut pas etre
+    calculee, le live-controle n'est pas masque."""
+    _acces(env, evenement=evenement)
+    env["parametrages"].insert_one({"event": evenement, "year": "2026", "data": {}})
+    s = _acces_lire(env, "presents", event=evenement)["presents"]
+    assert s["donnees"]["direct"] is True and s["donnees"]["valeur"] == 1200
+
+
+# -- Parkings : valeur illisible, releve par terrain ------------------------
+
+@pytest.mark.parametrize("current", [None, "", "N/A"])
+def test_parking_sans_valeur_inconnu(env, current):
+    _terrains(env, ("VERT", "parkingsHoraires", 100, 50), ("ROUGE", "parkingsHoraires", 100, 40))
+    env["data_access"].update_one({"requested_location_id": "11"}, {"$set": {"current": current}})
+    s = _acces_lire(env, "parkings")["parkings"]
+    assert s["ok"] is True
+    vert, rouge = s["donnees"]["terrains"]
+    assert (vert["nom"], vert["occupe"], vert["taux"], vert["niveau"]) == ("VERT", 50, 50, "normal")
+    assert (rouge["nom"], rouge["occupe"], rouge["taux"], rouge["niveau"]) \
+        == ("ROUGE", None, None, None)
+
+
+def test_remplissage_par_defaut_inchange(env):
+    """Sans l'option, /api/terrains/fill et Alfred repondent comme avant."""
+    _terrains(env, ("VERT", "parkingsHoraires", 100, 50))
+    lire = lambda **kw: terrains_fill.remplissage(env, EPREUVE, "2026", **kw)[0]["occupe"]
+    valeur = lambda v: env["data_access"].update_one(
+        {"requested_location_id": "10"}, {"$set": {"current": v}})
+    for v in ("", None):
+        valeur(v)
+        assert lire() == 0 and lire(illisible_inconnu=True) is None
+    valeur("N/A")
+    assert lire(illisible_inconnu=True) is None
+    with pytest.raises(ValueError):
+        lire()
+    with pytest.raises(ValueError):
+        terrains_fill.calculer(env, EPREUVE, "2026")
+    valeur("0")
+    assert lire() == 0 and lire(illisible_inconnu=True) == 0
+
+
+def test_parking_arrete_signale_par_terrain(env):
+    _terrains(env, ("VERT", "parkingsHoraires", 100, 50), ("ROUGE", "parkingsHoraires", 100, 40))
+    env["data_access"].update_one({"requested_location_id": "11"}, {"$set": {
+        "timestamp": MIDI.replace(tzinfo=None) - timedelta(minutes=30)}})
+
+    def lire(minutes):
+        s = _acces_lire(env, "parkings", maintenant=MIDI + timedelta(minutes=minutes))["parkings"]
+        return s, {t["nom"]: t["perime"] for t in s["donnees"]["terrains"]}
+
+    premier, perimes = lire(0)                    # VERT : releve de 2 min
+    assert perimes == {"VERT": False, "ROUGE": True} and premier["perime"] is False
+    apres, perimes = lire(9)                      # depuis le cache : VERT a 11 min
+    assert perimes == {"VERT": True, "ROUGE": True} and apres["perime"] is True
+    assert apres["lu_a"] == premier["lu_a"]
+    # La reponse deja rendue et le cache ne sont pas modifies
+    assert premier["donnees"]["terrains"][0]["perime"] is False
+    assert lire(0)[1] == {"VERT": False, "ROUGE": True}
+
+
+def test_aucun_parking_suivi(env):
+    _acces(env)
+    _parametrage(env, parkingsHoraires=[{"id": 1, "name": "SANS BILLET", "capacite": 10}])
+    s = _acces_lire(env, "parkings")["parkings"]
+    assert s["donnees"] == {"direct": True, "terrains": []}
+    assert (s["mention"], s["perime"], s["releve_a"]) == ("aucun parking suivi", False, None)
+
+
+# -- Portes : charge affichee ------------------------------------------------
+
+@pytest.mark.parametrize("mode,fermee,entree,sortie,charge", [
+    ("entree", False, 0.5, 0.9, 0.5),
+    ("sortie", False, 0.5, 0.9, 0.9),
+    ("mixte", False, 0.5, 0.9, 0.9),
+    ("mixte", False, 1.1, None, 1.1),
+    ("mixte", False, None, None, None),
+    (None, True, 0.5, 0.9, None)])
+def test_porte_charge_selon_le_mode(mode, fermee, entree, sortie, charge):
+    p = S._porte({"porte": "PORTE EST", "mode": mode, "niveau": "normal", "fermee": fermee,
+                  "charge": {"entree": entree, "sortie": sortie},
+                  "debit": {"entree": 10, "sortie": 20, "entree_personnes": 10}})
+    assert p == {"porte": "PORTE EST", "mode": mode, "niveau": "normal", "charge": charge,
+                 "debit": {"entree": 10, "sortie": 20}, "fermee": fermee}

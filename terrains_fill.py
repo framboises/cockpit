@@ -69,9 +69,12 @@ def lire_global(db):
     return db['data_access'].find_one({'_id': HSH_GLOBAL_ID}) or {}
 
 
-def calculer(db, event, year, global_doc=None):
+def calculer(db, event, year, global_doc=None, illisible_inconnu=False):
     """Dict rendu par /api/terrains/fill : groups (agregats par compteur),
-    terrains (par parcelle), locations, last_update_tickets."""
+    terrains (par parcelle), locations, last_update_tickets.
+
+    illisible_inconnu : un `current` absent ou non entier donne present = None ;
+    par defaut il vaut 0 s'il est vide et leve sinon."""
     param = db['parametrages'].find_one({'event': event, 'year': year}, {'_id': 0}) or {}
     data = param.get('data', {}) or {}
     products = (param.get('tickets', {}) or {}).get('products', {}) or {}
@@ -105,7 +108,13 @@ def calculer(db, event, year, global_doc=None):
         if not c:
             return None, None, None
         corr = int(corrections.get(str(loc.get('id')), 0) or 0)
-        present = max(int(c.get('current', 0) or 0) - corr, 0)
+        if illisible_inconnu:
+            try:
+                present = max(int(c.get('current')) - corr, 0)
+            except (TypeError, ValueError):
+                present = None
+        else:
+            present = max(int(c.get('current', 0) or 0) - corr, 0)
         cts = c.get('timestamp')
         ts = (cts.isoformat() + 'Z') if hasattr(cts, 'isoformat') else None
         return present, c.get('upper_limit'), ts
@@ -203,14 +212,14 @@ def calculer(db, event, year, global_doc=None):
     }
 
 
-def remplissage(db, event, year, global_doc=None):
+def remplissage(db, event, year, global_doc=None, illisible_inconnu=False):
     """Vue reduite pour Alfred, par compteur : {nom, type, membres, occupe,
     capacite, taux, releve, associe}. AUCUNE vente ni produit : occupe /
     capacite / taux (occupe / capacite) seulement. `releve` = datetime naif
     UTC du dernier compteur (None si aucun)."""
     from datetime import datetime
     out = []
-    for g in calculer(db, event, year, global_doc)['groups']:
+    for g in calculer(db, event, year, global_doc, illisible_inconnu)['groups']:
         ts = g.get('timestamp')
         releve = None
         if ts:

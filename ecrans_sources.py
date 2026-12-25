@@ -32,6 +32,7 @@ from typing import Callable
 from zoneinfo import ZoneInfo
 
 import meteo
+import live_frequentation
 import meteo_etat
 import meteo_horaire
 import portes_etat
@@ -287,13 +288,27 @@ def _lire_trafic(ctx):
 # Controle d'acces
 # ---------------------------------------------------------------------------
 
+def _active_pour_l_edition(ctx, global_doc):
+    """Regle de live_frequentation.find_sources : activation dans la fenetre de
+    l'edition (course - 10 j a course + 3 j). Sans course calculable (SAISON,
+    epreuve sans date ni jour public), seul le nom de l'evenement fait foi."""
+    for nom in live_frequentation.event_names(ctx.db, ctx.event):
+        course, _ = live_frequentation.race_moment(ctx.db, nom, ctx.year)
+        if course is not None:
+            activation = _utc(global_doc.get("activation_timestamp"))
+            return activation is not None and course - live_frequentation.WINDOW_BEFORE \
+                <= activation < course + live_frequentation.WINDOW_AFTER
+    return True
+
+
 def _acces_en_direct(ctx):
-    """Document global du live-controle, ou None s'il suit une autre epreuve :
-    jamais les chiffres d'une autre edition."""
+    """Document global du live-controle, ou None s'il ne suit pas l'edition en
+    cours : jamais les chiffres d'une autre epreuve ni d'une autre annee."""
     if "acces" not in ctx.partage:
         global_doc = presents_etat.read_global(ctx.db)
         ctx.partage["acces"] = global_doc \
-            if presents_etat.edition_en_direct(global_doc, ctx.event) else None
+            if presents_etat.edition_en_direct(global_doc, ctx.event) \
+            and _active_pour_l_edition(ctx, global_doc) else None
     return ctx.partage["acces"]
 
 
@@ -341,8 +356,6 @@ def _lire_portes(ctx):
     if global_doc is None:
         return _hors_direct()
     etat = portes_etat.etat(ctx.db, ctx.event, ctx.year, vue="tv", maintenant=_heure_de_paris(ctx))
-    if etat["disponible"] and not etat["direct"]:
-        return _hors_direct()      # le jour d'une archive, pas celui-ci
     releve = _releve_principal(ctx, global_doc) or {}
     if not etat["disponible"]:
         return _resultat_compteur(
@@ -381,19 +394,35 @@ def _niveau_terrain(taux):
     return "vigilance" if taux >= TERRAIN_VIGILANCE_PCT else "normal"
 
 
+def _terrain(t):
+    return {**{cle: t[cle] for cle in ("nom", "type", "occupe", "capacite", "taux")},
+            "niveau": _niveau_terrain(t["taux"]), "releve_a": _iso(t["releve"])}
+
+
 def _lire_parkings(ctx):
     global_doc = _acces_en_direct(ctx)
     if global_doc is None:
         return _hors_direct()
-    terrains = terrains_fill.remplissage(ctx.db, ctx.event, str(ctx.year), global_doc)
+    terrains = terrains_fill.remplissage(ctx.db, ctx.event, str(ctx.year), global_doc,
+                                         illisible_inconnu=True)
+    if not terrains:
+        return _resultat({"direct": True, "terrains": []}, mention="aucun parking suivi")
     # remplissage suit l'ordre des ventes : retrier, occupation inconnue en dernier
     terrains.sort(key=lambda t: (t["taux"] is None, -(t["taux"] or 0), t["nom"]))
-    sortie = [{**{cle: t[cle] for cle in ("nom", "type", "occupe", "capacite", "taux")},
-               "niveau": _niveau_terrain(t["taux"])} for t in terrains]
-    return _resultat_compteur(
-        {"direct": True, "terrains": sortie},
-        max((t["releve"] for t in terrains if t["releve"]), default=None),
-        sans_releve="aucun relevé des parkings")
+    sortie = [_terrain(t) for t in terrains]
+    releves = [_utc(t["releve"]) for t in terrains]
+
+    def actualiser(maintenant):
+        """Chaque terrain a sa fraicheur : un compteur vivant n'en couvre pas un
+        arrete. Copies : le resultat en cache reste intact."""
+        return {"donnees": {"direct": True, "terrains": [
+            {**t, "perime": releve is None
+             or (maintenant - releve).total_seconds() > COMPTEUR_LIMITE_S}
+            for t, releve in zip(sortie, releves)]}}
+
+    return dict(_resultat_compteur(
+        None, max((r for r in releves if r), default=None),
+        sans_releve="aucun relevé des parkings"), actualiser=actualiser)
 
 
 SOURCES = {s.id: s for s in (
