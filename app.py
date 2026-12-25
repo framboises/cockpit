@@ -3011,6 +3011,11 @@ app.register_blueprint(watch_bp)
 # Pas de csrf.exempt(watch_bp) : /state est un GET, que Flask-WTF ne protege
 # pas, et les routes admin qui ecrivent doivent garder la protection.
 
+# Ecrans personnalises (ecrans_perso.py). CSRF active : les ecritures viennent
+# de la page Mes ecrans, qui envoie X-CSRFToken.
+from ecrans_perso import ecrans_bp
+app.register_blueprint(ecrans_bp)
+
 # Exercices de crise : partis dans Cerebro (docs/claude/crise.md). /crise et
 # /crise/* repondent 302 vers la page /crise de Cerebro (crise_redirection.py,
 # COCKPIT_CEREBRO_CRISE_URL). Ni authentification, ni cookie, ni base ; GET
