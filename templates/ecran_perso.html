@@ -3,7 +3,8 @@
 {#
   Affichage d'un ecran personnalise (/mes-ecrans/<id>, ecrans_perso.py).
   `ecran` absent : page 404. Tele : mur_echelle.css, tailles en rem seulement.
-  Rendu : static/js/ecrans_blocs.js, rafraichissement : ecrans_moteur.js.
+  Rendu : static/js/ecrans_blocs.js (radar : ecrans_radar.js), rafraichissement :
+  ecrans_moteur.js.
   Petit afficheur : ecrans_instruments.js, et `petits`, tous ceux du compte.
 #}
 {% set type_ = ecran.type if ecran else 'ordinateur' %}
@@ -19,6 +20,7 @@
   {% if type_ == 'tele' %}
   <link rel="stylesheet" href="{{ url_for('static', filename='css/mur_echelle.css') }}">
   {% endif %}
+  <link rel="stylesheet" href="{{ url_for('static', filename='libs/leaflet/leaflet.css') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='css/ecrans.css') }}">
 </head>
 <body class="ecran-page">
@@ -33,10 +35,14 @@
 </div>
 {% if ecran %}
 <script>window.__ecranBlocs = {{ blocs|tojson }};</script>
+{# Toujours la : le radar peut arriver par un glissement ou une modification faite ailleurs #}
+<script src="{{ url_for('static', filename='libs/leaflet/leaflet.js') }}"></script>
+<script src="{{ url_for('static', filename='js/tuiles_ign.js') }}"></script>
 <script src="{{ url_for('static', filename='js/ecrans_blocs.js') }}"></script>
 {% if type_ == 'petit' %}
 <script src="{{ url_for('static', filename='js/ecrans_instruments.js') }}"></script>
 {% endif %}
+<script src="{{ url_for('static', filename='js/ecrans_radar.js') }}"></script>
 <script src="{{ url_for('static', filename='js/ecrans_moteur.js') }}"></script>
 <script>EcransMoteur.demarrer({{ ecran|tojson }}, document.getElementById("ecran"){% if type_ == 'petit' %}, {{ petits|tojson }}{% endif %});</script>
 {% endif %}

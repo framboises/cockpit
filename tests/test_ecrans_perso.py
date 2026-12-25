@@ -8,6 +8,7 @@ import pytest
 import app as A
 import ecrans_perso as E
 import ecrans_sources as S
+import meteo
 from test_afficheur_tv import _jeton, env  # noqa: F401  (fixture)
 
 
@@ -334,6 +335,19 @@ def test_page_sans_jeton_renvoyee_au_portail(env):
     assert rep.status_code == 302 and "mes-ecrans" in rep.location
 
 
+def _dans_l_ordre(html, *noms):
+    rangs = [html.find(n) for n in noms]
+    assert -1 not in rangs and rangs == sorted(rangs), dict(zip(noms, rangs))
+
+
+def test_page_porte_le_choix_de_la_zone_du_radar(env):
+    html = _client(env).get("/mes-ecrans").get_data(as_text=True)
+    _dans_l_ordre(html, "libs/leaflet/leaflet.js", "js/tuiles_ign.js", "js/ecrans_blocs.js",
+                  "js/ecrans_instruments.js", "js/ecrans_radar.js", "js/ecrans_moteur.js", "js/mes_ecrans.js")
+    enceinte = re.search(r"__radarEnceinte = (\{.*?\});", html).group(1)
+    assert json.loads(enceinte) == meteo.BBOX_SITE_DEFAUT
+
+
 # ---------------------------------------------------------------------------
 # Affichage d'un ecran : /mes-ecrans/<id>
 # ---------------------------------------------------------------------------
@@ -356,6 +370,8 @@ def test_page_d_un_ecran(env, type_, echelle):
     assert 'class="ecran ecran-%s"' % type_ in html and '"id": "%s"' % ident in html
     assert "PC </script> course" not in html
     assert "js/ecrans_instruments.js" not in html
+    _dans_l_ordre(html, "libs/leaflet/leaflet.js", "js/tuiles_ign.js", "js/ecrans_blocs.js",
+                  "js/ecrans_radar.js", "js/ecrans_moteur.js")
 
 
 def test_page_d_un_petit_afficheur(env):

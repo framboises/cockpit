@@ -451,9 +451,11 @@
 
   var hote = {
     etat: etat, appeler: appeler, message: message, charger: charger,
-    // Editeur ferme : la liste, a jour, et le bouton d'ou l'on venait
-    revenir: function (id) {
-      (liste.querySelector(".ecr-panne") ? charger() : Promise.resolve(dessiner())).then(function () {
+    // Editeur ferme : la liste, a jour, et le bouton d'ou l'on venait. relire : un
+    // enregistrement n'est pas confirme, aucun ecran d'avant ne doit pouvoir etre rouvert
+    revenir: function (id, relire) {
+      if (relire) liste.replaceChildren(el("p", "ecr-relecture", "Relecture de vos écrans..."));
+      (relire || liste.querySelector(".ecr-panne") ? charger() : Promise.resolve(dessiner())).then(function () {
         var origine = liste.querySelector('[data-modifier="' + id + '"]');
         if (origine) origine.focus();
         else focusListe();
@@ -464,6 +466,40 @@
   function ouvrirEditeur(ecran) { window.EcransEditeur.ouvrir(ecran, hote); }
 
   window.MesEcrans = { ouvrirEditeur: ouvrirEditeur };
+
+  // ------------------------------------------------------------------
+  // Zone du radar : reglage du bloc dans l'editeur, carte dans un dialogue
+  // ------------------------------------------------------------------
+
+  window.EcransEditeur.options.radar = function (conteneur, pose, changer) {
+    var zone = pose.options.zone || null;
+    var texte = el("span", "ecr-zone-actuelle");
+    function dire() { texte.textContent = window.EcransRadar.decrire(zone, window.EcransRadar.emprise(), window.__radarEnceinte); }
+    dire();
+    conteneur.append(bouton("ecr-btn", "crop_free", "Choisir la zone", function () {
+      choisirZoneRadar(zone, function (choisie) {
+        zone = choisie;
+        dire();
+        changer(Object.assign({}, pose.options, { zone: zone }));
+      });
+    }), texte);
+  };
+
+  function choisirZoneRadar(zone, valider) {
+    var fenetre = $("ecr-zone");
+    var cadre = $("ecr-zone-choix");
+    var choisie = null;
+    // Memes proportions que la carte de l'apercu : le cadrage y sera le meme
+    var apercuRadar = document.querySelector("#ecr-scene .ecrad-scene");
+    cadre.style.setProperty("--ratio", apercuRadar ? apercuRadar.clientWidth / apercuRadar.clientHeight : 1.6);
+    fenetre.returnValue = "";
+    fenetre.showModal();
+    var fermerCarte = window.EcransRadar.choisirZone(cadre, window.EcransRadar.emprise(), zone, function (z) { choisie = z; });
+    fenetre.addEventListener("close", function () {
+      fermerCarte();
+      if (fenetre.returnValue === "choisir" && choisie) valider(choisie);
+    }, { once: true });
+  }
 
   // Un travail mis de cote avant une reconnexion attend la premiere lecture reussie
   function chargerEtReprendre() {

@@ -352,7 +352,10 @@
       fenetre.append(el("div", "ecran-detail-tete", grand.titre, fermer), grand.noeud);
       fenetre.setAttribute("aria-labelledby", grand.titre.id);
       fermer.addEventListener("click", function () { fenetre.close(); });
-      fenetre.addEventListener("click", function (e) { if (petit || e.target === fenetre) fenetre.close(); });
+      // Une carte tiree jusque sur le fond donne aussi un clic sur la fenetre
+      var appui = null;
+      fenetre.addEventListener("pointerdown", function (e) { appui = e.target; });
+      fenetre.addEventListener("click", function (e) { if (petit || (e.target === fenetre && appui === fenetre)) fenetre.close(); });
       fenetre.addEventListener("close", function () { detail = null; });
       if (petit) {
         ["pointerdown", "wheel", "keydown"].forEach(function (nomEvenement) {

@@ -31,6 +31,7 @@ from pymongo.errors import DuplicateKeyError
 
 import ecrans_sources
 import event_courant as EC
+import meteo
 
 ecrans_bp = Blueprint("ecrans_perso", __name__)
 
@@ -239,7 +240,7 @@ def _version_a_jour(data, version):
 def page_mes_ecrans(_user_id):
     return render_template("mes_ecrans.html", user=request.user_payload,
                            max_ecrans=MAX_ECRANS, nom_max=NOM_MAX, grilles_petit=GRILLES["petit"],
-                           blocs=BLOCS)
+                           blocs=BLOCS, enceinte=meteo.BBOX_SITE_DEFAUT)
 
 
 @ecrans_bp.route("/mes-ecrans/<ident>", methods=["GET"])

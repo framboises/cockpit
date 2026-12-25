@@ -11,6 +11,7 @@
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700&display=swap">
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200" />
   <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='libs/leaflet/leaflet.css') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='css/ecrans.css') }}">
 </head>
 
@@ -202,17 +203,40 @@
   </form>
 </dialog>
 
+<dialog class="ecr-dialogue ecr-zone" id="ecr-zone" aria-labelledby="ecr-zone-titre" aria-describedby="ecr-zone-aide">
+  <form method="dialog">
+    <div class="ecr-dialogue-tete">
+      <h2 id="ecr-zone-titre">Zone du radar</h2>
+      <button class="ecr-fermer" value="" aria-label="Fermer">
+        <span class="material-symbols-outlined" aria-hidden="true">close</span>
+      </button>
+    </div>
+    <div class="ecr-dialogue-corps">
+      <p class="ecr-aide" id="ecr-zone-aide">Déplacez et zoomez la carte : ce cadre est ce que votre écran montrera.</p>
+      <div id="ecr-zone-choix"></div>
+    </div>
+    <div class="ecr-dialogue-pied">
+      <button class="ecr-btn" value="">Annuler</button>
+      <button class="ecr-btn ecr-btn-principal" value="choisir">Choisir cette zone</button>
+    </div>
+  </form>
+</dialog>
+
 <div id="toast-container"></div>
 
 <script>
 window.__ecransMax = {{ max_ecrans }};
 window.__ecranBlocs = {{ blocs|tojson }};
+window.__radarEnceinte = {{ enceinte|tojson }};
 </script>
+<script src="{{ url_for('static', filename='libs/leaflet/leaflet.js') }}"></script>
+<script src="{{ url_for('static', filename='js/tuiles_ign.js') }}"></script>
 <script src="{{ url_for('static', filename='js/toast.js') }}"></script>
 <script src="{{ url_for('static', filename='js/csrf_refresh.js') }}"></script>
 <script src="{{ url_for('static', filename='js/sidebar.js') }}"></script>
 <script src="{{ url_for('static', filename='js/ecrans_blocs.js') }}"></script>
 <script src="{{ url_for('static', filename='js/ecrans_instruments.js') }}"></script>
+<script src="{{ url_for('static', filename='js/ecrans_radar.js') }}"></script>
 <script src="{{ url_for('static', filename='js/ecrans_moteur.js') }}"></script>
 <script src="{{ url_for('static', filename='js/ecrans_grille.js') }}"></script>
 <script src="{{ url_for('static', filename='js/ecrans_editeur.js') }}"></script>

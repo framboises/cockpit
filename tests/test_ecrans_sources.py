@@ -463,6 +463,30 @@ def test_radar_sans_observation(c):
     assert r["perime"] is True and r["releve_a"] is None
 
 
+def test_radar_observation_sans_couverture(env, c):
+    """Mosaique vide de la collecte (couverture 0 %, max 0) : une absence de
+    mesure, et non une absence de pluie."""
+    _radar_obs(env, 25)
+    maintenant = datetime.now(timezone.utc).replace(tzinfo=None, microsecond=0)
+    env["meteo_grilles"].update_many({}, {"$set": {"couverture_pct": 100.0}})
+    env["meteo_grilles"].insert_many([
+        {"flux": "obs_lame_eau", "valid_at": maintenant - timedelta(minutes=age), "png_path": "o%d.png" % age,
+         "max_mmh": 0.0, "couverture_pct": 0.0} for age in (8, 3)])
+    r = _lire(c, "radar")["sources"]["radar"]
+    assert [i["couverture_pct"] for i in r["donnees"]["images"]] == [100.0]
+    assert r["perime"] is True               # la derniere vraie mesure a 25 min
+
+
+def test_radar_couverture_partielle_ou_inconnue(env, c):
+    _radar_obs(env, 8)
+    maintenant = datetime.now(timezone.utc).replace(tzinfo=None, microsecond=0)
+    env["meteo_grilles"].insert_one({"flux": "obs_lame_eau", "valid_at": maintenant - timedelta(minutes=3),
+                                     "png_path": "o.png", "max_mmh": 0.0, "couverture_pct": 62.5})
+    r = _lire(c, "radar")["sources"]["radar"]
+    assert [i["couverture_pct"] for i in r["donnees"]["images"]] == [None, 62.5]
+    assert r["perime"] is False
+
+
 def test_peremption_recalculee_sur_le_cache(env):
     _radar_obs(env, 19)
     maintenant = datetime.now(timezone.utc)

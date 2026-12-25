@@ -680,12 +680,13 @@
 
   function fermer() {
     var id = ecran.id;
+    var incertain = envois.length > 0;       // la liste ignore peut-etre notre propre version
     annulerGeste();
     apercu.arreter();
     ecran = null;
     page.hidden = true;
     $("ecr-accueil").hidden = false;
-    hote.revenir(id);
+    hote.revenir(id, incertain);
   }
 
   // Rend true si l'on peut quitter
@@ -727,6 +728,7 @@
     ouvrir(garde.reference, hoteDonne, garde.ecran);
     envois = garde.envois;
     version = garde.version;             // modifie entre-temps : conflit annonce a l'enregistrement
+    majEtat();
     dire("Votre travail est de retour. Il n'est pas encore enregistré.", true);
   }
 

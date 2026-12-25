@@ -241,19 +241,29 @@ def _lire_radar(ctx):
     run = ctx.db["meteo_grilles"].find_one({"flux": "piaf"}, {"run_at": 1}, sort=[("run_at", -1)])
     run_at = (run or {}).get("run_at")
     corps = meteo.radar_images(ctx.db)
+    # Sans couverture, la collecte ecrit une image vide et un maximum de 0 : une
+    # absence de mesure, que l'ecran prendrait pour une absence de pluie
+    couvertures = {meteo._iso_utc(d["valid_at"]): d.get("couverture_pct")
+                   for d in ctx.db["meteo_grilles"].find(
+                       {"flux": "obs_lame_eau"}, {"valid_at": 1, "couverture_pct": 1})
+                   .sort("valid_at", -1).limit(len(corps["images"]) + 1)}
+    observations = [{**i, "couverture_pct": couvertures.get(i["valid_at"])}
+                    for i in corps["images"] if i["flux"] == "observation"]
+    observations = [i for i in observations if i["couverture_pct"] != 0]
+    previsions = [i for i in corps["images"] if i["flux"] == "prevision"]
     # La derniere observation en base, meme sortie de la fenetre d'animation
     derniere = ctx.db["meteo_grilles"].find_one(
-        {"flux": "obs_lame_eau"}, {"valid_at": 1}, sort=[("valid_at", -1)])
+        {"flux": "obs_lame_eau", "couverture_pct": {"$ne": 0}}, {"valid_at": 1}, sort=[("valid_at", -1)])
 
     def actualiser(maintenant):
         """Retire la prevision d'un run trop vieux et les echeances passees."""
         frais = _piaf_frais(run_at, maintenant)
-        images = [i for i in corps["images"] if i["flux"] != "prevision" or (
-            frais and datetime.fromisoformat(i["valid_at"].replace("Z", "+00:00")) > maintenant)]
+        a_venir = [i for i in previsions if frais
+                   and datetime.fromisoformat(i["valid_at"].replace("Z", "+00:00")) > maintenant]
         mentions = [] if derniere else ["aucune observation radar"]
-        if not any(i["flux"] == "prevision" for i in images):
+        if not a_venir:
             mentions.append("prévision indisponible")
-        return {"donnees": {"images": images, "bbox": corps["bbox"]},
+        return {"donnees": {"images": observations + a_venir, "bbox": corps["bbox"]},
                 "mention": " ; ".join(mentions) or None}
 
     return _resultat(None, releve_a=derniere["valid_at"] if derniere else None,
