@@ -93,3 +93,67 @@ test("raisonPeremption : l'heure de la mesure en cause", () => {
   assert.equal(t(reponse(), T0 + 180 * S), "Non rafraîchi : lu à 11:00, il y a 3 min");
   assert.equal(t(reponse({ perime: true }), T0), "Mesure absente ou trop ancienne, lu à 11:00");
 });
+
+test("reveil : l'echec d'avant la veille ne compte plus, un nouvel essai part aussitot", () => {
+  const e = M.creerEtat(["meteo"]);
+  M.noterEnvoi(e, 0);
+  M.noterReveil(e, 3600 * S);                 // requete partie avant la veille
+  M.noterEchec(e, 3601 * S);
+  assert.equal(M.injoignable(e, 3602 * S), false);
+  assert.equal(M.injoignable(e, 3661 * S), true);
+  const f = M.creerEtat(["meteo"]);
+  M.noterEnvoi(f, 0);
+  M.noterEchec(f, 1 * S);                     // echec observe avant la veille
+  M.noterReveil(f, 3600 * S);
+  assert.equal(M.injoignable(f, 3600 * S), false);
+  assert.deepEqual(M.sourcesDues(f, 3600 * S), ["meteo"]);
+  assert.equal(f.echecs, 1);                  // la liaison reste annoncee interrompue
+});
+
+test("anomalie du navigateur : ni perte de connexion, ni rafale de requetes", () => {
+  const e = M.creerEtat(["meteo"]);
+  M.noterEnvoi(e, 0);
+  M.noterAnomalie(e, 1 * S);
+  assert.equal(e.echecs, 0);
+  assert.equal(M.injoignable(e, 900 * S), false);
+  assert.deepEqual(M.sourcesDues(e, 30 * S), []);
+  assert.deepEqual(M.sourcesDues(e, 31 * S), ["meteo"]);
+});
+
+test("estPanne : codes connus et erreurs de fetch seulement", () => {
+  const nommee = (nom) => Object.assign(new Error("x"), { name: nom });
+  for (const e of ["session", "compte", "reseau", new TypeError("Failed to fetch"), nommee("AbortError"), new SyntaxError("json")]) {
+    assert.equal(M.estPanne(e), true);
+  }
+  assert.equal(M.estPanne(new ReferenceError("bug")), false);
+  assert.equal(M.estPanne(undefined), false);
+});
+
+test("cleDessin : change avec la minute, l'etat et la peremption d'un terrain", () => {
+  const terrains = [{ nom: "A", taux: 5, perime: false, releve_a: "2026-12-25T09:50:20Z" }];
+  const r = reponse({ limite_s: 600, releve_a: "2026-12-25T10:00:00Z", donnees: { direct: true, terrains } });
+  const cle = (t) => M.cleDessin(r, "ok", t);
+  assert.equal(cle(T0 + 1 * S), cle(T0 + 20 * S));
+  assert.notEqual(cle(T0 + 20 * S), cle(T0 + 21 * S));
+  assert.notEqual(cle(T0 + 30 * S), cle(T0 + 60 * S));
+  assert.notEqual(cle(T0), M.cleDessin(r, "perime", T0));
+  assert.equal(typeof M.cleDessin(undefined, "attente", T0), "string");
+  assert.equal(typeof M.cleDessin(reponse({ donnees: { direct: false } }), "ok", T0), "string");
+});
+
+test("choisirVoile : priorites et contenu", () => {
+  const v = (plus) => M.choisirVoile(Object.assign({ supprime: false, refus: null, coupee: false,
+    connexion: "https://portail/login", injoignable: false, type: "tele", vide: false, succes: T0 }, plus));
+  assert.equal(v(), null);
+  assert.equal(v({ vide: true }).motif, "vide");
+  assert.equal(v({ type: "petit" }).motif, "petit");
+  assert.equal(v({ vide: true, injoignable: true }).motif, "injoignable");
+  assert.match(v({ injoignable: true }).texte, /11:00/);
+  assert.doesNotMatch(v({ injoignable: true, succes: null }).texte, /reçues/);
+  assert.equal(v({ injoignable: true }).lien, undefined);
+  assert.equal(v({ refus: "compte", injoignable: true }).motif, "compte");
+  for (const s of [{ refus: "session" }, { coupee: true, injoignable: true }]) {
+    assert.deepEqual([v(s).motif, v(s).lien], ["session", "https://portail/login"]);
+  }
+  assert.deepEqual([v({ supprime: true, coupee: true }).motif, v({ supprime: true }).lien], ["supprime", "/mes-ecrans"]);
+});

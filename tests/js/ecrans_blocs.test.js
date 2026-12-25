@@ -76,10 +76,102 @@ test("textePluie : en cours, attendue, absente, inconnue", () => {
   assert.equal(lire(p({ en_cours: true, attendue: true })), "Pluie en cours, fin inconnue");
 });
 
-test("compterUnites : une balise de deux groupes compte une fois", () => {
-  const vl1 = { nom: "VL 1", en_ligne: true, activite: "engagee" };
+test("compterUnites : par balise, et non par nom", () => {
+  const vl1 = { ref: 1, nom: "VL", en_ligne: true, activite: "engagee" };
   assert.deepEqual(O.compterUnites([
-    { unites: [vl1, { nom: "VL 2", en_ligne: false, activite: null }] },
-    { unites: [vl1, { nom: "VL 3", en_ligne: true, activite: "libre" }] }
+    { unites: [vl1, { ref: 2, nom: "VL", en_ligne: false, activite: null }] },
+    { unites: [vl1, { ref: 3, nom: "VL", en_ligne: true, activite: "libre" }] }
   ]), { total: 3, en_ligne: 2, engagees: 1 });
+});
+
+// ------------------------------------------------------------------
+// Etats : jamais d'etat sain tire d'une valeur inconnue
+// ------------------------------------------------------------------
+
+const axe = (plus) => Object.assign({ terrain: "Nord", direction: "in", currentTime: 600,
+  historicTime: 540, deltaSeconds: 60, severity: 0 }, plus);
+
+test("etatAxe : sans reference ou sans temps, aucun etat", () => {
+  assert.deepEqual(O.etatAxe(axe()), ["ok", "Fluide"]);
+  assert.deepEqual(O.etatAxe(axe({ severity: 4 })), ["critique", "Bouchon"]);
+  assert.deepEqual(O.etatAxe(axe({ historicTime: 0, deltaSeconds: null })), ["neutre", "Sans référence"]);
+  // Waze sans temps : le serveur somme 0, qui n'est pas une mesure
+  assert.deepEqual(O.etatAxe(axe({ currentTime: 0, deltaSeconds: 0 })), ["neutre", "Temps inconnu"]);
+  assert.deepEqual(O.etatAxe(axe({ severity: null })), ["neutre", "Sans référence"]);
+});
+
+test("classerAxes : un axe sans etat ne passe pas en tete", () => {
+  const sans = axe({ terrain: "Sans", deltaSeconds: null });
+  assert.deepEqual(O.classerAxes([sans, axe()]).map((t) => t.terrain), ["Nord", "Sans"]);
+  assert.deepEqual(O.classerAxes([sans]).map((t) => t.terrain), ["Sans"]);
+});
+
+test("retardAxe", () => {
+  assert.equal(O.retardAxe(axe({ deltaSeconds: 1200 })), "+20");
+  assert.equal(O.retardAxe(axe({ deltaSeconds: 0 })), "0");
+  assert.equal(O.retardAxe(axe({ deltaSeconds: null })), "inconnu");
+  assert.equal(O.retardAxe(axe({ currentTime: 0, deltaSeconds: 0 })), "inconnu");
+});
+
+test("etatPorte et bilanPortes : charge inconnue", () => {
+  const p = (plus) => Object.assign({ niveau: "normal", charge: 0.3, fermee: false }, plus);
+  assert.deepEqual(O.etatPorte(p()), ["ok", "Normal"]);
+  assert.deepEqual(O.etatPorte(p({ charge: null })), ["neutre", "Charge inconnue"]);
+  assert.deepEqual(O.etatPorte(p({ charge: null, niveau: "saturation_prevue" })), ["danger", "Saturation prévue"]);
+  assert.deepEqual(O.etatPorte(p({ niveau: null })), ["neutre", "Niveau inconnu"]);
+  assert.equal(O.bilanPortes(null, null), null);
+  assert.deepEqual(O.bilanPortes([], [p()]), ["ok", "Rien à signaler"]);
+  assert.deepEqual(O.bilanPortes([{ niveau: "info" }], [p(), p({ charge: null })]), ["neutre", "1 charge inconnue"]);
+  assert.deepEqual(O.bilanPortes([], [p({ charge: null, fermee: true })]), ["neutre", "Aucune porte ouverte"]);
+  assert.deepEqual(O.bilanPortes([{ niveau: "vigilance" }, { niveau: "critique" }], []), ["critique", "Critique"]);
+});
+
+test("etatRafale, etatRemplissage, etatIntrusions : null n'est pas sain", () => {
+  const s = [40, 60, 80];
+  assert.equal(O.etatRafale(null, s), null);
+  assert.deepEqual([0, 40, 63, 80].map((r) => O.etatRafale(r, s)[0]), ["ok", "vigilance", "danger", "critique"]);
+  assert.equal(O.etatRemplissage({ taux: null, niveau: null }), null);
+  assert.equal(O.etatRemplissage({ taux: null, niveau: "normal" }), null);
+  assert.deepEqual(O.etatRemplissage({ taux: 0, niveau: "normal" }), ["ok", "Normal"]);
+  assert.deepEqual([null, 0, 2].map(O.etatIntrusions), ["neutre", "ok", "critique"]);
+});
+
+test("etatTrafic : ce que les comptes n'expliquent pas", () => {
+  const t = (verdict, accidents, evalues, suivis) => O.etatTrafic({ verdict,
+    comptes: { ACCIDENT: accidents, JAM: 0, HAZARD: 0 }, axes: { suivis: suivis || 4, evalues } });
+  assert.deepEqual(t(0, 0, 4), { teinte: "ok", mot: "Fluide", note: "" });
+  assert.deepEqual(t(3, 0, 4), { teinte: "critique", mot: "Critique", note: "retards sur les axes" });
+  assert.deepEqual(t(3, 1, 4), { teinte: "critique", mot: "Critique", note: "" });
+  assert.deepEqual(t(0, 0, 0), { teinte: "neutre", mot: "Sans référence", note: "aucun axe évaluable" });
+  assert.deepEqual(t(0, 0, 3), { teinte: "ok", mot: "Fluide", note: "1 axe sur 4 sans référence" });
+  assert.equal(t(null, 0, 4).teinte, "neutre");
+});
+
+test("vigilance : le niveau du jour inconnu n'est pas remplace par le maximum", () => {
+  const v = (plus) => Object.assign({ couleur_jour: "vert", couleur_max: "vert", phenomenes_jour: [],
+    phenomenes_max: [], perime: false, retard_collecte: false }, plus);
+  assert.deepEqual(O.vigilance(null), { niveaux: [["neutre", "Vigilance", "inconnue"]], note: "" });
+  assert.deepEqual(O.vigilance(v()), { niveaux: [["ok", "Vigilance", "verte"]], note: "" });
+  assert.deepEqual(O.vigilance(v({ couleur_jour: null, couleur_max: "orange", phenomenes_max: ["Orages"] })).niveaux,
+    [["neutre", "Vigilance du jour", "inconnue"], ["danger", "puis", "orange : Orages"]]);
+  assert.deepEqual(O.vigilance(v({ couleur_jour: "jaune", couleur_max: "orange", phenomenes_jour: ["Orages"],
+    phenomenes_max: ["Orages", "Vent violent"] })).niveaux,
+    [["vigilance", "Vigilance", "jaune : Orages"], ["danger", "puis", "orange : Vent violent"]]);
+  // Bulletin perime, ou d'age inconnu : pas de vert
+  assert.deepEqual(O.vigilance(v({ perime: true })), { niveaux: [["neutre", "Vigilance", "verte"]], note: "bulletin périmé" });
+  assert.equal(O.vigilance(v({ perime: null })).niveaux[0][0], "neutre");
+  assert.equal(O.vigilance(v({ perime: true, couleur_jour: "rouge", couleur_max: "rouge" })).niveaux[0][0], "critique");
+});
+
+test("texteReste : exact, au moins, ou sans compte", () => {
+  assert.equal(O.texteReste(1), "et 1 autre");
+  assert.equal(O.texteReste(4), "et 4 autres");
+  assert.equal(O.texteReste(4, "minimum"), "et au moins 4 autres");
+  assert.equal(O.texteReste(4, "inconnu"), "et d'autres");
+});
+
+test("intrusionsOmises : ce que la liste plafonnee ne montre pas", () => {
+  assert.equal(O.intrusionsOmises({ en_cours: 1, a_traiter: 12, liste: Array(8) }), 5);
+  assert.equal(O.intrusionsOmises({ en_cours: 1, a_traiter: 3, liste: Array(4) }), 0);
+  assert.equal(O.intrusionsOmises({ en_cours: 0, a_traiter: null, liste: [] }), 0);
 });

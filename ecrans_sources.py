@@ -296,8 +296,14 @@ def _lire_trafic(ctx):
         raise LookupError("releve Waze incomplet")
     alertes = trafic_etat.lire_alertes(ctx.db)
     comptes = trafic_etat.compter_alertes(alertes)
-    pire = trafic_etat.pire_severite_mur(trafic_etat.lire_routes(ctx.db))
+    routes = trafic_etat.lire_routes(ctx.db)
+    pire = trafic_etat.pire_severite_mur(routes)
+    # Un axe sans temps releve ou sans temps habituel compte 0 dans le verdict,
+    # comme un axe fluide : dire combien ont vraiment ete evalues
+    axes = trafic_etat.axes_mur(routes)
+    evalues = sum(1 for a in axes if a["currentTime"] > 0 and a["deltaSeconds"] is not None)
     return _resultat({"verdict": trafic_etat.verdict_global(comptes, pire), "comptes": comptes,
+                      "axes": {"suivis": len(axes), "evalues": evalues},
                       "accidents": _accidents(alertes)},
                      releve_a=min(releves), limite_s=TRAFIC_LIMITE_S)
 
@@ -647,10 +653,12 @@ def _lire_balises(ctx):
         return _resultat({"groupes": None}, mention="balises GPS désactivées")
     # La visibilite est relue par le calcul : rien hors de celle de la cle
     visibles = ctx.partage["groupes_visibles"]
+    # Numero d'ordre propre a la reponse : l'identifiant contient l'IMEI
+    refs = {}
     groupes = [{
         "nom": g["libelle"], "couleur": g["couleur"], "icone": g["icone"], "total": g["total"],
         "en_ligne": g["en_ligne"], "engagees": g["engagees"], "libres": g["libres"],
-        "unites": [{"nom": b["label"], "en_ligne": b["en_ligne"], "activite": b["activite"]}
+        "unites": [{"ref": refs.setdefault(b["id"], len(refs) + 1), "nom": b["label"], "en_ligne": b["en_ligne"], "activite": b["activite"]}
                    for b in g["balises"]],
     } for g in etat["groupes"] if visibles is None or g["id"] in visibles]
     return _resultat({"groupes": groupes},

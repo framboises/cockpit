@@ -578,7 +578,17 @@ def test_trafic(env, c):
     assert t["perime"] is False
     assert t["donnees"] == {
         "verdict": 3, "comptes": {"ACCIDENT": 1, "JAM": 1, "HAZARD": 0, "total": 2},
+        "axes": {"suivis": 1, "evalues": 1},
         "accidents": [{"rue": "D139", "ville": "Le Mans", "signale_a": "2026-07-15T12:00:00Z"}]}
+
+
+def test_trafic_axes_non_evaluables(env, c):
+    """Sans temps habituel ou sans temps releve, un axe vaut 0 pour le verdict
+    sans etre fluide pour autant : le bloc doit pouvoir le dire."""
+    _waze(env, routes=[_route("#I# Ouest", 700, 0), _route("#O# Sud", 0, 300),
+                       _route("#P# Expo", 200, 180), _route("autre", 200, 180)])
+    d = _lire(c, "trafic")["sources"]["trafic"]["donnees"]
+    assert d["verdict"] == 0 and d["axes"] == {"suivis": 3, "evalues": 1}
 
 
 @pytest.mark.parametrize("routes_s,alertes_s,perime", [
@@ -1282,14 +1292,28 @@ def test_balises_champs_du_bloc(env, c):
     assert s["donnees"] == {"groupes": [
         {"nom": "Secours", "couleur": "#ff0000", "icone": "emergency", "total": 2, "en_ligne": 1,
          "engagees": 1, "libres": 0, "unites": [
-             {"nom": "VL 1", "en_ligne": True, "activite": "engagee"},
-             {"nom": "VL 2", "en_ligne": False, "activite": None}]},
+             {"ref": 1, "nom": "VL 1", "en_ligne": True, "activite": "engagee"},
+             {"ref": 2, "nom": "VL 2", "en_ligne": False, "activite": None}]},
         {"nom": "Surete", "couleur": "#00ff00", "icone": "shield", "total": 1, "en_ligne": 0,
          "engagees": 0, "libres": 0,
-         "unites": [{"nom": "b1", "en_ligne": False, "activite": None}]}]}
+         "unites": [{"ref": 3, "nom": "b1", "en_ligne": False, "activite": None}]}]}
     texte = json.dumps(s)
     for interdit in ("fiche_texte", "texte secret", '"lat"', '"lng"', '"trace"'):
         assert interdit not in texte
+
+
+def test_balises_reference_opaque(env, c):
+    """`ref` distingue deux balises homonymes et reconnait celle de deux
+    groupes, sans exposer l'identifiant (IMEI pour les Teltonika)."""
+    imei = "tlt:350000000000017"
+    env["anoloc_config"].insert_one({"_id": "global", "enabled": True, "beacon_groups": [
+        {"id": "g1", "label": "G1", "anoloc_device_ids": ["a1", imei],
+         "device_labels": {"a1": "VL", imei: "VL"}},
+        {"id": "g2", "label": "G2", "anoloc_device_ids": [imei], "device_labels": {imei: "VL"}}]})
+    s = _source(c, "balises")
+    refs = [[u["ref"] for u in g["unites"]] for g in s["donnees"]["groupes"]]
+    assert refs == [[1, 2], [2]]
+    assert "350000000000017" not in json.dumps(s)
 
 
 def test_balises_groupes_visibles_avec_cache_chaud(env):

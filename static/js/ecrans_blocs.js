@@ -10,8 +10,11 @@
 //   EcransBlocs.outils : fonctions partagees et testees (tests/js/)
 //
 // Appele a chaque reponse, a chaque minute et a chaque redimensionnement.
-// Inconnu (null) s'ecrit "inconnu", jamais 0. Un etat porte toujours un mot ou
-// une icone en plus de sa couleur. Donnees posees par textContent seulement.
+// Inconnu (null) s'ecrit "inconnu", jamais 0, et ne donne jamais un etat sain :
+// teinte neutre et mot qui le dit. Un etat porte toujours un mot ou une icone en
+// plus de sa couleur. Donnees posees par textContent seulement.
+// Perime : tout ce qui est mesure (chiffre, heure, niveau) passe par valeur() et
+// sort barre ; noms, libelles et reperes fixes (capacite, maximum) restent nets.
 (function () {
   "use strict";
 
@@ -80,10 +83,11 @@
       : "Pluie " + delai + " (" + heure(p.a) + ")";
   }
 
-  // Une balise peut appartenir a plusieurs groupes : la compter une fois
+  // Une balise peut appartenir a plusieurs groupes : la compter une fois.
+  // `ref` et non le nom : deux balises peuvent etre homonymes.
   function compterUnites(groupes) {
     var vues = {};
-    groupes.forEach(function (g) { g.unites.forEach(function (u) { vues[u.nom] = u; }); });
+    groupes.forEach(function (g) { g.unites.forEach(function (u) { vues[u.ref] = u; }); });
     var unites = Object.keys(vues).map(function (n) { return vues[n]; });
     return { total: unites.length,
       en_ligne: unites.filter(function (u) { return u.en_ligne; }).length,
@@ -100,6 +104,113 @@
     var frais = tous.filter(function (t) { return !t.perime; });
     return { rempli: frais.filter(function (t) { return connu(t.taux); })[0] || null,
       terrains: frais.concat(tous.filter(function (t) { return t.perime; })) };
+  }
+
+  // Fin d'une liste coupee. genre : "minimum" (borne basse) ou "inconnu"
+  function texteReste(n, genre) {
+    if (genre === "inconnu") return "et d'autres";
+    return "et " + (genre === "minimum" ? "au moins " : "") + n + (n > 1 ? " autres" : " autre");
+  }
+
+  // Le serveur plafonne la liste, pas les deux comptes
+  function intrusionsOmises(d) {
+    return Math.max(0, (d.en_cours || 0) + (d.a_traiter || 0) - d.liste.length);
+  }
+
+  // ------------------------------------------------------------------
+  // Etats (fonctions pures) : [teinte, mot], ou null s'il n'y a rien a dire.
+  // Teinte "neutre" : etat inconnu.
+  // ------------------------------------------------------------------
+
+  var ALERTES = { critique: "Critique", danger: "Danger", vigilance: "Vigilance" };
+  var PORTES = {
+    normal: ["ok", "Normal"], vigilance: ["vigilance", "Vigilance"],
+    saturation_prevue: ["danger", "Saturation prévue"], saturation: ["critique", "Saturation"]
+  };
+  var REMPLISSAGES = { normal: ["ok", "Normal"], vigilance: ["vigilance", "Vigilance"], critique: ["critique", "Critique"] };
+  // Mots et severites du mur trafic (templates/circulation.html)
+  var AXES = [["ok", "Fluide"], ["ok", "Dense"], ["vigilance", "Ralenti"], ["danger", "Fort ralenti"], ["critique", "Bouchon"]];
+  var VERDICTS = [["ok", "Fluide"], ["vigilance", "Vigilance"], ["danger", "Tension"], ["critique", "Critique"]];
+  var VIGILANCES = { vert: "ok", jaune: "vigilance", orange: "danger", rouge: "critique" };
+
+  // Une charge inconnue laisse le serveur a "normal" ; un vrai niveau d'alerte reste
+  function etatPorte(p) {
+    if (!connu(p.charge) && p.niveau === "normal") return ["neutre", "Charge inconnue"];
+    return PORTES[p.niveau] || ["neutre", "Niveau inconnu"];
+  }
+
+  function bilanPortes(alertes, portes) {
+    if (!alertes) return null;
+    var pire = Object.keys(ALERTES).filter(function (n) {
+      return alertes.some(function (a) { return a.niveau === n; });
+    })[0];
+    if (pire) return [pire, ALERTES[pire]];
+    var ouvertes = (portes || []).filter(function (p) { return !p.fermee; });
+    if (!ouvertes.length) return ["neutre", "Aucune porte ouverte"];
+    var n = ouvertes.filter(function (p) { return etatPorte(p)[0] === "neutre"; }).length;
+    return n ? ["neutre", n + " " + pluriel(n, "charge") + " " + pluriel(n, "inconnue")] : ["ok", "Rien à signaler"];
+  }
+
+  function etatRafale(rafale, seuils) {
+    if (!connu(rafale)) return null;
+    return [["ok", "Normal"], ["vigilance", "Vigilance"], ["danger", "Danger"], ["critique", "Critique"]][
+      seuils.filter(function (s) { return rafale >= s; }).length];
+  }
+
+  function etatRemplissage(t) { return connu(t.taux) && REMPLISSAGES[t.niveau] || null; }
+
+  function etatIntrusions(enCours) { return !connu(enCours) ? "neutre" : enCours > 0 ? "critique" : "ok"; }
+
+  // La severite vaut 0 sans temps habituel ; un trajet de 0 s est un temps absent
+  function etatAxe(t) {
+    if (!(t.currentTime > 0)) return ["neutre", "Temps inconnu"];
+    return connu(t.deltaSeconds) && AXES[t.severity] || ["neutre", "Sans référence"];
+  }
+
+  // Pire d'abord (ordre recu), les axes sans etat a la fin
+  function classerAxes(terrains) {
+    function evalue(t) { return etatAxe(t)[0] !== "neutre"; }
+    return terrains.filter(evalue).concat(terrains.filter(function (t) { return !evalue(t); }));
+  }
+
+  function retardAxe(t) {
+    if (!(t.currentTime > 0) || !connu(t.deltaSeconds)) return "inconnu";
+    var m = Math.round(t.deltaSeconds / 60);
+    return (m > 0 ? "+" : "") + nombre(m);
+  }
+
+  // Le verdict vient des accidents et des axes suivis, pas des bouchons Waze
+  function etatTrafic(d) {
+    var v = VERDICTS[d.verdict] || ["neutre", "Inconnu"];
+    var sans = d.axes.suivis - d.axes.evalues;
+    if (d.verdict === 0 && !d.axes.evalues) {
+      return { teinte: "neutre", mot: "Sans référence", note: "aucun axe évaluable" };
+    }
+    return { teinte: v[0], mot: v[1], note: d.verdict > 0 && d.comptes.ACCIDENT === 0 ? "retards sur les axes"
+      : d.verdict === 0 && sans > 0 ? sans + " " + pluriel(sans, "axe") + " sur " + d.axes.suivis + " sans référence" : "" };
+  }
+
+  // niveaux : [teinte, libelle, valeur]. Le pire a venir est annonce a part : il
+  // ne qualifie pas l'instant present, meme si le niveau du jour manque.
+  function vigilance(v) {
+    if (!v) return { niveaux: [["neutre", "Vigilance", "inconnue"]], note: "" };
+    var ordre = Object.keys(VIGILANCES);
+    var jour = v.couleur_jour;
+    var phenomenes = v.phenomenes_jour || [];
+    function niveau(couleur, noms) {
+      return (couleur === "vert" ? "verte" : couleur) + (noms.length ? " : " + noms.join(", ") : "");
+    }
+    var teinte = VIGILANCES[jour] || "neutre";
+    // Un bulletin perime ou sans age ne rassure pas ; son alerte, elle, reste
+    if (teinte === "ok" && v.perime !== false) teinte = "neutre";
+    var niveaux = [VIGILANCES[jour] ? [teinte, "Vigilance", niveau(jour, phenomenes)]
+      : ["neutre", "Vigilance du jour", "inconnue"]];
+    if (ordre.indexOf(v.couleur_max) > Math.max(0, ordre.indexOf(jour))) {
+      niveaux.push([VIGILANCES[v.couleur_max], "puis", niveau(v.couleur_max, (v.phenomenes_max || [])
+        .filter(function (p) { return phenomenes.indexOf(p) < 0; }))]);
+    }
+    return { niveaux: niveaux, note: v.perime ? "bulletin périmé" : v.perime !== false ? "âge du bulletin inconnu"
+      : v.retard_collecte ? "bulletin non rafraîchi" : "" };
   }
 
   // ------------------------------------------------------------------
@@ -122,7 +233,7 @@
     return n;
   }
 
-  // Valeur : barree par la feuille de style quand elle est perimee
+  // Valeur mesuree : barree par la feuille de style quand elle est perimee
   function valeur(texte) {
     return el("span", texte === "inconnu" ? "ecb-inconnu" : "ecb-v", texte);
   }
@@ -132,9 +243,18 @@
     ok: "check_circle", vigilance: "visibility", danger: "warning", critique: "crisis_alert",
     neutre: "radio_button_unchecked"
   };
-  function pastille(teinte, texte) {
-    return el("span", "ecb-pastille ecb-t-" + teinte, icone(TEINTES[teinte]), el("span", "", texte));
+  // etat : [teinte, mot]. Un etat inconnu n'est pas une mesure : jamais barre
+  function mot(etat) { return el("span", etat[0] === "neutre" ? "" : "ecb-v", etat[1]); }
+
+  function pastille(etat, libelle) {
+    return el("span", "ecb-pastille ecb-t-" + etat[0], icone(TEINTES[etat[0]]),
+      el("span", "", libelle ? libelle + " " : null, mot(etat)));
   }
+
+  // Texte ou n'est barre que ce qui est mesure
+  function phrase() { return el.apply(null, ["span", ""].concat(Array.prototype.slice.call(arguments))); }
+
+  function heureOu(iso, inconnue) { return iso ? valeur(heure(iso)) : inconnue; }
 
   // Chiffre principal : valeur, unite, puis libelle et etat a cote
   function vedette(texte, unite) {
@@ -165,8 +285,8 @@
 
   // Remplit le noeud : tete (vedette et resumes), puis liste. La liste garde ce
   // qui tient dans sa hauteur et compte le reste ; `omis` : deja ecartes par le
-  // serveur.
-  function poser(noeud, contexte, tete, lignes, omis) {
+  // serveur ; `genre` : voir texteReste.
+  function poser(noeud, contexte, tete, lignes, omis, genre) {
     noeud.replaceChildren();
     if (tete.length) {
       var t = el("div", "ecb-tete");
@@ -178,7 +298,7 @@
     lignes.forEach(function (l) { liste.append(l); });
     noeud.append(liste);
     var reste = el("li", "ecb-reste");
-    function compter(n) { reste.textContent = "et " + n + (n > 1 ? " autres" : " autre"); }
+    function compter(n) { reste.textContent = texteReste(n, genre); }
     omis = omis || 0;
     if (omis) { compter(omis); liste.append(reste); }
     if (contexte.detail) return;
@@ -213,22 +333,11 @@
     "pluie": ["rainy", "Pluie"], "neige": ["weather_snowy", "Neige"],
     "averses": ["rainy", "Averses"], "orage": ["thunderstorm", "Orage"]
   };
-  var VIGILANCES = { vert: "ok", jaune: "vigilance", orange: "danger", rouge: "critique" };
-
   function vigilanceMeteo(v) {
-    if (!v) return pastille("neutre", "Vigilance inconnue");
-    var ordre = Object.keys(VIGILANCES);
-    var jour = v.couleur_jour || v.couleur_max;
-    var n = el("div", "ecb-groupe", pastille(VIGILANCES[jour] || "neutre", "Vigilance " + (jour === "vert" ? "verte" : jour || "inconnue") +
-      ((v.phenomenes_jour || []).length ? " : " + v.phenomenes_jour.join(", ") : "")));
-    // Le pire a venir est annonce a part : il ne qualifie pas l'instant present
-    if (ordre.indexOf(v.couleur_max) > ordre.indexOf(jour)) {
-      var nouveaux = (v.phenomenes_max || []).filter(function (p) { return (v.phenomenes_jour || []).indexOf(p) < 0; });
-      n.append(pastille(VIGILANCES[v.couleur_max], "puis " + v.couleur_max +
-        (nouveaux.length ? " : " + nouveaux.join(", ") : "")));
-    }
-    if (v.perime !== false) n.append(el("span", "ecb-note", v.perime ? "bulletin périmé" : "âge du bulletin inconnu"));
-    else if (v.retard_collecte) n.append(el("span", "ecb-note", "bulletin non rafraîchi"));
+    var lue = vigilance(v);
+    var n = el("div", "ecb-groupe");
+    lue.niveaux.forEach(function (x) { n.append(pastille([x[0], x[2]], x[1])); });
+    if (lue.note) n.append(el("span", "ecb-note", lue.note));
     return n;
   }
 
@@ -237,14 +346,13 @@
     poser(noeud, c, [
       vedette(nombre(d.temperature_c), "°C",
         ciel ? icone(d.jour === false && ciel[2] || ciel[0], "ecb-ciel") : null,
-        el("span", "", ciel ? ciel[1] : "Ciel inconnu")),
+        el("span", "", ciel ? valeur(ciel[1]) : "Ciel inconnu")),
       vigilanceMeteo(d.vigilance)]);
   }
 
   function pluie_vent(noeud, d, c) {
     var r = d.rafale_kmh;
-    var rang = d.seuils.filter(function (s) { return r >= s; }).length;
-    var niveau = ["ok", "vigilance", "danger", "critique"][rang];
+    var niveau = etatRafale(r, d.seuils);
     var vent = el("div", "ecb-fait");
     if (connu(d.direction_deg)) {
       var fleche = icone("navigation");                 // pointe vers ou va le vent
@@ -252,11 +360,11 @@
       vent.append(fleche);
     }
     vent.append(el("span", "", "Vent ", valeur(connu(d.vent_kmh) ? nombre(d.vent_kmh) + INSECABLE + "km/h" : "inconnu"),
-      d.direction ? ", " + d.direction : ""));
+      d.direction ? ", " : null, d.direction ? valeur(d.direction) : null));
     var tete = [vedette(nombre(r), "km/h", el("span", "", "Rafale"),
-      connu(r) ? pastille(niveau, ["Normal", "Vigilance", "Danger", "Critique"][rang]) : null)];
-    if (connu(r)) {
-      var j = jauge(r, niveau);                         // 0 a 100 km/h, butee au-dela
+      niveau ? pastille(niveau) : null)];
+    if (niveau) {
+      var j = jauge(r, niveau[0]);                         // 0 a 100 km/h, butee au-dela
       d.seuils.forEach(function (s) {
         var repere = el("i", "");
         repere.style.left = s + "%";
@@ -272,35 +380,31 @@
     poser(noeud, c, tete);
   }
 
-  var ALERTES = { critique: "critique", danger: "danger", vigilance: "vigilance", info: "neutre" };
-  var PORTES = {
-    normal: ["ok", "Normal"], vigilance: ["vigilance", "Vigilance"],
-    saturation_prevue: ["danger", "Saturation prévue"], saturation: ["critique", "Saturation"]
-  };
   var MODES = { entree: "Entrée", sortie: "Sortie", mixte: "Mixte" };
 
   function portes(noeud, d, c) {
     if (!d.direct || !d.totaux) return sansDonnees(noeud, c);
     var graves = (d.alertes || []).filter(function (a) { return a.niveau !== "info"; });
-    var pire = Object.keys(ALERTES).filter(function (n) {
-      return graves.some(function (a) { return a.niveau === n; });
-    })[0];
+    var bilan = bilanPortes(d.alertes, d.portes);
+    function debit(v) { return valeur(connu(v) ? nombre(v) + "/h" : "inconnu"); }
     var lignes = (d.alertes || []).map(function (a) {
-      var t = ALERTES[a.niveau] || "neutre";
-      return ligne(icone(TEINTES[t], "ecb-t-" + t), a.porte, a.texte, valeur(a.quand));
+      var t = ALERTES[a.niveau] ? a.niveau : "neutre";
+      return ligne(icone(TEINTES[t], "ecb-t-" + t), a.porte, valeur(a.texte), valeur(a.quand));
     }).concat((d.portes || []).map(function (p) {
-      var n = PORTES[p.niveau] || ["neutre", "Niveau inconnu"];
-      if (p.fermee) return ligne(icone("lock"), p.porte, "Fermée", "");
-      return ligne(icone(TEINTES[n[0]], "ecb-t-" + n[0]), p.porte, (MODES[p.mode] || "Sens inconnu") + ", " +
-        (connu(p.charge) ? n[1].toLowerCase() + ", " + Math.round(p.charge * 100) + INSECABLE + "% de la capacité" : "charge inconnue"),
-        valeur(connu(p.debit.entree) && connu(p.debit.sortie)
-          ? nombre(p.debit.entree + p.debit.sortie) + "/h" : "inconnu"));
+      if (p.fermee) return ligne(icone("lock"), p.porte, valeur("Fermée"), "");
+      var n = etatPorte(p);
+      var passages = connu(p.debit.entree) && connu(p.debit.sortie) ? p.debit.entree + p.debit.sortie : null;
+      return ligne(icone(TEINTES[n[0]], "ecb-t-" + n[0]), p.porte,
+        phrase(MODES[p.mode] ? valeur(MODES[p.mode]) : "Sens inconnu", ", ", mot([n[0], n[1].toLowerCase()]),
+          connu(p.charge) ? ", " : null, connu(p.charge) ? valeur(Math.round(p.charge * 100) + INSECABLE + "%") : null,
+          connu(p.charge) ? " de la capacité" : null),
+        debit(passages));
     }));
     poser(noeud, c, [
       vedette(nombre(d.alertes ? graves.length : null), null, el("span", "", pluriel(graves.length, "alerte")),
-        !d.alertes ? null : pire ? pastille(pire, pire.charAt(0).toUpperCase() + pire.slice(1)) : pastille("ok", "Rien à signaler")),
-      el("div", "ecb-comptes", el("span", "", "Entrée ", valeur(connu(d.totaux.debit_entree) ? nombre(d.totaux.debit_entree) + "/h" : "inconnu")),
-        el("span", "", "Sortie ", valeur(connu(d.totaux.debit_sortie) ? nombre(d.totaux.debit_sortie) + "/h" : "inconnu")))], lignes);
+        bilan ? pastille(bilan) : null),
+      el("div", "ecb-comptes", phrase("Entrée ", debit(d.totaux.debit_entree)),
+        phrase("Sortie ", debit(d.totaux.debit_sortie)))], lignes);
   }
 
   function presents(noeud, d, c) {
@@ -314,37 +418,31 @@
     poser(noeud, c, tete);
   }
 
-  var REMPLISSAGES = { normal: ["ok", "Normal"], vigilance: ["vigilance", "Vigilance"], critique: ["critique", "Critique"] };
-
   function parkings(noeud, d, c) {
     if (!d.direct || !d.terrains.length) return sansDonnees(noeud, c);
     var classes = classerTerrains(d.terrains, c.reponse.limite_s, c.maintenant);
     function taux(t) { return connu(t.taux) ? nombre(t.taux) + INSECABLE + "%" : "inconnu"; }
     function places(t) {
-      return (connu(t.occupe) ? nombre(t.occupe) : "occupation inconnue") +
-        (connu(t.capacite) ? " sur " + nombre(t.capacite) : "");
+      return phrase(connu(t.occupe) ? valeur(nombre(t.occupe)) : "occupation inconnue",
+        connu(t.capacite) ? " sur " + nombre(t.capacite) : null);
     }
     var lignes = classes.terrains.map(function (t) {
-      var n = REMPLISSAGES[t.niveau] || ["neutre", ""];
+      var n = etatRemplissage(t);
       var l = ligne(icone(t.type === "camping" ? "camping" : "local_parking"), t.nom,
         t.perime ? (t.releve_a ? "périmé, relevé de " + heure(t.releve_a) : "aucun relevé")
-          : t.type + ", " + places(t),
-        el("span", "ecb-taux", n[1] && !t.perime ? icone(TEINTES[n[0]], "ecb-t-" + n[0]) : null, valeur(taux(t))));
+          : phrase(t.type + ", ", places(t)),
+        el("span", "ecb-taux", n && !t.perime ? icone(TEINTES[n[0]], "ecb-t-" + n[0]) : null, valeur(taux(t))));
       if (t.perime) l.classList.add("ecb-perimee");
       return l;
     });
     var r = classes.rempli;
-    var niveau = r && REMPLISSAGES[r.niveau];
+    var niveau = r && etatRemplissage(r);
     poser(noeud, c, [r
-      ? vedette(nombre(r.taux), "%", el("span", "", r.nom + ", " + r.type), niveau ? pastille(niveau[0], niveau[1]) : null)
+      ? vedette(nombre(r.taux), "%", el("span", "", r.nom + ", " + r.type), niveau ? pastille(niveau) : null)
       : el("div", "ecb-fait ecb-inconnu", icone("help"), "Aucun taux à jour"),
       r ? el("div", "ecb-secondaire", places(r)) : null],
     r ? lignes.filter(function (l, i) { return classes.terrains[i] !== r; }) : lignes);
   }
-
-  // Mots et severites du mur trafic (templates/circulation.html)
-  var AXES = [["ok", "Fluide"], ["ok", "Dense"], ["vigilance", "Ralenti"], ["danger", "Fort ralenti"], ["critique", "Bouchon"]];
-  var VERDICTS = [["ok", "Fluide"], ["vigilance", "Vigilance"], ["danger", "Tension"], ["critique", "Critique"]];
 
   function temps_acces(noeud, d, c) {
     if (!d.terrains.length) {
@@ -352,36 +450,33 @@
       return;
     }
     function minutes(s) { return Math.round(s / 60); }
-    function retard(t) {
-      if (!connu(t.deltaSeconds)) return "inconnu";
-      var m = minutes(t.deltaSeconds);
-      return (m > 0 ? "+" : "") + nombre(m);
-    }
     function sens(t) { return { in: "entrée", out: "sortie" }[t.direction] || "sens inconnu"; }
-    function trajet(t) { return connu(t.currentTime) ? duree(minutes(t.currentTime)) + " de trajet" : "trajet inconnu"; }
-    var pire = d.terrains[0];
-    var lignes = d.terrains.slice(1).map(function (t) {
-      var s = AXES[t.severity];
-      var r = retard(t);
-      return ligne(icone(TEINTES[s[0]], "ecb-t-" + s[0]), t.terrain + ", " + sens(t), s[1] + ", " + trajet(t),
+    function trajet(t) {
+      return t.currentTime > 0 ? phrase(valeur(duree(minutes(t.currentTime))), " de trajet") : "trajet inconnu";
+    }
+    var axes = classerAxes(d.terrains);
+    var pire = axes[0];
+    poser(noeud, c, [vedette(retardAxe(pire), "min", el("span", "", pire.terrain + ", " + sens(pire)), pastille(etatAxe(pire))),
+      phrase(trajet(pire), pire.historicTime ? ", " + duree(minutes(pire.historicTime)) + " d'habitude" : ", sans temps habituel")],
+    axes.slice(1).map(function (t) {
+      var n = etatAxe(t);
+      var r = retardAxe(t);
+      return ligne(icone(TEINTES[n[0]], "ecb-t-" + n[0]), t.terrain + ", " + sens(t), phrase(mot(n), ", ", trajet(t)),
         valeur(r === "inconnu" ? r : r + INSECABLE + "min"));
-    });
-    var a = AXES[pire.severity];
-    poser(noeud, c, [vedette(retard(pire), "min", el("span", "", pire.terrain + ", " + sens(pire)), pastille(a[0], a[1])),
-      el("div", "ecb-fait", trajet(pire) + (pire.historicTime ? ", " + duree(minutes(pire.historicTime)) + " d'habitude"
-        : ", sans temps habituel"))], lignes);
+    }));
   }
 
   function trafic(noeud, d, c) {
-    var v = VERDICTS[d.verdict] || ["neutre", "inconnu"];
+    var v = etatTrafic(d);
     var n = d.comptes;
     function compte(v, mot) { return el("span", "ecb-compte" + (v ? "" : " ecb-nul"), valeur(nombre(v)), " " + pluriel(v, mot)); }
     poser(noeud, c, [
-      el("div", "ecb-verdict ecb-t-" + v[0], icone(TEINTES[v[0]]), valeur(v[1])),
+      el("div", "ecb-verdict ecb-t-" + v.teinte, icone(TEINTES[v.teinte]), mot([v.teinte, v.mot])),
+      v.note ? el("div", "ecb-secondaire", mot([v.teinte, v.note])) : null,
       el("div", "ecb-comptes", compte(n.ACCIDENT, "accident"), compte(n.JAM, "bouchon"), compte(n.HAZARD, "danger"))],
     d.accidents.map(function (a) {
       return ligne(icone("car_crash", "ecb-t-critique"), a.rue || "Rue inconnue", a.ville || "Ville inconnue",
-        a.signale_a ? heure(a.signale_a) : "heure inconnue");
+        heureOu(a.signale_a, "heure inconnue"));
     }));
   }
 
@@ -399,33 +494,36 @@
     });
     poser(noeud, c, [
       vedette(nombre(d.total), null, el("span", "", pluriel(d.total, "fiche") + " " + pluriel(d.total, "ouverte")),
-        d.plus_anciennes > 0 ? el("span", "ecb-note", "hors " + nombre(d.plus_anciennes) + " de plus de 30 jours") : null),
+        d.plus_anciennes > 0 ? el("span", "ecb-note", "hors ", valeur(nombre(d.plus_anciennes)), " de plus de 30 jours") : null),
       niveaux],
     d.fiches.map(function (f) {
       var u = URGENCES.filter(function (x) { return x[0] === f.urgence; })[0];
       var categorie = (f.categorie || "").replace(/^PC[OS]\./, "");
       return ligne(u ? el("b", "ecb-urgence ecb-t-" + u[1], u[0]) : el("span", "ecb-nul", "-"),
         f.texte || "Sans texte", [f.zone, CATEGORIES[categorie] || categorie].filter(Boolean).join(", "),
-        f.ouverte_a ? (c.maintenant - Date.parse(f.ouverte_a) < 1440 * MIN ? heure(f.ouverte_a)
-          : ilYA(f.ouverte_a, c.maintenant)) : "heure inconnue");
+        f.ouverte_a && c.maintenant - Date.parse(f.ouverte_a) >= 1440 * MIN ? valeur(ilYA(f.ouverte_a, c.maintenant))
+          : heureOu(f.ouverte_a, "heure inconnue"));
     }), Math.max(0, d.total - d.fiches.length));
   }
 
   function intrusions(noeud, d, c) {
     var t = d.totaux;
+    var etat = etatIntrusions(d.en_cours);
     poser(noeud, c, [
-      vedette(nombre(d.en_cours), null, pastille(d.en_cours > 0 ? "critique" : "ok", "en cours"),
+      vedette(nombre(d.en_cours), null, el("span", "ecb-pastille ecb-t-" + etat, icone(TEINTES[etat]), el("span", "", "en cours")),
         el("span", "ecb-pastille" + (d.a_traiter > 0 ? " ecb-t-vigilance" : ""), icone("pending_actions"),
           el("span", "", valeur(aTraiter(d.a_traiter)), " à traiter"))),
-      el("div", "ecb-fait ecb-secondaire", "Depuis minuit : " + nombre(t.intrusions) + " (" + nombre(t.human) + " " +
-        pluriel(t.human, "piéton") + ", " + nombre(t.vehicle) + " " + pluriel(t.vehicle, "véhicule") + ")")],
+      el("div", "ecb-fait ecb-secondaire", phrase("Depuis minuit : ", valeur(nombre(t.intrusions)), " (", valeur(nombre(t.human)),
+        " " + pluriel(t.human, "piéton") + ", ", valeur(nombre(t.vehicle)), " " + pluriel(t.vehicle, "véhicule") + ")"))],
     d.liste.map(function (i) {
       var cours = i.statut === "en_cours";
       return ligne(icone(cours ? "crisis_alert" : "pending_actions", "ecb-t-" + (cours ? "critique" : "vigilance")),
-        i.camera, (cours ? "En cours" : "À traiter") + ", " + (i.nature || "nature inconnue"),
-        i.debut ? heure(i.debut) : "heure inconnue");
-    }));
+        i.camera, phrase(valeur(cours ? "En cours" : "À traiter"), ", " + (i.nature || "nature inconnue")),
+        heureOu(i.debut, "heure inconnue"));
+    }), intrusionsOmises(d), d.a_traiter > 0 ? "minimum" : "");
   }
+
+  var TIMELINE_MAX = 8;      // plafond du serveur : au-dela, le nombre d'evenements est inconnu
 
   function timeline(noeud, d, c) {
     if (!d.elements) return sansDonnees(noeud, c);
@@ -437,14 +535,18 @@
       return;
     }
     function quand(e) { return [jourRelatif(e.date, c.maintenant), horaire(e)].filter(Boolean).join(" "); }
-    function ou(e) { return [e.lieu, e.fin ? "jusqu'à " + e.fin : ""].filter(Boolean).join(", "); }
+    function ou(e) {
+      if (!e.fin) return e.lieu;
+      return phrase(e.lieu ? e.lieu + ", jusqu'à " : "Jusqu'à ", valeur(e.fin));
+    }
     var p = suivants[0];
     var delai = dansCombien(p.debut, c.maintenant);
     poser(noeud, c, [
-      el("div", "ecb-prochain", el("span", "ecb-delai", valeur(delai)), el("span", "ecb-quand", quand(p))),
+      el("div", "ecb-prochain", el("span", "ecb-delai", valeur(delai)), el("span", "ecb-quand", valeur(quand(p)))),
       el("div", "ecb-titre-evenement", p.titre || "Sans titre"),
       ou(p) ? el("div", "ecb-fait ecb-secondaire", ou(p)) : null],
-    suivants.slice(1).map(function (e) { return ligne(quand(e), e.titre || "Sans titre", ou(e), ""); }));
+    suivants.slice(1).map(function (e) { return ligne(valeur(quand(e)), e.titre || "Sans titre", ou(e), ""); }),
+    0, d.elements.length >= TIMELINE_MAX ? "inconnu" : "");
   }
 
   var ACTIVITES = { libre: "Libre", engagee: "Engagée", sur_place: "Sur place", pause: "Pause", fin: "Fin d'intervention" };
@@ -457,17 +559,18 @@
       // Couleur choisie par l'exploitant pour ce groupe : une identite, pas un etat
       if (/^#[0-9a-f]{3,8}$/i.test(g.couleur || "")) repere.style.setProperty("--groupe", g.couleur);
       repere.classList.add("ecb-groupe-icone");
-      lignes.push(ligne(repere, g.nom, g.engagees + " " + pluriel(g.engagees, "engagée") + ", " + g.libres + " " +
-        pluriel(g.libres, "libre"), valeur(g.en_ligne + " / " + g.total)));
+      lignes.push(ligne(repere, g.nom, phrase(valeur(nombre(g.engagees)), " " + pluriel(g.engagees, "engagée") + ", ",
+        valeur(nombre(g.libres)), " " + pluriel(g.libres, "libre")), phrase(valeur(nombre(g.en_ligne)), " / " + g.total)));
       if (c.detail) g.unites.forEach(function (u) {
-        var l = ligne("", u.nom, ACTIVITES[u.activite] || "Activité inconnue", u.en_ligne ? "en ligne" : "hors ligne");
+        var l = ligne("", u.nom, ACTIVITES[u.activite] ? valeur(ACTIVITES[u.activite]) : "Activité inconnue",
+          valeur(u.en_ligne ? "en ligne" : "hors ligne"));
         l.classList.add("ecb-unite");
         lignes.push(l);
       });
     });
     var n = compterUnites(d.groupes);
     poser(noeud, c, [vedette(nombre(n.en_ligne), "/ " + nombre(n.total), el("span", "", "en ligne"),
-      el("span", "", n.engagees + " " + pluriel(n.engagees, "engagée")))], lignes);
+      phrase(valeur(nombre(n.engagees)), " " + pluriel(n.engagees, "engagée")))], lignes);
   }
 
   // radar : fourni par ecrans_radar.js
@@ -478,7 +581,11 @@
     outils: {
       heure: heure, nombre: nombre, duree: duree, dansCombien: dansCombien, ilYA: ilYA,
       jourRelatif: jourRelatif, horaire: horaire, aTraiter: aTraiter, textePluie: textePluie,
-      classerTerrains: classerTerrains, compterUnites: compterUnites, el: el, icone: icone, message: message
+      classerTerrains: classerTerrains, compterUnites: compterUnites, texteReste: texteReste,
+      intrusionsOmises: intrusionsOmises, etatPorte: etatPorte, bilanPortes: bilanPortes, etatRafale: etatRafale,
+      etatRemplissage: etatRemplissage, etatIntrusions: etatIntrusions, etatAxe: etatAxe, classerAxes: classerAxes,
+      retardAxe: retardAxe, etatTrafic: etatTrafic, vigilance: vigilance,
+      el: el, icone: icone, message: message
     }
   };
 

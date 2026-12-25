@@ -232,6 +232,7 @@
 @media (display-mode: fullscreen) {
   .ecran-tele { cursor: none; }
   .ecran-tele .ecran-plein { display: none; }
+  .ecran-tele:has(> .ecran-voile:not([hidden])) { cursor: auto; }      /* un lien peut y etre a suivre */
 }
 
 /* --- Bloc ------------------------------------------------------------ */
@@ -258,7 +259,7 @@
 .ecb-cote > * { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 .ecran .ecb-ciel { font-size: 2em; }
 
-.ecb-inconnu { font-weight: 500; font-style: italic; color: var(--texte-3); }
+.ecb-inconnu { padding-right: .12em; font-weight: 500; font-style: italic; color: var(--texte-3); }
 .ecb-note, .ecb-secondaire { font-weight: 500; color: var(--texte-2); }
 .ecb-note, .ecb-secondaire { font-size: .85em; }
 .ecb-nul { color: var(--texte-3); }
@@ -315,7 +316,12 @@
 /* Perime : barre, sans couleur d'etat, et l'heure de la mesure en clair */
 .ecb[data-etat="perime"] { border-color: var(--vigilance); border-style: dashed; }
 .ecb[data-etat="perime"] .ecb-corps { filter: grayscale(1); opacity: .7; }
-:is(.ecb[data-etat="perime"], .ecb-perimee) .ecb-v { text-decoration: line-through; text-decoration-thickness: .1em; }
+/* Trait dessine et non line-through : il depasse le texte, sinon il se confond
+   avec la barre d'un 4 */
+:is(.ecb[data-etat="perime"], .ecb-perimee) .ecb-v {
+  margin: 0 -.12em; padding: 0 .12em; box-decoration-break: clone; -webkit-box-decoration-break: clone;
+  background: linear-gradient(currentColor, currentColor) 0 54% / 100% max(1px, .07em) no-repeat;
+}
 .ecb-perimee { color: var(--texte-3); }
 .ecb-alerte { display: flex; align-items: center; gap: .4em; font-weight: 600; font-size: 1.1em; color: var(--vigilance); }
 .ecb-alerte + * { margin-left: 0; }
@@ -346,5 +352,6 @@
 .ecran-voile p { max-width: 45ch; }
 .ecran .ecran-lien { margin-top: .6em; padding: .6em 1.2em; font-weight: 600; color: #0b1220; text-decoration: none; background: #f1f5f9; border-radius: .4em; }
 .ecran .ecran-lien:hover { background: #fff; }
-/* Le message plein ecran porte deja le lien de reconnexion */
-.ecran-page #session-portail-bandeau { display: none; }
+/* Le message plein ecran porte deja le lien de reconnexion. Ailleurs (page 404),
+   le bandeau reste */
+.ecran-page:has(.ecran-voile[data-motif="session"]:not([hidden])) #session-portail-bandeau { display: none; }

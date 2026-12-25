@@ -14,6 +14,8 @@
   var DELAI_MS = 15 * S;                    // reponse attendue au plus tard
   var REPRISES_MS = [5 * S, 10 * S, 30 * S];
   var INJOIGNABLE_MS = 60 * S;
+  var VEILLE_MS = 30 * S;                   // minuterie arretee si longtemps : la machine dormait
+  var ANOMALIE_MS = 30 * S;                 // pause apres une erreur de ce code
   var RYTHME_DEFAUT_S = 60;                 // source sans rythme, et relecture de l'ecran
 
   var enNode = typeof module === "object" && module.exports;
@@ -60,6 +62,25 @@
     etat.echecs++;
   }
 
+  // Au reveil, seuls comptent les echecs a venir : ceux d'avant, ou la requete
+  // coupee par la veille, ne disent rien du serveur. Nouvel essai aussitot.
+  function noterReveil(etat, maintenant) {
+    if (etat.envoi !== null) etat.envoi = maintenant;
+    etat.echecDepuis = null;
+    etat.reprise = 0;
+  }
+
+  // Le serveur a repondu, le navigateur n'a pas su traiter sa reponse
+  function noterAnomalie(etat, maintenant) {
+    etat.envoi = null;
+    etat.reprise = maintenant + ANOMALIE_MS;
+  }
+
+  // Echec attendu de lire() : code connu, coupure, delai depasse, JSON illisible
+  function estPanne(e) {
+    return typeof e === "string" || Boolean(e && ["TypeError", "AbortError", "SyntaxError"].indexOf(e.name) >= 0);
+  }
+
   function injoignable(etat, maintenant) {
     return etat.echecDepuis !== null && maintenant - etat.echecDepuis >= INJOIGNABLE_MS;
   }
@@ -92,6 +113,42 @@
     return "Mesure absente ou trop ancienne, lu à " + outils.heure(r.lu_a);
   }
 
+  // Ce dont depend le dessin d'un bloc entre deux reponses : l'etat, la minute
+  // (ages, comptes a rebours) et la peremption propre a chaque terrain
+  function cleDessin(r, situation, maintenant) {
+    var terrains = r && r.donnees && r.donnees.terrains;
+    return [situation, Math.floor(maintenant / 60000)].concat(terrains
+      ? outils.classerTerrains(terrains, r.limite_s, maintenant).terrains.map(function (t) { return t.perime; }) : []).join();
+  }
+
+  // Message sur tout l'ecran, le plus grave d'abord, ou null.
+  // s : { supprime, refus, coupee, connexion, injoignable, type, vide, succes (ms ou null) }
+  function choisirVoile(s) {
+    var derniere = s.succes ? " Dernières données reçues à " + outils.heure(s.succes) + "." : "";
+    function versEcrans(motif, titre, texte) {
+      return { motif: motif, titre: titre, texte: texte, lien: "/mes-ecrans", action: "Voir mes écrans" };
+    }
+    if (s.supprime) return versEcrans("supprime", "Cet écran a été supprimé", "Il n'existe plus dans « Mes écrans ».");
+    if (s.refus === "session" || s.coupee) {
+      return { motif: "session", titre: "Votre session a expiré", lien: s.connexion, action: "Se reconnecter",
+        texte: "Reconnectez-vous pour reprendre l'affichage." + derniere };
+    }
+    if (s.refus) {
+      return { motif: "compte", titre: "Accès refusé",
+        texte: "Votre compte n'a plus accès à cet affichage. Contactez un administrateur de Cockpit." };
+    }
+    if (s.injoignable) {
+      return { motif: "injoignable", titre: "Cockpit ne répond pas",
+        texte: "Nouvel essai automatique, sans rien à faire." + derniere };
+    }
+    if (s.type === "petit") {
+      return versEcrans("petit", "Affichage pas encore disponible",
+        "Les instruments du petit afficheur arrivent bientôt. Votre écran est bien enregistré.");
+    }
+    if (s.vide) return versEcrans("vide", "Cet écran est vide", "Ajoutez-lui des blocs depuis « Mes écrans » : ils apparaîtront ici.");
+    return null;
+  }
+
   // ------------------------------------------------------------------
   // Affichage
   // ------------------------------------------------------------------
@@ -105,6 +162,8 @@
     var succes = null;         // derniere reponse du serveur (ms, horloge du serveur)
     var refus = null;          // "session" | "compte" : le serveur repond, mais refuse
     var supprime = false;
+    var anomalie = "";         // derniere erreur de traitement signalee
+    var vuA = performance.now();
     var voileAffiche = "";
     var detail = null;         // id du bloc ouvert en grand
 
@@ -266,42 +325,26 @@
     function dessinerBloc(id) {
       var b = blocs[id];
       var situation = situationDe(id);
-      b.vu = situation + Math.floor(maintenant() / 60000);
+      b.vu = cleDessin(b.reponse, situation, maintenant());
       remplir(b, id, situation, false);
       if (detail === id) remplir(grand, id, situation, true);
     }
 
-    // Redessine ce qui a change d'etat ou de minute ; tout si `force`
+    // Redessine ce que le temps a change ; tout si `force`
     function dessiner(force) {
       Object.keys(blocs).forEach(function (id) {
-        if (force || blocs[id].vu !== situationDe(id) + Math.floor(maintenant() / 60000)) dessinerBloc(id);
+        if (force || blocs[id].vu !== cleDessin(blocs[id].reponse, situationDe(id), maintenant())) dessinerBloc(id);
       });
     }
 
     // --- Messages sur tout l'ecran -----------------------------------
 
-    function choisirVoile() {
-      if (supprime) return ["supprime", "Cet écran a été supprimé", "Il n'existe plus dans « Mes écrans ».", "/mes-ecrans", "Voir mes écrans"];
-      if (refus === "session" || (window.CockpitSession && window.CockpitSession.coupee())) {
-        return ["session", "Votre session a expiré", "Reconnectez-vous pour reprendre l'affichage." + derniere(),
-          window.CockpitSession ? window.CockpitSession.lienConnexion() : window.location.href, "Se reconnecter"];
-      }
-      if (refus) return ["compte", "Accès refusé", "Votre compte n'a plus accès à cet affichage. Contactez un administrateur de Cockpit."];
-      if (injoignable(etat, performance.now())) {
-        return ["injoignable", "Cockpit ne répond pas", "Nouvel essai automatique, sans rien à faire." + derniere()];
-      }
-      if (ecran.type === "petit") {
-        return ["petit", "Affichage pas encore disponible", "Les instruments du petit afficheur arrivent bientôt. Votre écran est bien enregistré.", "/mes-ecrans", "Voir mes écrans"];
-      }
-      if (!ecran.blocs.length) return ["vide", "Cet écran est vide", "Ajoutez-lui des blocs depuis « Mes écrans » : ils apparaîtront ici.", "/mes-ecrans", "Voir mes écrans"];
-      return null;
-    }
-
-    function derniere() { return succes ? " Dernières données reçues à " + outils.heure(succes) + "." : ""; }
-
     function majVoile() {
-      var v = choisirVoile();
-      var cle = v ? v.join("|") : "";
+      var session = window.CockpitSession;
+      var v = choisirVoile({ supprime: supprime, refus: refus, coupee: Boolean(session && session.coupee()),
+        connexion: session ? session.lienConnexion() : window.location.href,
+        injoignable: injoignable(etat, performance.now()), type: ecran.type, vide: !ecran.blocs.length, succes: succes });
+      var cle = v ? JSON.stringify(v) : "";
       if (cle === voileAffiche) return;
       voileAffiche = cle;
       voile.hidden = !v;
@@ -309,11 +352,11 @@
       grille.inert = Boolean(v);
       if (!v) return;
       if (fenetre && fenetre.open) fenetre.close();      // il passerait devant
-      voile.dataset.motif = v[0];
-      voile.append(el("p", "ecran-voile-titre", v[1]), el("p", "", v[2]));
-      if (v[3]) {
-        var lien = el("a", "ecran-lien", v[4]);
-        lien.href = v[3];
+      voile.dataset.motif = v.motif;
+      voile.append(el("p", "ecran-voile-titre", v.titre), el("p", "", v.texte));
+      if (v.lien) {
+        var lien = el("a", "ecran-lien", v.action);
+        lien.href = v.lien;
         voile.append(lien);
       }
     }
@@ -339,12 +382,31 @@
       noterEnvoi(etat, performance.now());
       lire(url).then(function (d) {
         refus = null;
-        recevoir(d);
-        succes = maintenant();
-      }).catch(function (e) {
+        try {
+          recevoir(d);
+          succes = maintenant();
+        } catch (e) { signalerAnomalie(e); }
+      }, function (e) {
+        if (!estPanne(e)) return signalerAnomalie(e);
+        veiller();
         refus = e === "session" || e === "compte" ? e : null;
         noterEchec(etat, performance.now());
       }).then(actualiser);
+    }
+
+    // Erreur de ce code : dite dans la console, jamais comme une coupure. Les
+    // blocs non rafraichis se perimeront d'eux-memes.
+    function signalerAnomalie(e) {
+      if (String(e) !== anomalie) console.error("[Ecran] réponse non traitée", e);
+      anomalie = String(e);
+      noterAnomalie(etat, performance.now());
+    }
+
+    // Appele aussi avant de noter un echec : au reveil, il peut preceder la minuterie
+    function veiller() {
+      var t = performance.now();
+      if (t - vuA > VEILLE_MS) noterReveil(etat, t);
+      vuA = t;
     }
 
     function recevoirDonnees(d) {
@@ -393,6 +455,7 @@
     }
 
     function tic() {
+      veiller();
       interroger();
       actualiser();
     }
@@ -425,8 +488,9 @@
 
   var EcransMoteur = {
     demarrer: demarrer, creerEtat: creerEtat, sourcesDues: sourcesDues, noterEnvoi: noterEnvoi,
-    noterReponse: noterReponse, noterEchec: noterEchec, injoignable: injoignable,
-    etatBloc: etatBloc, raisonPeremption: raisonPeremption
+    noterReponse: noterReponse, noterEchec: noterEchec, noterReveil: noterReveil,
+    noterAnomalie: noterAnomalie, estPanne: estPanne, injoignable: injoignable, etatBloc: etatBloc,
+    raisonPeremption: raisonPeremption, cleDessin: cleDessin, choisirVoile: choisirVoile
   };
 
   if (enNode) module.exports = EcransMoteur;
