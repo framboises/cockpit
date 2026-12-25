@@ -108,22 +108,109 @@ test("duree : 550 ms, 3 s sur la derniere observation", () => {
   assert.deepEqual(IMAGES.map((i) => R.duree(IMAGES, i)), [550, 3000, 550, 550]);
 });
 
-const net = (l) => Object.assign({}, l, { ecart: l.ecart.replace(/\u00a0/g, " ") });
+// --- Quelle image, quels mots ---------------------------------------------
+// etats : un par image de IMAGES (c chargee, a en attente, m manquante)
+const NOMS = { c: "chargee", a: "attente", m: "manquante" };
+const etats = (texte, images = IMAGES) => (i) => NOMS[texte[images.indexOf(i)]];
+const dit = (etat, image, pluie, min = 0, images = IMAGES) => {
+  const l = R.annoncer(images, etats(etat, images), image, pluie, 1200, T0 + min * 60000);
+  const net = (t) => t.replace(/\u00a0/g, " ");
+  return { ligne: l.heure ? [l.heure, l.nature, net(l.ecart)].join(" ") : null,
+    avis: l.avis.map((a) => net(a.texte)), courts: l.avis.map((a) => net(a.court)), perimee: l.perimee, pause: l.pause };
+};
 
-test("lireImage : observe ou prevu, toujours avec l'ecart", () => {
-  assert.deepEqual(net(R.lireImage(IMAGES, IMAGES[0], 1200, T0)),
-    { heure: "13:50", nature: "observé", ecart: "il y a 10 min", derniere: false, perimee: false });
-  assert.deepEqual(net(R.lireImage(IMAGES, IMAGES[1], 1200, T0)),
-    { heure: "13:55", nature: "observé", ecart: "il y a 5 min", derniere: true, perimee: false });
-  assert.deepEqual(net(R.lireImage(IMAGES, IMAGES[3], 1200, T0)),
-    { heure: "14:10", nature: "prévu", ecart: "dans 10 min", derniere: false, perimee: false });
+test("annoncer : la derniere observation de la source, chargee", () => {
+  assert.deepEqual(dit("cccc", IMAGES[1], "sec"),
+    { ligne: "13:55 observé il y a 5 min, dernière image", avis: ["Pas de pluie"], courts: ["Pas de pluie"], perimee: false, pause: true });
+  assert.deepEqual(dit("cccc", IMAGES[1], "pluie").avis, []);
+  assert.deepEqual(dit("cccc", IMAGES[1], "incomplet").avis, ["Mesure incomplète"]);
 });
 
-test("lireImage : la derniere observation vieillit sans nouvelle reponse", () => {
-  const l = (min) => R.lireImage(IMAGES, IMAGES[1], 1200, T0 + min * 60000).perimee;
-  assert.deepEqual([l(14), l(16)], [false, true]);
-  // L'heure passee est normale : seule la derniere observation est jugee
-  assert.equal(R.lireImage(IMAGES, IMAGES[0], 1200, T0 + 11 * 60000).perimee, false);
+test("annoncer : image plus ancienne ou prevue, jamais Pas de pluie tout court", () => {
+  assert.deepEqual(dit("cccc", IMAGES[0], "sec"),
+    { ligne: "13:50 observé il y a 10 min", avis: ["Pas de pluie il y a 10 min"], courts: ["Pas de pluie il y a 10 min"], perimee: false, pause: false });
+  assert.deepEqual(dit("cccc", IMAGES[3], "sec"),
+    { ligne: "14:10 prévu dans 10 min", avis: ["Pas de pluie prévue"], courts: ["Pas de pluie prévue"], perimee: false, pause: false });
+  assert.deepEqual(dit("cccc", IMAGES[3], "incomplet").avis, ["Prévision incomplète"]);
+});
+
+test("annoncer : la plus recente manque, l'avant-derniere n'est pas la derniere", () => {
+  const l = dit("cmcc", IMAGES[0], "sec");
+  assert.equal(l.ligne, "13:50 observé il y a 10 min");
+  assert.deepEqual(l.avis, ["Pas de pluie il y a 10 min", "Image de 13:55 indisponible"]);
+  assert.deepEqual(l.courts, ["Pas de pluie il y a 10 min", "13:55 absente"]);
+  assert.equal(l.pause, true);                 // la plus recente que l'on puisse montrer
+  // Dit aussi pendant les previsions
+  assert.deepEqual(dit("cmcc", IMAGES[2], "pluie").avis, ["Image de 13:55 indisponible"]);
+});
+
+test("annoncer : la plus recente est attendue, rien n'est affirme sur la pluie", () => {
+  for (const pluie of ["sec", "incomplet", "pluie"]) {
+    const l = dit("cacc", IMAGES[0], pluie);
+    assert.equal(l.ligne, "13:50 observé il y a 10 min");
+    assert.deepEqual([l.avis, l.courts], [["Chargement"], ["Chargement"]]);
+  }
+  assert.deepEqual(dit("cacc", IMAGES[3], "sec").avis, ["Chargement"]);
+  // Une autre image attendue n'empeche rien
+  assert.deepEqual(dit("accc", IMAGES[1], "sec").avis, ["Pas de pluie"]);
+});
+
+test("annoncer : rien a montrer", () => {
+  assert.deepEqual(dit("mmmm", null, "").avis, ["Images indisponibles"]);
+  assert.deepEqual(dit("mamm", null, "").avis, ["Chargement"]);
+  assert.deepEqual(dit("mmma", null, "").avis, ["Chargement"]);
+  assert.equal(dit("mmmm", null, "").ligne, null);
+});
+
+test("annoncer : il ne reste que des previsions", () => {
+  const p = IMAGES.slice(2);
+  assert.deepEqual(dit("cc", p[0], "sec", 0, p),
+    { ligne: "14:05 prévu dans 5 min", avis: ["Pas de pluie prévue"], courts: ["Pas de pluie prévue"], perimee: false, pause: false });
+  assert.deepEqual(dit("mmcc", IMAGES[2], "pluie").avis, ["Image de 13:55 indisponible", "1 autre image manquante"]);
+});
+
+test("annoncer : images manquantes, en plus de la plus recente", () => {
+  assert.deepEqual(dit("mccc", IMAGES[1], "pluie").avis, ["1 image manquante"]);
+  assert.deepEqual(dit("mccc", IMAGES[1], "pluie").courts, ["1 absente"]);
+  assert.deepEqual(dit("cmmm", IMAGES[0], "pluie").avis, ["Image de 13:55 indisponible", "2 autres images manquantes"]);
+  assert.deepEqual(dit("cmmm", IMAGES[0], "pluie").courts, ["13:55 absente", "2 autres absentes"]);
+});
+
+test("annoncer : la derniere observation vieillit sans nouvelle reponse", () => {
+  assert.deepEqual([14, 16].map((m) => dit("cccc", IMAGES[1], "pluie", m).perimee), [false, true]);
+  assert.match(dit("cccc", IMAGES[1], "pluie", 16).ligne, /il y a 21 min, périmé$/);
+  assert.deepEqual(dit("cccc", IMAGES[1], "sec", 16).avis, ["Pas de pluie il y a 21 min"]);
+  // L'heure passee est normale : seule la plus recente montrable est jugee
+  assert.equal(dit("cccc", IMAGES[0], "pluie", 11).perimee, false);
+  assert.equal(dit("cmcc", IMAGES[0], "pluie", 11).perimee, true);
+});
+
+test("choisir : au depart, l'instant present ; puis l'animation, sauf refus ou arret", () => {
+  const choisir = (courante, o) => R.choisir(IMAGES, courante, o);
+  assert.equal(choisir(IMAGES[3], { depart: true }), IMAGES[1]);
+  assert.equal(choisir(IMAGES[1], {}), IMAGES[1]);
+  assert.equal(choisir(IMAGES[1], { echue: true }), IMAGES[2]);
+  assert.equal(choisir(IMAGES[1], { echue: true, figee: true }), IMAGES[1]);
+  assert.equal(choisir(IMAGES[1], { echue: true, masquee: true }), IMAGES[1]);
+  assert.equal(choisir(IMAGES[3], { echue: true, reduit: true }), IMAGES[1]);
+  assert.equal(choisir(IMAGES[3], { reduit: true, figee: true }), IMAGES[3]);   // choisie au curseur
+  // L'image montree n'existe plus, meme figee ou masquee
+  assert.equal(R.choisir(IMAGES.slice(0, 2), IMAGES[2], { figee: true, masquee: true }), IMAGES[1]);
+});
+
+test("fusionner : garde ce qui est charge, redemande les manquantes sans hate", () => {
+  const e = (image, etat, depuis = 0) => ({ image, etat, depuis });
+  const avant = [e(IMAGES[0], "chargee"), e(IMAGES[1], "manquante"), e(IMAGES[2], "attente")];
+  const copie = (i) => Object.assign({}, i);
+  const recues = [IMAGES[1], IMAGES[2], IMAGES[3]].map(copie);
+  const tot = R.fusionner(avant, recues, 29000);
+  assert.deepEqual(tot.entrees.slice(0, 2), [avant[1], avant[2]]);
+  assert.equal(tot.entrees[1].image, IMAGES[2]);                // meme objet : l'image montree reste reconnue
+  assert.deepEqual(tot.aCharger.map((x) => x.image), [recues[2]]);
+  assert.deepEqual(tot.retirees, [avant[0]]);
+  assert.deepEqual(R.fusionner(avant, recues, 30000).aCharger[0], avant[1]);
+  // Couverture corrigee par une nouvelle collecte : une autre image
+  assert.equal(R.fusionner(avant, [Object.assign({}, IMAGES[0], { couverture_pct: 60 })], 0).aCharger.length, 1);
 });
 
 test("cadrePixels : la zone en pixels de l'image, arrondie vers l'exterieur", () => {
@@ -143,6 +230,7 @@ test("etatPluie : sec seulement si l'image couvre la zone et n'y montre rien", (
   assert.equal(R.etatPluie(obs(60), vide), "incomplet");
   assert.equal(R.etatPluie(obs(null), vide), "incomplet");
   assert.equal(R.etatPluie(obs(60), pluie), "incomplet");
-  assert.equal(R.etatPluie({ flux: "prevision" }, vide), "sec");
+  assert.equal(R.etatPluie({ flux: "prevision", couverture_pct: 100 }, vide), "sec");
+  assert.equal(R.etatPluie({ flux: "prevision", couverture_pct: null }, vide), "incomplet");
   assert.equal(R.etatPluie(obs(100), null), "incomplet");       // rien de lu dans la zone
 });

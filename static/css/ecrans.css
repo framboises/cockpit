@@ -474,6 +474,7 @@
 .ecrad-circuit span { position: absolute; left: .75em; transform: translateY(-50%); font-size: .8em; text-shadow: 0 0 .2em #000, 0 0 .2em #000, 0 0 .4em #000; }
 .ecrad-avis { position: absolute; left: .4em; top: .4em; z-index: 1; display: flex; flex-direction: column; align-items: flex-start; gap: .25em; pointer-events: none; }
 .ecrad-avis > span { display: flex; align-items: center; gap: .3em; padding: .15em .5em; font-weight: 600; color: var(--texte-1); background: rgba(5, 7, 10, .82); border-radius: .3em; }
+.ecrad-court { display: none; }
 .ecrad-avis.ecrad-sans-image { inset: 0; align-items: center; justify-content: center; }
 .ecrad-credit { position: absolute; right: 0; bottom: 0; z-index: 1; padding: .1em .4em; font-size: .55em; color: #e2e8f0; background: rgba(5, 7, 10, .7); pointer-events: none; }
 
@@ -494,13 +495,15 @@
 .ecrad-instrument .ecrad-bandeau { justify-content: center; gap: .35em; }
 .ecrad-instrument .ecrad-heure { font-size: 1.15em; }
 .ecrad-instrument .ecrad-nature { min-width: 0; padding: 0 .3em; }
-.ecrad-instrument :is(.ecrad-credit, .ecrad-circuit span, .ecrad-ecart, .ecrad-nature .material-symbols-outlined, .ecrad-legende > span:first-child, .ecrad-couleur span, .ecrad-manquantes > span:last-child) { display: none; }
+.ecrad-instrument :is(.ecrad-credit, .ecrad-circuit span, .ecrad-ecart, .ecrad-nature .material-symbols-outlined, .ecrad-legende > span:first-child, .ecrad-couleur span, .ecrad-long) { display: none; }
+.ecrad-instrument .ecrad-court { display: inline; }
+.ecrad-instrument .ecrad-avis { left: .2em; top: .2em; font-size: .85em; line-height: 1.15; }
 .ecrad-instrument .ecrad-couleur i { height: 4px; }
 .ecrad-instrument .ecrad-circuit { font-size: max(11px, .75em); }
 .ecrad-instrument .ecrad-credit { font-size: max(8px, .32em); }
 @container (min-width: 180px) and (min-height: 160px) {
   .ecrad-instrument .ecrad-legende { font-size: max(9px, .48em); }
-  .ecrad-instrument :is(.ecrad-credit, .ecrad-circuit span, .ecrad-couleur span, .ecrad-legende > span:first-child, .ecrad-manquantes > span:last-child) { display: inline; }
+  .ecrad-instrument :is(.ecrad-credit, .ecrad-circuit span, .ecrad-couleur span, .ecrad-legende > span:first-child) { display: inline; }
 }
 
 /* --- Detail d'un bloc (Ordinateur) ------------------------------------ */

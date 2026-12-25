@@ -123,14 +123,67 @@
 
   function duree(liste, image) { return image === derniereObservation(liste) ? PAUSE_MS : IMAGE_MS; }
 
-  // La derniere observation chargee peut etre plus ancienne que celle de la source
-  function lireImage(liste, image, limite_s, maintenant) {
+  // L'image a montrer. o : depart (tout n'est pas encore charge, ou vient de l'etre),
+  // echue (son temps est passe), figee (choisie au curseur), masquee, reduit
+  function choisir(liste, courante, o) {
+    if (o.depart || (o.reduit && !o.figee)) return suivante(liste, null);
+    if (liste.indexOf(courante) < 0 || (o.echue && !o.figee && !o.masquee)) return suivante(liste, courante);
+    return courante;
+  }
+
+  // Tout ce que l'ecran ecrit a cote de l'image montree (null : aucune).
+  // images : celles de la source ; etatDe(image) : "attente", "chargee" ou "manquante" ;
+  // pluie : etatPluie(). avis : { texte, court (Petit afficheur), icone }.
+  // "Dernière image" est celle de la source, meme quand elle n'a pas pu etre chargee ;
+  // tant qu'on l'attend, rien n'est affirme sur la pluie. Un temps sec lu sur une
+  // image plus ancienne porte toujours son age.
+  function annoncer(images, etatDe, image, pluie, limite_s, maintenant) {
+    var attendue = derniereObservation(images);
+    var etat = attendue && etatDe(attendue);
+    var l = { heure: null, perimee: false, pause: false, avis: [] };
+    function avis(texte, icone, court) { l.avis.push({ texte: texte, court: court === undefined ? texte : court, icone: icone }); }
+    if (!image) {
+      if (images.some(function (i) { return etatDe(i) === "attente"; })) avis("Chargement", "hourglass_empty");
+      else avis("Images indisponibles", "cloud_off");
+      return l;
+    }
+
     var prevue = image.flux === "prevision";
-    var derniere = image === derniereObservation(liste);
-    return { heure: O.heure(image.valid_at), nature: prevue ? "prévu" : "observé",
-      ecart: prevue ? O.dansCombien(image.valid_at, maintenant) : O.ilYA(image.valid_at, maintenant),
-      derniere: derniere,
-      perimee: derniere && Boolean(limite_s) && maintenant - Date.parse(image.valid_at) > limite_s * S };
+    // La plus recente que l'on puisse montrer : l'animation s'y arrete
+    l.pause = image === derniereObservation(images.filter(function (i) { return etatDe(i) === "chargee"; }));
+    l.perimee = l.pause && Boolean(limite_s) && maintenant - Date.parse(image.valid_at) > limite_s * S;
+    l.heure = O.heure(image.valid_at);
+    l.nature = prevue ? "prévu" : "observé";
+    var ecart = prevue ? O.dansCombien(image.valid_at, maintenant) : O.ilYA(image.valid_at, maintenant);
+    l.ecart = ecart + (l.perimee ? ", périmé" : image === attendue ? ", dernière image" : "");
+
+    if (etat === "attente") avis("Chargement", "hourglass_empty");
+    else if (pluie === "sec") avis("Pas de pluie" + (prevue ? " prévue" : image === attendue && !l.perimee ? "" : " " + ecart), "check");
+    else if (pluie === "incomplet") avis(prevue ? "Prévision incomplète" : "Mesure incomplète", "help");
+    var manquantes = images.filter(function (i) { return etatDe(i) === "manquante"; }).length;
+    if (etat === "manquante") {
+      avis("Image de " + O.heure(attendue.valid_at) + " indisponible", "broken_image", O.heure(attendue.valid_at) + " absente");
+      manquantes -= 1;
+    }
+    if (manquantes) {
+      var combien = manquantes + (etat === "manquante" ? " " + O.pluriel(manquantes, "autre") : "") + " ";
+      avis(combien + O.pluriel(manquantes, "image") + " " + O.pluriel(manquantes, "manquante"), "broken_image",
+        combien + O.pluriel(manquantes, "absente"));
+    }
+    return l;
+  }
+
+  function cleImage(i) { return [i.flux, i.valid_at, i.url, i.couverture_pct].join("|"); }
+
+  // Une entree { image, etat, depuis } par image recue ; celles deja connues restent
+  // les memes. t et depuis : performance.now()
+  function fusionner(avant, images, t) {
+    var connues = {};
+    avant.forEach(function (e) { connues[cleImage(e.image)] = e; });
+    var entrees = images.map(function (image) { return connues[cleImage(image)] || { image: image }; });
+    return { entrees: entrees,
+      aCharger: entrees.filter(function (e) { return !e.etat || (e.etat === "manquante" && t - e.depuis >= NOUVEL_ESSAI_MS); }),
+      retirees: avant.filter(function (e) { return entrees.indexOf(e) < 0; }) };
   }
 
   // Pixels d'une image de l x h couvrant bbox, ou null si la zone n'en touche aucun
@@ -146,17 +199,16 @@
     return { x: x0, y: y0, l: x1 - x0, h: y1 - y0 };
   }
 
-  // pixels : RGBA de la partie montree, ou null. Une observation sans mesure est
-  // transparente comme une observation sans pluie : seule sa couverture les separe.
-  // Les previsions n'en portent pas ; elles couvrent toute l'emprise, a un point pres.
+  // pixels : RGBA de la partie montree, ou null. Une image sans mesure est
+  // transparente comme une image sans pluie : seule sa couverture les separe.
   function etatPluie(image, pixels) {
-    if (!pixels || (image.flux !== "prevision" && image.couverture_pct !== 100)) return "incomplet";
+    if (!pixels || image.couverture_pct !== 100) return "incomplet";
     for (var i = 3; i < pixels.length; i += 4) if (pixels[i]) return "pluie";
     return "sec";
   }
 
   var EcransRadar = { borner: borner, zoneAutour: zoneAutour, decrire: decrire, jouables: jouables,
-    derniereObservation: derniereObservation, suivante: suivante, duree: duree, lireImage: lireImage,
+    derniereObservation: derniereObservation, suivante: suivante, duree: duree, choisir: choisir, annoncer: annoncer, fusionner: fusionner,
     cadrePixels: cadrePixels, etatPluie: etatPluie };
   if (enNode) {
     module.exports = EcransRadar;
@@ -248,6 +300,9 @@
       vue.tuiles.push({ tuile: e.tile, a: performance.now() + Math.min(S * Math.pow(2, essais), TUILE_MAX_MS) });
     });
     poserReperes(vue.carte, vue.bbox);
+    // Rouvert aussitot, un detail repart de la zone choisie, sans attendre tic()
+    var fenetre = vue.detail && noeud.closest("dialog");
+    if (fenetre) fenetre.addEventListener("close", function () { if (vues.get(noeud) === vue) detruire(vue); }, { once: true });
     vues.set(noeud, vue);
     return vue;
   }
@@ -280,16 +335,18 @@
 
   // --- Images ---------------------------------------------------------
 
-  function cleImage(i) { return [i.flux, i.valid_at, i.url].join("|"); }
-
   function oublier(entree) {
     if (entree.couche) entree.couche.remove();
     entree.img.onload = entree.img.onerror = null;
-    if (entree.etat === "attente") entree.img.src = "";       // coupe la requete
+    if (!entree.couche) entree.img.src = "";       // coupe la requete
   }
 
+  // Redemandee, une image reste "manquante" jusqu'a son arrivee : sinon l'ecran
+  // reviendrait a "Chargement" a chaque reponse
   function charger(vue, entree) {
-    entree.etat = "attente";
+    if (entree.img) oublier(entree);
+    entree.etat = entree.etat || "attente";
+    entree.pluie = {};
     entree.depuis = performance.now();
     entree.img = new Image();
     entree.img.onload = function () {
@@ -306,20 +363,10 @@
   }
 
   function recevoirImages(vue, images) {
-    var avant = {};
-    vue.entrees.forEach(function (e) { avant[cleImage(e.image)] = e; });
-    vue.entrees = images.map(function (image) {
-      var cle = cleImage(image);
-      var entree = avant[cle];
-      delete avant[cle];
-      if (!entree) entree = { image: image, pluie: {} };
-      else if (entree.etat === "manquante" && performance.now() - entree.depuis >= NOUVEL_ESSAI_MS) entree.etat = null;
-      if (!entree.etat) charger(vue, entree);
-      return entree;
-    });
-    Object.keys(avant).forEach(function (cle) {
-      if (avant[cle] !== vue.affichee) oublier(avant[cle]);     // celle-la, une fois remplacee
-    });
+    var suite = fusionner(vue.entrees, images, performance.now());
+    vue.entrees = suite.entrees;
+    suite.aCharger.forEach(function (e) { charger(vue, e); });
+    suite.retirees.forEach(function (e) { if (e !== vue.affichee) oublier(e); });     // celle-la, une fois remplacee
   }
 
   var toile = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
@@ -382,11 +429,9 @@
     }
     var liste = vue.liste = jouables(vue.entrees.map(function (e) { return e.image; }),
       function (i) { return entreeDe(vue, i).etat === "chargee"; }, maintenant(vue));
-    var presente = liste.indexOf(vue.courante) >= 0;
-    var image = vue.courante;
-    if (depart || (mouvementReduit.matches && !vue.figee)) image = suivante(liste, null);
-    else if (!presente || (!vue.figee && !document.hidden && t >= vue.echeance)) image = suivante(liste, vue.courante);
-    if (!presente) vue.figee = false;          // prevision passee pendant qu'on la regardait
+    var image = choisir(liste, vue.courante, { depart: depart, echue: t >= vue.echeance, figee: vue.figee,
+      masquee: document.hidden, reduit: mouvementReduit.matches });
+    if (liste.indexOf(vue.courante) < 0) vue.figee = false;   // prevision passee pendant qu'on la regardait
     // Une seule image : l'echeance avance aussi, sinon la minuterie s'emballe
     if (image !== vue.courante || t >= vue.echeance) vue.echeance = t + (image ? duree(liste, image) : S);
     vue.courante = image;
@@ -413,30 +458,26 @@
   // Bandeau et avis ; ne touche au document que si le texte change
   function dire(vue) {
     var image = vue.affichee && vue.affichee.image;
-    var lue = image && lireImage(vue.liste, image, vue.limite_s, maintenant(vue));
-    var manquantes = vue.entrees.filter(function (e) { return e.etat === "manquante"; }).length;
-    var pluie = image && vue.cadree ? pluieVisible(vue, vue.affichee) : "";
-    var cle = JSON.stringify([lue, manquantes, pluie, vue.lancee, vue.detail && vue.liste.length]);
+    var l = annoncer(vue.entrees.map(function (e) { return e.image; }), function (i) { return entreeDe(vue, i).etat; },
+      image, image && vue.cadree ? pluieVisible(vue, vue.affichee) : "", vue.limite_s, maintenant(vue));
+    var cle = JSON.stringify([l, vue.detail && vue.liste.length]);
     if (cle === vue.dit) return;
     vue.dit = cle;
 
-    vue.bandeau.classList.toggle("ecb-perimee", Boolean(lue && lue.perimee));
-    vue.racine.classList.toggle("ecrad-pause", Boolean(lue && lue.derniere));
-    if (lue) {
+    vue.bandeau.classList.toggle("ecb-perimee", l.perimee);
+    vue.racine.classList.toggle("ecrad-pause", l.pause);
+    if (l.heure) {
       vue.bandeau.replaceChildren(
         // Une prevision n'est pas une mesure : jamais barree
-        el("span", "ecrad-heure", lue.nature === "prévu" ? lue.heure : O.valeur(lue.heure)), pastille(lue.nature),
-        el("span", "ecrad-ecart", lue.ecart + (!lue.derniere ? "" : lue.perimee ? ", périmé" : ", dernière image")));
+        el("span", "ecrad-heure", l.nature === "prévu" ? l.heure : O.valeur(l.heure)), pastille(l.nature), el("span", "ecrad-ecart", l.ecart));
     } else vue.bandeau.replaceChildren(el("span", "ecrad-heure", "--:--"));
-
-    vue.avis.replaceChildren();
-    vue.avis.classList.toggle("ecrad-sans-image", !lue);
-    function avis(texte, icone, classe) { vue.avis.append(el("span", classe, O.icone(icone), el("span", "", texte))); }
-    if (!lue) avis(vue.lancee ? "Images indisponibles" : "Chargement", vue.lancee ? "cloud_off" : "hourglass_empty");
-    else if (pluie === "sec") avis("Pas de pluie", "check");
-    else if (pluie === "incomplet") avis("Mesure incomplète", "help");
-    if (lue && manquantes) avis(manquantes + " " + O.pluriel(manquantes, "image") + " " + O.pluriel(manquantes, "manquante"), "broken_image", "ecrad-manquantes");
-    if (vue.curseur) majCurseur(vue, lue);
+    vue.avis.classList.toggle("ecrad-sans-image", !l.heure);
+    vue.avis.replaceChildren.apply(vue.avis, l.avis.map(function (a) {
+      var pareil = a.court === a.texte;
+      return el("span", "", O.icone(a.icone), el("span", pareil ? "" : "ecrad-long", a.texte),
+        pareil ? null : el("span", "ecrad-court", a.court));
+    }));
+    if (vue.curseur) majCurseur(vue, l);
   }
 
   // Detail : la seule facon de parcourir les images si l'animation est refusee
@@ -455,12 +496,12 @@
     return c;
   }
 
-  function majCurseur(vue, lue) {
+  function majCurseur(vue, l) {
     var c = vue.curseur;
     c.disabled = vue.liste.length < 2;
     c.max = Math.max(0, vue.liste.length - 1);
     c.value = Math.max(0, vue.liste.indexOf(vue.courante));
-    c.setAttribute("aria-valuetext", lue ? lue.heure + ", " + lue.nature : "aucune image");
+    c.setAttribute("aria-valuetext", l.heure ? l.heure + ", " + l.nature : "aucune image");
   }
 
   function rendre(noeud, donnees, contexte) {

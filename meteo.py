@@ -417,14 +417,18 @@ def sequence_radar():
     return jsonify(radar_images(_db(), minutes))
 
 
-def radar_images(db, minutes=60):
+def radar_images(db, minutes=60, champs=()):
     """Observation des `minutes` passees puis prevision du dernier run PIAF.
 
     C'est tout ce dont une page radar a besoin -- des URL et des bornes. Aucun
     decodage ni reprojection cote navigateur : le travail est fait a la
     collecte, une fois, pour que les deux flux partagent la meme grille.
-    Partage avec les ecrans personnalises (ecrans_sources.py).
+    Partage avec les ecrans personnalises (ecrans_sources.py), qui ajoutent a
+    chaque image les `champs` du document dont ils ont besoin.
     """
+    def plus(document):
+        return {champ: document.get(champ) for champ in champs}
+
     depuis = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(minutes=minutes)
     images = []
 
@@ -436,6 +440,7 @@ def radar_images(db, minutes=60):
             "valid_at": _iso_utc(document["valid_at"]),
             "url": f"/static/meteo/radar/{document['png_path']}",
             "max_mmh": document.get("max_mmh"),
+            **plus(document),
         })
 
     dernier_run = db["meteo_grilles"].find_one({"flux": "piaf"}, sort=[("run_at", -1)])
@@ -449,6 +454,7 @@ def radar_images(db, minutes=60):
                 "echeance_min": document.get("echeance_min"),
                 "url": f"/static/meteo/radar/{document['png_path']}",
                 "max_mmh": document.get("max_mmh"),
+                **plus(document),
             })
 
     bornes = None

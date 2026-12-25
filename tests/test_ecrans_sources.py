@@ -3,6 +3,8 @@ fraicheur et route GET /api/ecrans/donnees, contre un MongoDB local jetable."""
 import json
 import threading
 import time
+import zlib
+from array import array
 from datetime import datetime, timedelta, timezone
 
 import jwt
@@ -76,11 +78,14 @@ def _droits(*blocs):
     A.COL_GROUPS.insert_one({"name": A.DEFAULT_GROUP_NAME, "allowed_blocks": list(blocs)})
 
 
+EMPRISE = {"west": 0.0, "south": 47.5, "east": 0.5, "north": 48.2}
+
+
 def _radar_obs(db, age_min):
     db["meteo_grilles"].insert_one({
         "flux": "obs_lame_eau", "valid_at": _utc() - timedelta(minutes=age_min),
         "png_path": "obs_%d.png" % age_min, "max_mmh": 1.5,
-        "bbox": {"west": 0.0, "south": 47.5, "east": 0.5, "north": 48.2}})
+        "bbox": EMPRISE})
 
 
 def _waze(db, age_routes_s=10, age_alertes_s=10, routes=(), alertes=()):
@@ -471,7 +476,7 @@ def test_radar_observation_sans_couverture(env, c):
     env["meteo_grilles"].update_many({}, {"$set": {"couverture_pct": 100.0}})
     env["meteo_grilles"].insert_many([
         {"flux": "obs_lame_eau", "valid_at": maintenant - timedelta(minutes=age), "png_path": "o%d.png" % age,
-         "max_mmh": 0.0, "couverture_pct": 0.0} for age in (8, 3)])
+         "max_mmh": 0.0, "bbox": EMPRISE, "couverture_pct": 0.0} for age in (8, 3)])
     r = _lire(c, "radar")["sources"]["radar"]
     assert [i["couverture_pct"] for i in r["donnees"]["images"]] == [100.0]
     assert r["perime"] is True               # la derniere vraie mesure a 25 min
@@ -481,7 +486,7 @@ def test_radar_couverture_partielle_ou_inconnue(env, c):
     _radar_obs(env, 8)
     maintenant = datetime.now(timezone.utc).replace(tzinfo=None, microsecond=0)
     env["meteo_grilles"].insert_one({"flux": "obs_lame_eau", "valid_at": maintenant - timedelta(minutes=3),
-                                     "png_path": "o.png", "max_mmh": 0.0, "couverture_pct": 62.5})
+                                     "png_path": "o.png", "max_mmh": 0.0, "bbox": EMPRISE, "couverture_pct": 62.5})
     r = _lire(c, "radar")["sources"]["radar"]
     assert [i["couverture_pct"] for i in r["donnees"]["images"]] == [None, 62.5]
     assert r["perime"] is False
@@ -496,12 +501,12 @@ def test_peremption_recalculee_sur_le_cache(env):
     assert plus_tard["lu_a"] == meteo._iso_utc(maintenant.replace(microsecond=0))
 
 
-def _piaf(db, maintenant, age_min, echeances=(5, 60, 240)):
+def _piaf(db, maintenant, age_min, echeances=(5, 60, 240), **plus):
     """Run PIAF calcule il y a `age_min` ; echeances comptees depuis le run."""
     run = maintenant.replace(tzinfo=None, microsecond=0) - timedelta(minutes=age_min)
     db["meteo_grilles"].insert_many([
         {"flux": "piaf", "run_at": run, "echeance_min": n, "valid_at": run + timedelta(minutes=n),
-         "png_path": "p%d.png" % n, "max_mmh": 1.0} for n in echeances])
+         "png_path": "p%d.png" % n, "max_mmh": 1.0, "bbox": EMPRISE, **plus} for n in echeances])
 
 
 def _previsions(reponse):
@@ -534,6 +539,123 @@ def test_radar_prevision_retiree_depuis_le_cache(env):
 def test_radar_mentions_cumulees(c):
     r = _lire(c, "radar")["sources"]["radar"]
     assert r["mention"] == "aucune observation radar ; prévision indisponible"
+
+
+ANCIENNE = {"west": -0.2, "south": 47.6, "east": 0.6, "north": 48.3}
+
+
+def _obs_emprise(db, maintenant, emprises, **plus):
+    """{age en min: emprise}, relevees 2 min apres l'heure de validite."""
+    m = maintenant.replace(tzinfo=None, microsecond=0)
+    db["meteo_grilles"].insert_many([
+        {"flux": "obs_lame_eau", "valid_at": m - timedelta(minutes=age), "bbox": bbox,
+         "fetched_at": m - timedelta(minutes=age - 2), "png_path": "o%d.png" % age,
+         "max_mmh": 0.0, "couverture_pct": 100.0, **plus} for age, bbox in emprises.items()])
+
+
+def _montrees(reponse):
+    return [i["url"].rsplit("/", 1)[1] for i in reponse["donnees"]["images"]]
+
+
+def test_radar_emprise_de_la_grille_la_plus_recente(env):
+    """L'emprise de la collecte a change il y a longtemps : la plus vieille grille
+    en base garde l'ancienne, sur laquelle les images seraient etirees."""
+    maintenant = datetime.now(timezone.utc)
+    _obs_emprise(env, maintenant, {5000: ANCIENNE, 8: EMPRISE, 3: EMPRISE})
+    r = S.lire_sources(["radar"], _ctx(env, maintenant))["radar"]
+    assert r["donnees"]["bbox"] == EMPRISE and _montrees(r) == ["o8.png", "o3.png"]
+    assert all("bbox" not in i and "_id" not in i for i in r["donnees"]["images"])
+
+
+def test_radar_heure_de_transition(env):
+    """Ancienne et nouvelle emprises dans la meme fenetre, prevision encore a
+    l'ancienne : ses echeances sont dans l'avenir, mais elle a ete relevee avant."""
+    maintenant = datetime.now(timezone.utc)
+    _obs_emprise(env, maintenant, {13: ANCIENNE, 8: ANCIENNE, 3: EMPRISE})
+    _piaf(env, maintenant, 10, bbox=ANCIENNE, fetched_at=_utc() - timedelta(minutes=5))
+    r = S.lire_sources(["radar"], _ctx(env, maintenant))["radar"]
+    assert r["donnees"]["bbox"] == EMPRISE and _montrees(r) == ["o3.png"]
+    assert r["mention"] == "prévision indisponible"
+    assert r["perime"] is False
+
+
+def test_radar_transition_commencee_par_la_prevision(env):
+    """Seule la prevision est a la nouvelle emprise : plus aucune observation
+    montrable, et releve_a n'annonce pas celle qui vient d'etre ecartee."""
+    maintenant = datetime.now(timezone.utc)
+    _obs_emprise(env, maintenant, {8: ANCIENNE, 3: ANCIENNE})
+    _piaf(env, maintenant, 6, echeances=(30,), fetched_at=_utc())
+    r = S.lire_sources(["radar"], _ctx(env, maintenant))["radar"]
+    assert r["donnees"]["bbox"] == EMPRISE and _montrees(r) == ["p30.png"]
+    assert r["releve_a"] is None and r["perime"] is True
+    assert r["mention"] == "aucune observation radar"
+
+
+def test_radar_releve_a_de_la_meme_emprise(env):
+    """La derniere observation sortie de la fenetre reste annoncee, a la bonne emprise."""
+    maintenant = datetime.now(timezone.utc)
+    _obs_emprise(env, maintenant, {90: EMPRISE, 3: ANCIENNE})
+    _piaf(env, maintenant, 6, echeances=(30,), fetched_at=_utc())
+    r = S.lire_sources(["radar"], _ctx(env, maintenant))["radar"]
+    assert r["releve_a"] == meteo._iso_utc(maintenant.replace(microsecond=0) - timedelta(minutes=90))
+    assert r["perime"] is True
+
+
+def test_radar_mosaique_vide_ne_fixe_pas_l_emprise(env):
+    maintenant = datetime.now(timezone.utc)
+    _obs_emprise(env, maintenant, {8: EMPRISE})
+    _obs_emprise(env, maintenant, {3: ANCIENNE}, couverture_pct=0.0)
+    r = S.lire_sources(["radar"], _ctx(env, maintenant))["radar"]
+    assert r["donnees"]["bbox"] == EMPRISE and _montrees(r) == ["o8.png"]
+
+
+def test_radar_image_sans_emprise_ecartee(env):
+    maintenant = datetime.now(timezone.utc)
+    _obs_emprise(env, maintenant, {8: EMPRISE, 3: None})
+    assert _montrees(S.lire_sources(["radar"], _ctx(env, maintenant))["radar"]) == ["o8.png"]
+
+
+def _valeurs(manquants, nx=12, ny=12):
+    """Grille compressee de collecte_piaf.py ; bord toujours absent."""
+    points = [0.0 if 0 < i % nx < nx - 1 and 0 < i // nx < ny - 1 else -1.0 for i in range(nx * ny)]
+    for x, y in manquants:
+        points[y * nx + x] = -1.0
+    return {"valeurs": zlib.compress(array("f", points).tobytes()), "nx": nx, "ny": ny}
+
+
+@pytest.mark.parametrize("grille,attendu", [
+    (_valeurs([]), [100.0]),                                           # le bord seul
+    (_valeurs([(5, 5)]), [99.0]),
+    (_valeurs([(x, y) for x in range(12) for y in range(12)]), []),    # aucune mesure : ecartee
+    ({}, [None]), ({"valeurs": b"abime", "nx": 12, "ny": 12}, [None]),
+    ({**_valeurs([]), "nx": 13}, [None])])
+def test_radar_couverture_des_previsions(env, grille, attendu):
+    maintenant = datetime.now(timezone.utc)
+    _piaf(env, maintenant, 6, echeances=(30,), **grille)
+    r = S.lire_sources(["radar"], _ctx(env, maintenant))["radar"]
+    assert [i["couverture_pct"] for i in r["donnees"]["images"]] == attendu
+
+
+def test_radar_couverture_jamais_arrondie_a_100(env):
+    maintenant = datetime.now(timezone.utc)
+    _piaf(env, maintenant, 6, echeances=(30,), **_valeurs([(50, 50)], nx=102, ny=102))
+    r = S.lire_sources(["radar"], _ctx(env, maintenant))["radar"]
+    assert r["donnees"]["images"][0]["couverture_pct"] == 99.9
+
+
+def test_radar_grilles_lues_une_fois_par_run(env, monkeypatch):
+    lues = []
+    monkeypatch.setattr(S, "_couverture_grille", lambda d: lues.append(d["_id"]) or 100.0)
+    maintenant = datetime.now(timezone.utc)
+    _piaf(env, maintenant, 6, echeances=(30, 45), fetched_at=_utc())
+    for _ in range(3):
+        S.vider_cache()
+        S.lire_sources(["radar"], _ctx(env, maintenant))
+    assert len(lues) == 2
+    env["meteo_grilles"].update_one({"echeance_min": 45}, {"$set": {"fetched_at": _utc() + timedelta(minutes=1)}})
+    S.vider_cache()
+    S.lire_sources(["radar"], _ctx(env, maintenant))
+    assert len(lues) == 3                    # grille recollectee : relue
 
 
 def test_sequence_radar_reponse_identique(env, c, monkeypatch):
@@ -572,6 +694,10 @@ def test_sequence_radar_reponse_identique(env, c, monkeypatch):
         assert rep.get_data() == (json.dumps(
             {"images": attendu, "bbox": bbox, "n": len(attendu)},
             sort_keys=True, separators=(",", ":")) + "\n").encode()
+    # Son emprise reste celle de la premiere grille en base
+    env["meteo_grilles"].insert_one({"flux": "obs_lame_eau", "valid_at": base, "png_path": "o0.png",
+                                     "max_mmh": 0.5, "bbox": ANCIENNE, "fetched_at": base})
+    assert client.get("/api/meteo/radar/sequence").get_json()["bbox"] == bbox
 
 
 # ---------------------------------------------------------------------------

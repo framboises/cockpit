@@ -29,6 +29,8 @@ import re
 import threading
 import time
 import unicodedata
+import zlib
+from array import array
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import Callable
@@ -237,23 +239,74 @@ def _lire_pluie_vent(ctx):
         actualiser=lambda m: {"perime": not (prevision_horaire and _piaf_frais(run_at, m))})
 
 
+# Champs des grilles utiles ici et jamais envoyes au navigateur
+_CHAMPS_GRILLE = ("_id", "bbox", "fetched_at", "run_at")
+_ECART_EMPRISE = 1e-6            # degres : deux ecritures de la meme borne
+_couvertures = {}                # (_id, fetched_at) -> couverture, dernier run lu seulement
+
+
+def _couverture_grille(document):
+    """% de points prevus d'une grille PIAF, None si elle est illisible. La
+    collecte les marque -1. Le bord d'un point est ignore : la maille de PIAF,
+    deux fois plus large, ne l'atteint jamais."""
+    try:
+        nx, ny = document["nx"], document["ny"]
+        points = array("f", zlib.decompress(document["valeurs"]))
+        total = (nx - 2) * (ny - 2)
+        if len(points) != nx * ny or total <= 0:
+            return None
+    except (KeyError, TypeError, ValueError, zlib.error):
+        return None
+    absents = sum(points[y * nx + 1:(y + 1) * nx - 1].count(-1.0) for y in range(1, ny - 1))
+    # 100 veut dire complet : jamais par arrondi
+    return min(99.9, round(100 * (1 - absents / total), 1)) if absents else 100.0
+
+
+def _couvertures_previsions(db, previsions):
+    """Les grilles ne sont lues qu'une fois par run, pas a chaque rafraichissement."""
+    global _couvertures
+    connues = _couvertures
+    cles = {(i["_id"], i["fetched_at"]) for i in previsions}
+    manquantes = [cle[0] for cle in cles if cle not in connues]
+    lues = {d["_id"]: _couverture_grille(d) for d in db["meteo_grilles"].find(
+        {"_id": {"$in": manquantes}}, {"valeurs": 1, "nx": 1, "ny": 1})} if manquantes else {}
+    _couvertures = {cle: connues[cle] if cle in connues else lues.get(cle[0]) for cle in cles}
+    return _couvertures
+
+
+def _meme_emprise(a, b):
+    return bool(a and b) and all(abs(a[c] - b[c]) <= _ECART_EMPRISE for c in ("west", "south", "east", "north"))
+
+
 def _lire_radar(ctx):
-    run = ctx.db["meteo_grilles"].find_one({"flux": "piaf"}, {"run_at": 1}, sort=[("run_at", -1)])
-    run_at = (run or {}).get("run_at")
-    corps = meteo.radar_images(ctx.db)
+    images = meteo.radar_images(ctx.db, champs=_CHAMPS_GRILLE + ("couverture_pct",))["images"]
+    couvertures = _couvertures_previsions(ctx.db, [i for i in images if i["flux"] == "prevision"])
+    for i in images:
+        if i["flux"] == "prevision":
+            i["couverture_pct"] = couvertures[(i["_id"], i["fetched_at"])]
     # Sans couverture, la collecte ecrit une image vide et un maximum de 0 : une
     # absence de mesure, que l'ecran prendrait pour une absence de pluie
-    couvertures = {meteo._iso_utc(d["valid_at"]): d.get("couverture_pct")
-                   for d in ctx.db["meteo_grilles"].find(
-                       {"flux": "obs_lame_eau"}, {"valid_at": 1, "couverture_pct": 1})
-                   .sort("valid_at", -1).limit(len(corps["images"]) + 1)}
-    observations = [{**i, "couverture_pct": couvertures.get(i["valid_at"])}
-                    for i in corps["images"] if i["flux"] == "observation"]
-    observations = [i for i in observations if i["couverture_pct"] != 0]
-    previsions = [i for i in corps["images"] if i["flux"] == "prevision"]
-    # La derniere observation en base, meme sortie de la fenetre d'animation
-    derniere = ctx.db["meteo_grilles"].find_one(
-        {"flux": "obs_lame_eau", "couverture_pct": {"$ne": 0}}, {"valid_at": 1}, sort=[("valid_at", -1)])
+    images = [i for i in images if i["couverture_pct"] != 0 and i["bbox"]]
+
+    # Une seule emprise pour toute l'animation, celle de la derniere grille relevee
+    # (pas de la plus lointaine echeance). Posee sur une autre que la sienne, une
+    # image montrerait la pluie au mauvais endroit : elle est ecartee
+    def releve(i):
+        return _utc(i["fetched_at"] or i["run_at"]) or datetime.fromisoformat(i["valid_at"].replace("Z", "+00:00"))
+
+    bbox = max(images, key=releve)["bbox"] if images else None
+    images = [i for i in images if _meme_emprise(i["bbox"], bbox)]
+    run_at = next((i["run_at"] for i in images if i["flux"] == "prevision"), None)
+    images = [{c: v for c, v in i.items() if c not in _CHAMPS_GRILLE} for i in images]
+    observations = [i for i in images if i["flux"] == "observation"]
+    previsions = [i for i in images if i["flux"] == "prevision"]
+
+    # La derniere observation en base, meme sortie de la fenetre d'animation, mais
+    # jamais une que l'emprise vient d'ecarter
+    filtre = {"flux": "obs_lame_eau", "couverture_pct": {"$ne": 0}}
+    for cote, borne in (bbox or {}).items():
+        filtre["bbox." + cote] = {"$gte": borne - _ECART_EMPRISE, "$lte": borne + _ECART_EMPRISE}
+    derniere = ctx.db["meteo_grilles"].find_one(filtre, {"valid_at": 1}, sort=[("valid_at", -1)])
 
     def actualiser(maintenant):
         """Retire la prevision d'un run trop vieux et les echeances passees."""
@@ -263,7 +316,7 @@ def _lire_radar(ctx):
         mentions = [] if derniere else ["aucune observation radar"]
         if not a_venir:
             mentions.append("prévision indisponible")
-        return {"donnees": {"images": observations + a_venir, "bbox": corps["bbox"]},
+        return {"donnees": {"images": observations + a_venir, "bbox": bbox},
                 "mention": " ; ".join(mentions) or None}
 
     return _resultat(None, releve_a=derniere["valid_at"] if derniere else None,
