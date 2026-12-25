@@ -4,6 +4,7 @@ import pytest
 
 import app as A
 import ecrans_perso as E
+import ecrans_sources as S
 from test_afficheur_tv import _jeton, env  # noqa: F401  (fixture)
 
 
@@ -32,6 +33,10 @@ def _creer(c, **kw):
     return c.post("/api/ecrans", json=dict(_ecran(**kw), version=_lire(c)["version"]))
 
 
+def _catalogue(d):
+    return [b["id"] for b in d["catalogue"]]
+
+
 def _erreur(rep, statut, code):
     assert rep.status_code == statut, rep.get_data(as_text=True)
     assert rep.get_json() == {"ok": False, "erreur": code}
@@ -49,7 +54,8 @@ def test_catalogue():
 def test_liste_vide(env):
     d = _lire(_client(env))
     assert d["version"] == 0 and d["ecrans"] == []
-    assert set(d["catalogue"]) == set(E.BLOCS)
+    # Seuls les blocs qui ont une source de donnees
+    assert _catalogue(d) == [i for i in E.BLOCS if i in S.SOURCES]
 
 
 def test_creation_des_trois_types_puis_limite(env):
@@ -140,7 +146,7 @@ def test_bloc_non_autorise_par_la_route(env, monkeypatch):
     c = _client(env)
     ident = _creer(c).get_json()["ecran"]["id"]
     monkeypatch.setattr(E, "_blocs_autorises", lambda payload: {"trafic"})
-    assert set(_lire(c)["catalogue"]) == {"trafic"}
+    assert _catalogue(_lire(c)) == ["trafic"]
     _erreur(_creer(c), 403, "bloc_non_autorise")
     # Droit retire : le bloc deja pose reste, un nouveau est refuse
     rep = c.put("/api/ecrans/" + ident, json={"version": 1, "nom": "Renomme"})
@@ -225,6 +231,19 @@ def test_afficheur_refuse(env):
     _erreur(c.get("/api/ecrans"), 403, "borne_refusee")
     assert c.post("/api/ecrans", json=dict(_ecran(), version=0)).status_code == 403
     assert env["ecrans_perso"].count_documents({}) == 0
+
+
+def test_mode_coding_sans_document_users(env, monkeypatch):
+    """CODING seulement : le compte simule sans document users a un identifiant fixe."""
+    monkeypatch.setattr(A, "CODING", True)
+    c = A.app.test_client()
+    assert env["users"].count_documents({}) == 0
+    assert _creer(c).status_code == 200
+    assert env["ecrans_perso"].find_one({})["user_id"] == E.ID_CODING
+    assert c.get("/api/ecrans/donnees?sources=meteo").status_code == 200
+    # Des que le compte simule a un document, c'est le sien qui sert
+    env["users"].insert_one({"email": "bruce@wayneenterprise.com"})
+    assert _lire(c)["ecrans"] == []
 
 
 def test_compte_sans_document_users(env):

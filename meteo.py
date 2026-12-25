@@ -406,13 +406,7 @@ def mur():
 @meteo_bp.route("/radar/sequence", methods=["GET"])
 @lecture_required
 def sequence_radar():
-    """Images ordonnees pour l'animation : observation puis prevision.
-
-    C'est tout ce dont une page radar a besoin -- des URL et des bornes. Aucun
-    decodage ni reprojection cote navigateur : le travail est fait a la
-    collecte, une fois, pour que les deux flux partagent la meme grille.
-    """
-    db = _db()
+    """Images ordonnees pour l'animation (radar_images)."""
     # Profondeur d'observation passee. Le radar sert a voir ce qui arrive :
     # une heure suffit pour lire le deplacement des cellules, la suite est de
     # la prevision PIAF.
@@ -420,7 +414,17 @@ def sequence_radar():
         minutes = max(15, min(720, int(request.args.get("minutes", 60))))
     except ValueError:
         minutes = 60
+    return jsonify(radar_images(_db(), minutes))
 
+
+def radar_images(db, minutes=60):
+    """Observation des `minutes` passees puis prevision du dernier run PIAF.
+
+    C'est tout ce dont une page radar a besoin -- des URL et des bornes. Aucun
+    decodage ni reprojection cote navigateur : le travail est fait a la
+    collecte, une fois, pour que les deux flux partagent la meme grille.
+    Partage avec les ecrans personnalises (ecrans_sources.py).
+    """
     depuis = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(minutes=minutes)
     images = []
 
@@ -453,7 +457,7 @@ def sequence_radar():
         if reference:
             bornes = reference.get("bbox")
 
-    return jsonify({"images": images, "bbox": bornes, "n": len(images)})
+    return {"images": images, "bbox": bornes, "n": len(images)}
 
 
 # ---------------------------------------------------------------------------

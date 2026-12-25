@@ -1,6 +1,9 @@
 """Ecrans personnalises : stockage et API.
 
   GET    /api/ecrans       ecrans de l'utilisateur, version et catalogue autorise
+                           (liste ordonnee des blocs autorises ayant une source)
+  GET    /api/ecrans/donnees?sources=a,b
+                           donnees des sources demandees (ecrans_sources.py)
   POST   /api/ecrans       creation (CSRF)
   PUT    /api/ecrans/<id>  modification (CSRF)
   DELETE /api/ecrans/<id>  suppression (CSRF)
@@ -15,16 +18,23 @@ Conception : docs/superpowers/specs/2026-12-25-ecrans-personnalises-design.md
 
 import math
 import secrets
+from datetime import datetime, timezone
 from functools import wraps
 
+from bson import ObjectId
 from flask import Blueprint, jsonify, request
 from pymongo.errors import DuplicateKeyError
+
+import ecrans_sources
+import event_courant as EC
 
 ecrans_bp = Blueprint("ecrans_perso", __name__)
 
 COLLECTION = "ecrans_perso"
 MAX_ECRANS = 3
 NOM_MAX = 40
+# Proprietaire des ecrans en CODING quand le compte simule n'a pas de document users
+ID_CODING = ObjectId("0" * 23 + "1")
 
 
 def _bloc(label, icone, min_w=3, min_h=2):
@@ -156,17 +166,16 @@ def _erreur(statut, code):
 
 
 def _blocs_autorises(payload):
-    """Provisoire : tout le catalogue, les droits par bloc viennent avec les
-    sources de donnees."""
-    return set(BLOCS)
+    return ecrans_sources.blocs_autorises(payload)
 
 
 def _proprietaire(f):
     """role_required("user") d'app.py (resolu a l'appel), borne refusee, puis
-    passe a la route l'_id du compte connecte."""
+    passe a la route l'_id du compte connecte (ID_CODING a defaut, en CODING
+    seulement)."""
     @wraps(f)
     def wrapper(*args, **kwargs):
-        from app import est_jeton_borne, role_required
+        from app import CODING, est_jeton_borne, role_required
 
         @role_required("user")
         def garde():
@@ -175,9 +184,9 @@ def _proprietaire(f):
                 return _erreur(403, "borne_refusee")
             email = payload.get("email")
             user = _db()["users"].find_one({"email": email}, {"_id": 1}) if email else None
-            if not user:
+            if not user and not CODING:
                 return _erreur(404, "utilisateur_inconnu")
-            return f(user["_id"], *args, **kwargs)
+            return f(user["_id"] if user else ID_CODING, *args, **kwargs)
 
         return garde()
     return wrapper
@@ -226,8 +235,22 @@ def _version_a_jour(data, version):
 def api_lister(user_id):
     version, ecrans = _charger(user_id)
     autorises = _blocs_autorises(request.user_payload)
+    # Liste et non objet : Flask trierait les cles, l'ordre de BLOCS se perdrait
     return jsonify({"version": version, "ecrans": ecrans,
-                    "catalogue": {i: b for i, b in BLOCS.items() if i in autorises}})
+                    "catalogue": [{"id": i, **b} for i, b in BLOCS.items() if i in autorises]})
+
+
+@ecrans_bp.route("/api/ecrans/donnees", methods=["GET"])
+@_proprietaire
+def api_donnees(_user_id):
+    db = _db()
+    maintenant = datetime.now(timezone.utc)
+    event, year = EC.current_event(db, maintenant)
+    ctx = ecrans_sources.Contexte(db, request.user_payload, event, year, maintenant)
+    ids = [i for i in request.args.get("sources", "").split(",") if i]
+    return jsonify({"event": event, "year": year,
+                    "maintenant": maintenant.strftime("%Y-%m-%dT%H:%M:%SZ"),
+                    "sources": ecrans_sources.lire_sources(ids, ctx)})
 
 
 @ecrans_bp.route("/api/ecrans", methods=["POST"])
