@@ -462,9 +462,10 @@ def _categories(ctx):
 
 
 def _fiche(doc):
+    urgence = doc.get("niveau_urgence")
     texte = doc.get("text") or (doc.get("content_category") or {}).get("sous_classification")
     return {"id": str(doc["_id"]), "ouverte_a": _iso(doc.get("ts")),
-            "categorie": doc.get("category"), "urgence": doc.get("niveau_urgence") or None,
+            "categorie": doc.get("category"), "urgence": urgence if urgence in URGENCES else None,
             "texte": " ".join(str(texte or "").split())[:TEXTE_MAX],
             "zone": (doc.get("area") or {}).get("desc") or ""}
 
@@ -504,7 +505,10 @@ def _droit_intrusions(payload, droits):
 def _intrusion(item, statut):
     """Ni identifiant ni photo : le bloc n'en montre pas."""
     nature = item.get("nature") or {}
-    return {"camera": item["camera"], "debut": item["debut"], "nature": nature.get("mot"),
+    debut = item["debut"]    # ISO du mur, avec microsecondes : ramene a la seconde
+    return {"camera": item["camera"],
+            "debut": _iso(datetime.fromisoformat(debut.replace("Z", "+00:00"))) if debut else None,
+            "nature": nature.get("mot"),
             "statut": statut}
 
 
@@ -530,21 +534,30 @@ def _lire_intrusions(ctx):
 # Timeline
 # ---------------------------------------------------------------------------
 
+def _heure_vignette(valeur):
+    """(heures, minutes) d'une heure de vignette, None sinon (vide, « TBC »)."""
+    lue = HEURE_VIGNETTE.match(str(valeur or "").strip())
+    if not lue or int(lue[1]) > 23 or int(lue[2]) > 59:
+        return None
+    return int(lue[1]), int(lue[2])
+
+
 def _vignette(jour, item):
     """(debut UTC, element), ou None sans heure de debut exploitable."""
     if not isinstance(item, dict):
         return None
-    heure = HEURE_VIGNETTE.match(str(item.get("start") or "").strip())
+    heure = _heure_vignette(item.get("start"))
     if not heure:
         return None
     try:
         debut = datetime.strptime(jour, "%Y-%m-%d").replace(
-            hour=int(heure[1]), minute=int(heure[2]), tzinfo=PARIS).astimezone(timezone.utc)
+            hour=heure[0], minute=heure[1], tzinfo=PARIS).astimezone(timezone.utc)
     except (TypeError, ValueError):
         return None
     texte = lambda cle: str(item.get(cle) or "").split("/")[0].strip()   # comme l'accueil
-    return debut, {"date": jour, "heure": "%02d:%02d" % (int(heure[1]), int(heure[2])),
-                   "debut": _iso(debut), "fin": str(item.get("end") or "").strip() or None,
+    fin = _heure_vignette(item.get("end"))
+    return debut, {"date": jour, "heure": "%02d:%02d" % heure,
+                   "debut": _iso(debut), "fin": "%02d:%02d" % fin if fin else None,
                    "titre": texte("activity"), "lieu": texte("place"),
                    "categorie": str(item.get("category") or "")}
 

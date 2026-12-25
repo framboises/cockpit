@@ -986,6 +986,7 @@ def test_fiches_total_urgences_et_dix_plus_recentes(env, c):
     _fiche(env, "ua", age_min=100, niveau_urgence="UA", text="", area=None,
            content_category={"sous_classification": "Malaise " + "x" * 100})
     _fiche(env, "close", status_code=10, niveau_urgence="EU")
+    env["pcorg"].update_one({"_id": "f02"}, {"$set": {"niveau_urgence": "??"}})
     s = _source(c, "fiches")
     assert (s["ok"], s["releve_a"], s["perime"], s["mention"]) == (True, None, False, None)
     d = s["donnees"]
@@ -995,6 +996,7 @@ def test_fiches_total_urgences_et_dix_plus_recentes(env, c):
     assert d["fiches"][0] == {"id": "f00", "ouverte_a": ts.strftime("%Y-%m-%dT%H:%M:%SZ"),
                               "categorie": "PCO.Secours", "urgence": "EU", "texte": "f00",
                               "zone": "Nord"}
+    assert d["fiches"][2]["urgence"] is None
     env["pcorg"].delete_many({"_id": {"$regex": "^f"}})
     S.vider_cache()
     ua = _source(c, "fiches")["donnees"]["fiches"][0]
@@ -1073,7 +1075,7 @@ def _intrusion(db, camera, age_s, maintenant=None, **kw):
 
 
 def test_intrusions_comptes_et_liste_sans_photo(env):
-    midi = MIDI.replace(tzinfo=None)     # heure figee : « du jour » sans minuit
+    midi = MIDI.replace(tzinfo=None, microsecond=123000)   # figee : « du jour » sans minuit
     vu = _intrusion(env, "CAM-B", 40, midi)
     _intrusion(env, "CAM-A", 2, midi, target_types=["vehicle"])
     _intrusion(env, "CAM-C", 45, midi, status="closed")
@@ -1153,12 +1155,12 @@ def test_timeline_annee_en_chaine_et_cache_sans_passe(env):
 def test_timeline_documents_malformes(env):
     maintenant = datetime(2026, 6, 13, 12, 0, tzinfo=timezone.utc)
     _timeline(env, {"2026-06-13": "pas une liste", "pas une date": [_v("23:00", "x")],
-                    "2026-06-14": [None, "texte", {"start": 1400}, {"start": "10:00"},
-                                   {"start": "11:00", "activity": 12, "place": None}]})
+                    "2026-06-14": [None, "texte", {"start": 1400}, {"start": "10:00", "end": "TBC"},
+                                   {"start": "11:00", "activity": 12, "place": None, "end": "9h05"}]})
     s = _timeline_lire(env, maintenant)
     assert s["ok"] is True
     assert [(e["heure"], e["titre"], e["lieu"], e["fin"]) for e in s["donnees"]["elements"]] == [
-        ("10:00", "", "", None), ("11:00", "12", "", None)]
+        ("10:00", "", "", None), ("11:00", "12", "", "09:05")]
 
 
 @pytest.mark.parametrize("data", [None, "illisible", []])
