@@ -233,3 +233,27 @@ def test_cloturee_jamais_en_cours(db):
     assert d["en_cours"] == [] and d["a_traiter"] == []
     c = {c["nom"]: c for c in d["cameras"]}["Camera 901"]
     assert not c["actif"] and c["a_traiter"] == 0
+
+
+def test_surveillance_du_mur(db):
+    """Toutes les cameras de detection, placees sur la carte ou non : sans
+    camera active, "aucune intrusion" ne voudrait rien dire."""
+    assert D.etat_mur(db, MAINTENANT)["surveillance"] == {"actives": 0, "total": 0}
+    pause = _camera(db, "En pause")
+    db.detection_groups.insert_one({"name": "G", "members": [{"camera_id": pause, "channel": 1}],
+                                    "arming": {"mode": "off"}})
+    assert D.etat_mur(db, MAINTENANT)["surveillance"] == {"actives": 0, "total": 1}
+    sans = _camera(db, "Sans position")
+    db.cockpit_cameras.update_one({"_id": sans}, {"$unset": {"map": 1}})
+    d = D.etat_mur(db, MAINTENANT)
+    assert d["surveillance"] == {"actives": 1, "total": 2} and len(d["cameras"]) == 1
+    db.cockpit_cameras.update_one({"_id": sans}, {"$set": {"channels.0.enabled": False}})
+    assert D.etat_mur(db, MAINTENANT)["surveillance"]["actives"] == 0
+
+
+def test_surveillance_inconnue_sans_camera_connue(db):
+    # Une intrusion sans aucune camera connue prouve qu'une autre surveille
+    cam = _camera(db, "Supprimee")
+    _intrusion(db, cam, "Supprimee", 40, 2000)
+    db.cockpit_cameras.delete_many({})
+    assert D.etat_mur(db, MAINTENANT)["surveillance"] is None

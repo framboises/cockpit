@@ -41,7 +41,6 @@ from zoneinfo import ZoneInfo
 import anoloc
 import balises_mur
 import detection
-import detection_arming
 import event_courant as EC
 import meteo
 import live_frequentation
@@ -595,27 +594,6 @@ def _intrusion(item, statut):
             "statut": statut}
 
 
-def _surveillance(ctx, etat):
-    """Cameras de detection actives (au moins un canal dans son planning, regle
-    de detection.etat_mur) sur leur total, PLACEES SUR LA CARTE OU NON : le mur
-    n'en montre que les placees. None = inconnu : une intrusion sans aucune
-    camera connue prouve qu'une autre surveille, sans dire laquelle."""
-    groupes = list(ctx.db["detection_groups"].find())
-    actifs = {str(g["_id"]) for g in groupes
-              if detection_arming.group_state(g, ctx.maintenant, ctx.db)[0]}
-    cameras = {}
-    for canal in detection._detection_channels(ctx.db):
-        if "alerte" not in canal["modes"]:
-            continue
-        siens = detection_arming.channel_groups(groupes, canal["camera_id"], canal["channel"])
-        arme = canal["enabled"] and (not siens or any(str(g["_id"]) in actifs for g in siens))
-        cameras[canal["camera_id"]] = cameras.get(canal["camera_id"], False) or bool(arme)
-    if not cameras and (etat["totaux"]["intrusions"] or etat["a_traiter"]
-                        or any(not i.get("test") for i in etat["en_cours"])):
-        return None
-    return {"actives": sum(cameras.values()), "total": len(cameras)}
-
-
 def _lire_intrusions(ctx):
     """Les chiffres du mur, sans ses exercices (« Tester sur le mur TV »)."""
     etat = detection.etat_mur(ctx.db, ctx.maintenant)
@@ -627,7 +605,7 @@ def _lire_intrusions(ctx):
     return _resultat({
         "en_cours": len(en_cours),
         "a_traiter": total,
-        "surveillance": _surveillance(ctx, etat),
+        "surveillance": etat["surveillance"],
         "totaux": {cle: etat["totaux"][cle] for cle in (
             "intrusions", "human", "vehicle", "filtrees", "hors_planning")},
         "liste": ([_intrusion(i, "en_cours") for i in en_cours]
