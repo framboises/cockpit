@@ -14,7 +14,7 @@ T0 = datetime(2026, 12, 1, 9, 0, tzinfo=timezone.utc)
 @pytest.fixture
 def db():
     try:
-        client = MongoClient("mongodb://localhost:27017/", serverSelectionTimeoutMS=1500)
+        client = MongoClient(os.getenv("TITAN_TEST_MONGO_URI", "mongodb://localhost:27017/"), serverSelectionTimeoutMS=1500)
         client.server_info()
     except PyMongoError:
         pytest.skip("MongoDB local indisponible")

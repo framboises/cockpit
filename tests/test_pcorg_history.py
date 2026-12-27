@@ -190,7 +190,7 @@ def test_nouvelle_fiche_sql():
 def col():
     pymongo = pytest.importorskip("pymongo")
     try:
-        client = pymongo.MongoClient("mongodb://localhost:27017/", serverSelectionTimeoutMS=1500)
+        client = pymongo.MongoClient(os.getenv("TITAN_TEST_MONGO_URI", "mongodb://localhost:27017/"), serverSelectionTimeoutMS=1500)
         client.server_info()
     except Exception:
         pytest.skip("MongoDB indisponible")

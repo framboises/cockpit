@@ -25,7 +25,7 @@ SQUARE = {"type": "Polygon", "coordinates": [[[0.20, 47.94], [0.22, 47.94], [0.2
 @pytest.fixture
 def db(monkeypatch):
     try:
-        client = MongoClient("mongodb://localhost:27017/", serverSelectionTimeoutMS=1500)
+        client = MongoClient(os.getenv("TITAN_TEST_MONGO_URI", "mongodb://localhost:27017/"), serverSelectionTimeoutMS=1500)
         client.server_info()
     except PyMongoError:
         pytest.skip("MongoDB local indisponible")

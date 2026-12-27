@@ -17,7 +17,7 @@ SECRET = "s" * 40
 @pytest.fixture
 def env(monkeypatch):
     try:
-        client = MongoClient("mongodb://localhost:27017/", serverSelectionTimeoutMS=1500)
+        client = MongoClient(os.getenv("TITAN_TEST_MONGO_URI", "mongodb://localhost:27017/"), serverSelectionTimeoutMS=1500)
         client.server_info()
     except PyMongoError:
         pytest.skip("MongoDB local indisponible")

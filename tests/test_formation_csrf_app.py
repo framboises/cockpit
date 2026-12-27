@@ -14,7 +14,7 @@ from formation import store
 @pytest.fixture
 def client(monkeypatch):
     try:
-        mc = MongoClient("mongodb://localhost:27017/", serverSelectionTimeoutMS=1500)
+        mc = MongoClient(os.getenv("TITAN_TEST_MONGO_URI", "mongodb://localhost:27017/"), serverSelectionTimeoutMS=1500)
         mc.server_info()
     except PyMongoError:
         pytest.skip("MongoDB local indisponible")

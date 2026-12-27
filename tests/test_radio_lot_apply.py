@@ -13,7 +13,7 @@ TEST_DB = "titan_test_radio"
 
 @pytest.fixture
 def db():
-    client = MongoClient("mongodb://localhost:27017/", serverSelectionTimeoutMS=1000)
+    client = MongoClient(os.getenv("TITAN_TEST_MONGO_URI", "mongodb://localhost:27017/"), serverSelectionTimeoutMS=1000)
     try:
         client.admin.command("ping")
     except Exception:

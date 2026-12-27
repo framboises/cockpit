@@ -69,7 +69,7 @@ API = "/api/admin/radio"
 @pytest.fixture
 def web(tmp_path, monkeypatch):
     import app as APP
-    client = MongoClient("mongodb://localhost:27017/", serverSelectionTimeoutMS=1000)
+    client = MongoClient(os.getenv("TITAN_TEST_MONGO_URI", "mongodb://localhost:27017/"), serverSelectionTimeoutMS=1000)
     try:
         client.admin.command("ping")
     except Exception:

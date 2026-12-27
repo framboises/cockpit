@@ -1,4 +1,5 @@
 """Page Radio (radio_page.py) : vue d'edition et routes HTTP (CODING, ?as=user|manager)."""
+import os
 from datetime import datetime, timezone
 
 import pytest
@@ -26,7 +27,7 @@ def test_edition_view_lot_comptage():
 def web(tmp_path, monkeypatch):
     import app as APP
     import pcorg_radio as PR
-    client = MongoClient("mongodb://localhost:27017/", serverSelectionTimeoutMS=1000)
+    client = MongoClient(os.getenv("TITAN_TEST_MONGO_URI", "mongodb://localhost:27017/"), serverSelectionTimeoutMS=1000)
     try:
         client.admin.command("ping")
     except Exception:
