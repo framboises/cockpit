@@ -53,6 +53,7 @@
       <button class="vp-tab" data-tab="piste" type="button">Cameras de piste</button>
       <button class="vp-tab" data-tab="campagne" type="button">Campagne</button>
       <button class="vp-tab" data-tab="plans" type="button">Plans et pieces</button>
+      <button class="vp-tab" data-tab="affiche" type="button">Affichette</button>
       <button class="vp-tab" data-tab="controles" type="button">Controles et Cerfa</button>
       <button class="vp-tab" data-tab="ref" type="button">Reference et versions</button>
     </nav>
@@ -275,6 +276,18 @@
         <ul class="vp-ctl" id="vp-ctl-bloq"></ul>
         <h3 class="vp-h3">Avertissements <span class="vp-count" id="vp-ctl-nav"></span></h3>
         <ul class="vp-ctl" id="vp-ctl-av"></ul>
+      </section>
+
+      {# ---------------- Atelier de l'affichette ---------------- #}
+      <section class="vp-pane" id="vp-pane-affiche" hidden>
+        <p class="vp-hint">Affichette d'information du public (A4 paysage). Chaque bloc reprend le texte du modele, construit depuis les donnees de la campagne ; ecrivez un autre texte pour le remplacer, videz le champ pour revenir au modele. L'apercu se met a jour pendant la saisie. Apres une modification enregistree, l'affichette est de nouveau a relire.</p>
+        <div class="vp-aff">
+          <form class="vp-aff-form" id="vp-aff-form"></form>
+          <div class="vp-aff-view">
+            <div class="vp-aff-etat" id="vp-aff-etat"></div>
+            <img id="vp-aff-img" alt="Apercu de l'affichette">
+          </div>
+        </div>
       </section>
 
       {# ---------------- Reference ---------------- #}

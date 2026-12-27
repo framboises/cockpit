@@ -154,7 +154,7 @@ def controles(d):
     elif d["vp_faits_imports"].find_one({"campagne_id": camp["_id"], "etat": "a_valider"}):
         out.append(_item("avertissement", "Import de faits constates a valider", {"onglet": "plans"}))
     for cle, (titre, _) in T.MODELES.items():
-        if not d["vp_textes"].find_one({"cle": cle, "empreinte": T.empreinte_modele(cle)}):
+        if not d["vp_textes"].find_one({"cle": cle, "empreinte": T.empreinte_modele(cle, don)}):
             out.append(_item("avertissement", "%s : texte a relire (projet)" % titre, {"onglet": "plans"}))
     if not d["vp_secteurs"].find_one({"etat": "valide"}):
         out.append(_item("avertissement", "Secteurs des plans proposes, non valides", {"onglet": "plans"}))

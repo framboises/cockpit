@@ -291,8 +291,9 @@ def _document(type_doc):
 # ---------------------------------------------------------------- affiche et droit d'acces
 def _relectures(d):
     out = {}
+    don = (S.campagne_courante(d) or {}).get("donnees") or {}
     for cle in T.MODELES:
-        emp = T.empreinte_modele(cle)
+        emp = T.empreinte_modele(cle, don)
         r = d["vp_textes"].find_one({"cle": cle, "empreinte": emp}, sort=[("relu_le", -1)])
         out[cle] = {"titre": T.MODELES[cle][0], "empreinte": emp, "fondements": T.FONDEMENTS[cle],
                     "relu": bool(r), "relu_par": (r or {}).get("relu_par", ""), "relu_le": _paris((r or {}).get("relu_le")),
@@ -320,12 +321,96 @@ def texte_relu(cle):
     if cle not in T.MODELES:
         return jsonify({"error": "Texte inconnu"}), 404
     d = S.db()
-    emp = T.empreinte_modele(cle)
+    emp = T.empreinte_modele(cle, (S.campagne_courante(d) or {}).get("donnees") or {})
     d["vp_textes"].insert_one({"_id": str(uuid.uuid4()), "cle": cle, "empreinte": emp, "relu_par": _qui(),
                                "relu_le": S.maintenant(),
                                "note": str((request.get_json(silent=True) or {}).get("note") or "")[:300]})
     S.audit(d, _qui(), "texte_relu", cible=cle, detail={"empreinte": emp})
     return jsonify({"ok": True})
+
+
+# ---------------------------------------------------------------- atelier de l'affichette
+def _perso_propre(don, b):
+    """Textes recus de l'atelier -> donnees.affiche_perso : seulement les
+    blocs du modele, sans les valeurs vides ou egales au modele."""
+    at = T.atelier_affiche(don)
+    defaut = {x["cle"]: x for x in at["blocs"]}
+    blocs = {}
+    for cle, v in ((b or {}).get("blocs") or {}).items():
+        if cle not in defaut or not isinstance(v, dict):
+            continue
+        titre = str(v.get("titre") or "").strip()[:80]
+        texte = str(v.get("texte") or "").strip()[:900]
+        titre = "" if titre == defaut[cle]["titre_modele"] else titre
+        texte = "" if texte == defaut[cle]["texte_modele"] else texte
+        if titre or texte:
+            blocs[cle] = {"titre": titre, "texte": texte}
+    entete = {}
+    for k, n in (("l1", 40), ("l2", 40), ("lieu", 80)):
+        x = str(((b or {}).get("entete") or {}).get(k) or "").strip()[:n]
+        if x and x != T.ENTETE_AFFICHE[k]:
+            entete[k] = x
+    return {"blocs": blocs, "entete": entete}
+
+
+@vp_bp.route("/api/videoprotection/affiche")
+@_acces("lecture")
+def affiche_atelier():
+    d = S.db()
+    camp = S.campagne_courante(d) or {}
+    don = camp.get("donnees") or {}
+    out = T.atelier_affiche(don)
+    out.update(_relectures(d)["affiche"], verrouillee=bool(camp and S.verrouillee(camp)))
+    return jsonify(out)
+
+
+def _apercu_png(don):
+    import base64
+    import tempfile
+    import fitz
+    fd, chemin = tempfile.mkstemp(suffix=".pdf")
+    os.close(fd)
+    try:
+        info = T.rendre("affiche", don, chemin)
+        with fitz.open(chemin) as doc:
+            png = doc[0].get_pixmap(dpi=110).tobytes("png")
+        return base64.b64encode(png).decode("ascii"), info
+    finally:
+        try:
+            os.remove(chemin)
+        except OSError:
+            pass
+
+
+@vp_bp.route("/api/videoprotection/affiche/apercu", methods=["POST"])
+@_acces("lecture")
+def affiche_apercu():
+    """Apercu de l'affichette avec les textes en cours de saisie (rien n'est enregistre)."""
+    d = S.db()
+    camp = S.campagne_courante(d) or {}
+    don = dict(camp.get("donnees") or {})
+    don["affiche_perso"] = _perso_propre(don, request.get_json(silent=True) or {})
+    png, info = _apercu_png(don)
+    return jsonify({"png": png, "manques": info["manques"]})
+
+
+@vp_bp.route("/api/videoprotection/affiche", methods=["POST"])
+@_acces("saisie")
+def affiche_enregistrer():
+    """Textes de l'affichette pour la campagne courante. Une modification
+    change l'empreinte du texte : l'affichette est de nouveau a relire."""
+    d = S.db()
+    camp = S.campagne_courante(d)
+    if not camp:
+        return jsonify({"error": "Aucune campagne"}), 404
+    if S.verrouillee(camp):
+        return jsonify({"error": "Campagne deposee : l'affichette ne se modifie plus"}), 409
+    don = camp.get("donnees") or {}
+    avant = T.perso_affiche(don)
+    perso = _perso_propre(don, request.get_json(silent=True) or {})
+    d["vp_campagnes"].update_one({"_id": camp["_id"]}, {"$set": {"donnees.affiche_perso": perso}})
+    S.audit(d, _qui(), "affiche_textes", cible=camp["_id"], avant=avant, apres=perso)
+    return jsonify({"ok": True, "modifies": len(perso["blocs"]) + len(perso["entete"])})
 
 
 @vp_bp.route("/api/videoprotection/textes/<cle>.pdf")

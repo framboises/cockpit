@@ -89,7 +89,34 @@ def contenu_affiche(don):
     page_web = R.lire(don, "affichage.page_web")
     blocs.append(("Informations complètes", page_web if page_web else
                   "Sur simple demande auprès du service suivant : " + v("droit_acces.service", "service du droit d'accès") + "."))
+    # Atelier de l'affichette : titre et texte de chaque bloc modifiables (vide = texte du modele)
+    perso = (perso_affiche(don).get("blocs") or {})
+    blocs = [((perso.get(t) or {}).get("titre") or t, (perso.get(t) or {}).get("texte") or x) for t, x in blocs]
     return blocs, manques
+
+
+ENTETE_AFFICHE = {"l1": "SITE SOUS", "l2": "VIDÉOPROTECTION", "lieu": "Circuit des 24 Heures du Mans"}
+
+
+def perso_affiche(don):
+    """Textes de l'atelier de l'affichette (donnees.affiche_perso) :
+    {"blocs": {titre du modele: {"titre", "texte"}}, "entete": {"l1", "l2", "lieu"}}."""
+    p = (don or {}).get("affiche_perso") or {}
+    return p if isinstance(p, dict) else {}
+
+
+def atelier_affiche(don):
+    """Pour l'atelier : chaque bloc avec son texte du modele et le texte retenu."""
+    perso = perso_affiche(don)
+    base = dict(don or {})
+    base.pop("affiche_perso", None)
+    defaut, manques = contenu_affiche(base)
+    pb = perso.get("blocs") or {}
+    ent = dict(ENTETE_AFFICHE, **{k: v for k, v in (perso.get("entete") or {}).items() if v})
+    return {"blocs": [{"cle": t, "titre_modele": t, "texte_modele": x,
+                       "titre": (pb.get(t) or {}).get("titre") or "", "texte": (pb.get(t) or {}).get("texte") or ""}
+                      for t, x in defaut],
+            "entete": ent, "entete_modele": ENTETE_AFFICHE, "manques": manques}
 
 
 def contenu_droit_acces(don):
@@ -145,11 +172,16 @@ MODELES = {"affiche": ("Affiche d'information du public", contenu_affiche),
            "droit_acces": ("Procédure d'exercice du droit d'accès", contenu_droit_acces)}
 
 
-def empreinte_modele(cle):
+def empreinte_modele(cle, don=None):
     """Empreinte du modele (texte fixe avec des champs vides) : une relecture
-    ne vaut que pour cette version du texte."""
+    ne vaut que pour cette version du texte. Affichette modifiee dans
+    l'atelier : ses textes entrent dans l'empreinte (a relire de nouveau)."""
     blocs, _ = MODELES[cle][1]({})
-    return M.empreinte({"cle": cle, "blocs": blocs, "fondements": FONDEMENTS[cle]})
+    base = {"cle": cle, "blocs": blocs, "fondements": FONDEMENTS[cle]}
+    perso = perso_affiche(don) if cle == "affiche" else {}
+    if perso.get("blocs") or any((perso.get("entete") or {}).values()):
+        base["perso"] = perso
+    return M.empreinte(base)
 
 
 def _pictogramme(c, x, y, s):
@@ -170,7 +202,7 @@ def _pictogramme(c, x, y, s):
     c.restoreState()
 
 
-def _affiche(c, W, H, blocs, projet):
+def _affiche(c, W, H, blocs, projet, entete=None):
     """Affiche A4 PAYSAGE, lisible de loin en exterieur : panneau bleu marine
     a gauche (pictogramme camera, SITE SOUS VIDEOPROTECTION en tres gros),
     informations a droite en cartes numerotees, texte ajuste a la place."""
@@ -194,15 +226,16 @@ def _affiche(c, W, H, blocs, projet):
     _pictogramme(c, cx - r * 0.72, cy - r * 0.62, r * 1.6)
     c.setFillColorRGB(1, 1, 1)
     y = cy - r - 52
-    for ligne, taille in (("SITE SOUS", 34), ("VIDÉOPROTECTION", 34)):
-        tw = c.stringWidth(ligne, CH.BOLD, taille)
+    ent = dict(ENTETE_AFFICHE, **{k: v for k, v in (entete or {}).items() if v})
+    for ligne, taille in ((ent["l1"].upper(), 34), (ent["l2"].upper(), 34)):
+        tw = max(1, c.stringWidth(ligne, CH.BOLD, taille))
         t = min(taille, taille * (gauche - 50) / tw)
         c.setFont(CH.BOLD, t)
         c.drawCentredString(cx, y, ligne)
         y -= t + 4
     c.setFont(CH.TITRE, 12)
     c.setFillColorRGB(0.75, 0.85, 1)
-    c.drawCentredString(cx, y - 8, "Circuit des 24 Heures du Mans")
+    c.drawCentredString(cx, y - 8, ent["lieu"])
     # Colonne de droite : informations, taille ajustee pour tenir sur la page
     x0, w = gauche + 34, W - gauche - 34 - 30
     haut, bas = H - 34, 48
@@ -261,7 +294,7 @@ def rendre(cle, don, sortie, relu=False):
         c = canvas.Canvas(sortie, pagesize=(W, H))
         c.setTitle(titre)
         c.setAuthor("Cockpit, module videoprotection")
-        _affiche(c, W, H, blocs, projet)
+        _affiche(c, W, H, blocs, projet, perso_affiche(don).get("entete"))
         c.save()
         return {"projet": projet, "manques": manques}
     W, H = A4
