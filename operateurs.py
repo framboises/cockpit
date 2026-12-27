@@ -18,6 +18,7 @@ from zoneinfo import ZoneInfo
 
 import event_courant as EC
 import pcorg_history as PH
+from base_comptes import base_comptes
 
 PARIS = ZoneInfo("Europe/Paris")
 SETTINGS_ID = "operateurs"
@@ -211,7 +212,7 @@ def ensure_sous_classification(db):
 def user_id_for(db, email):
     if not email:
         return None
-    u = db["users"].find_one({"email": email}, {"_id": 1})
+    u = base_comptes(db)["users"].find_one({"email": email}, {"_id": 1})
     return u["_id"] if u else None
 
 

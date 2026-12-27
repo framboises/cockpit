@@ -33,6 +33,8 @@ from functools import wraps
 
 from flask import Blueprint, Response, jsonify, request
 
+from base_comptes import base_comptes
+
 logger = logging.getLogger(__name__)
 
 ai_reports_bp = Blueprint("ai_reports", __name__)
@@ -330,7 +332,7 @@ def briefing_settings_get():
     import situation_briefing as sb
     db = _db()
     users = []
-    for u in db["users"].find({"roles_by_app.cockpit": {"$exists": True},
+    for u in base_comptes(db)["users"].find({"roles_by_app.cockpit": {"$exists": True},
                                "email": {"$exists": True, "$ne": ""}},
                               {"prenom": 1, "nom": 1, "email": 1}):
         users.append({"id": str(u["_id"]),

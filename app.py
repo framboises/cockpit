@@ -31,6 +31,7 @@ from werkzeug.utils import safe_join
 from bson.objectid import ObjectId
 from waitress import serve
 from titan_shared.revocation import est_revoque
+from base_comptes import base_comptes
 
 # Local application imports
 from traffic import traffic_bp
@@ -182,7 +183,7 @@ def decoder_jeton_portail(token):
         payload = jwt.decode(token, JWT_SECRET, algorithms=[JWT_ALGORITHM])
     else:
         raise jwt.InvalidAlgorithmError(f"algorithme refuse : {alg!r}")
-    if est_revoque(payload, db):
+    if est_revoque(payload, base_comptes(db)):
         raise JetonRevoque("jeton revoque")
     return payload
 
@@ -620,7 +621,7 @@ def role_required(required_role):
                         payload["firstname"] = _user_name_cache[email]["firstname"]
                         payload["lastname"] = _user_name_cache[email]["lastname"]
                     else:
-                        user_doc = db["users"].find_one(
+                        user_doc = base_comptes(db)["users"].find_one(
                             {"email": email},
                             {"prenom": 1, "nom": 1},
                         )
@@ -817,7 +818,7 @@ def get_user_saison_only_blocks(payload):
     SAISON des qu'un de ses groupes le demande. Affichage seulement, pas un droit."""
     if payload.get("is_super_admin") or payload.get("app_role") == "admin":
         return list(_admin_display_group().get("saison_only_blocks") or [])
-    user_doc = db['users'].find_one({"email": payload.get("email", "")}, {"_id": 1})
+    user_doc = base_comptes(db)['users'].find_one({"email": payload.get("email", "")}, {"_id": 1})
     groups = []
     if user_doc:
         ug = COL_USER_GROUPS.find_one({"user_id": user_doc["_id"]})
@@ -840,7 +841,7 @@ def get_user_allowed_blocks(payload):
     if payload.get("is_super_admin") or payload.get("app_role") == "admin":
         return None
     email = payload.get("email", "")
-    user_doc = db['users'].find_one({"email": email}, {"_id": 1})
+    user_doc = base_comptes(db)['users'].find_one({"email": email}, {"_id": 1})
     if not user_doc:
         return _get_default_blocks()
     uid = user_doc["_id"]
@@ -876,7 +877,7 @@ def get_user_block_layout(payload):
             return bl
         return None
     email = payload.get("email", "")
-    user_doc = db['users'].find_one({"email": email}, {"_id": 1})
+    user_doc = base_comptes(db)['users'].find_one({"email": email}, {"_id": 1})
     if not user_doc:
         return _get_default_layout()
     uid = user_doc["_id"]
@@ -906,7 +907,7 @@ def _user_can_fiche_simplifiee(payload):
     if payload.get("is_super_admin") or payload.get("app_role") == "admin":
         return True
     email = payload.get("email", "")
-    user_doc = db['users'].find_one({"email": email}, {"_id": 1})
+    user_doc = base_comptes(db)['users'].find_one({"email": email}, {"_id": 1})
     if not user_doc:
         return False
     ug = COL_USER_GROUPS.find_one({"user_id": user_doc["_id"]})
@@ -920,7 +921,7 @@ def _user_can_close_fiche(payload):
     if payload.get("is_super_admin") or payload.get("app_role") == "admin":
         return True
     email = payload.get("email", "")
-    user_doc = db['users'].find_one({"email": email}, {"_id": 1})
+    user_doc = base_comptes(db)['users'].find_one({"email": email}, {"_id": 1})
     if not user_doc:
         return False
     ug = COL_USER_GROUPS.find_one({"user_id": user_doc["_id"]})
@@ -932,7 +933,7 @@ def _user_can_close_fiche(payload):
 def _user_group_docs(payload):
     """Groupes cockpit de l'utilisateur (liste vide s'il n'en a aucun)."""
     email = payload.get("email", "")
-    user_doc = db['users'].find_one({"email": email}, {"_id": 1}) if email else None
+    user_doc = base_comptes(db)['users'].find_one({"email": email}, {"_id": 1}) if email else None
     if not user_doc:
         return []
     ug = COL_USER_GROUPS.find_one({"user_id": user_doc["_id"]})
@@ -1293,7 +1294,7 @@ def get_user_allowed_categories(payload):
     if payload.get("is_super_admin") or payload.get("app_role") == "admin":
         return None
     email = payload.get("email", "")
-    user_doc = db['users'].find_one({"email": email}, {"_id": 1})
+    user_doc = base_comptes(db)['users'].find_one({"email": email}, {"_id": 1})
     if not user_doc:
         return _get_default_categories()
     uid = user_doc["_id"]
@@ -1366,7 +1367,7 @@ def index():
         admin_color = admin_grp["color"] if admin_grp else "#ef4444"
         user_group_pills = [{"name": "Admin", "color": admin_color}]
     else:
-        user_doc = db['users'].find_one({"email": user_email}, {"_id": 1})
+        user_doc = base_comptes(db)['users'].find_one({"email": user_email}, {"_id": 1})
         if user_doc:
             ug = COL_USER_GROUPS.find_one({"user_id": user_doc["_id"]})
             gids = (ug.get("groups") or []) if ug else []
@@ -4835,7 +4836,7 @@ def post_alert_history():
 @app.route('/api/cockpit-users', methods=['GET'])
 @role_required("admin")
 def list_cockpit_users():
-    users = list(db['users'].find(
+    users = list(base_comptes(db)['users'].find(
         {"roles_by_app.cockpit": {"$exists": True}},
         {"prenom": 1, "nom": 1, "email": 1, "titre": 1, "service": 1, "roles_by_app.cockpit": 1}
     ))
@@ -4864,7 +4865,7 @@ def list_cockpit_users_names():
     """Liste minimaliste des utilisateurs Cockpit (prenom + nom).
     Sert d'autocomplete pour la source 'Operateur' / 'Hierarchie' des fiches PCO.
     """
-    users = db['users'].find(
+    users = base_comptes(db)['users'].find(
         {"roles_by_app.cockpit": {"$exists": True}},
         {"prenom": 1, "nom": 1}
     )
@@ -5517,7 +5518,7 @@ def _get_user_alert_slugs(payload):
     if payload.get("is_super_admin") or payload.get("app_role") == "admin":
         return None  # admin voit tout
     email = payload.get("email", "")
-    user_doc = db['users'].find_one({"email": email}, {"_id": 1})
+    user_doc = base_comptes(db)['users'].find_one({"email": email}, {"_id": 1})
     if not user_doc:
         user_group_ids = []
     else:
@@ -6091,7 +6092,7 @@ def get_map_preferences():
     email = payload.get("email", "")
     if not email:
         return jsonify({}), 200
-    user = db.users.find_one({"email": email}, {"_id": 1})
+    user = base_comptes(db).users.find_one({"email": email}, {"_id": 1})
     if not user:
         return jsonify({}), 200
     ug = COL_USER_GROUPS.find_one({"user_id": user["_id"]}, {"map_prefs": 1, "_id": 0})
@@ -6109,7 +6110,7 @@ def set_map_preferences():
     email = payload.get("email", "")
     if not email:
         return jsonify({"error": "Utilisateur non identifie"}), 400
-    user = db.users.find_one({"email": email}, {"_id": 1})
+    user = base_comptes(db).users.find_one({"email": email}, {"_id": 1})
     if not user:
         return jsonify({"error": "Utilisateur introuvable"}), 404
     data = request.get_json(force=True) or {}
@@ -6821,7 +6822,7 @@ def pcorg_detail(doc_id):
     server = doc.get("server") or ""
     op_email = doc.get("operator_id_create") or ""
     if op_email and server != "SQL":
-        op_user = db['users'].find_one({"email": op_email}, {"_id": 1})
+        op_user = base_comptes(db)['users'].find_one({"email": op_email}, {"_id": 1})
         if op_user:
             op_ug = COL_USER_GROUPS.find_one({"user_id": op_user["_id"]})
             op_gids = (op_ug.get("groups") or []) if op_ug else []
@@ -7183,7 +7184,7 @@ def pcorg_quick_create():
     # Recuperer le(s) nom(s) de groupe de l'utilisateur
     group_name = ""
     email = user.get("email", "")
-    user_doc = db['users'].find_one({"email": email}, {"_id": 1})
+    user_doc = base_comptes(db)['users'].find_one({"email": email}, {"_id": 1})
     if user_doc:
         ug = COL_USER_GROUPS.find_one({"user_id": user_doc["_id"]})
         gids = (ug.get("groups") or []) if ug else []
@@ -8345,7 +8346,7 @@ def pcorg_summary_recipients():
     dropdown (ils restent disponibles via API si besoin futur).
     """
     users = []
-    cur = db['users'].find(
+    cur = base_comptes(db)['users'].find(
         {"roles_by_app.cockpit": {"$exists": True}, "email": {"$exists": True, "$ne": ""}},
         {"prenom": 1, "nom": 1, "email": 1, "service": 1, "roles_by_app.cockpit": 1},
     )
@@ -8373,7 +8374,7 @@ def pcorg_summary_recipients():
         ]
         # Compte uniquement les membres avec email cockpit valide
         if member_ids:
-            n = db['users'].count_documents({
+            n = base_comptes(db)['users'].count_documents({
                 "_id": {"$in": member_ids},
                 "roles_by_app.cockpit": {"$exists": True},
                 "email": {"$exists": True, "$ne": ""},
@@ -8427,7 +8428,7 @@ def _resolve_recipients(user_ids, group_ids):
     if not direct_oids:
         return []
 
-    cur = db['users'].find(
+    cur = base_comptes(db)['users'].find(
         {
             "_id": {"$in": direct_oids},
             "roles_by_app.cockpit": {"$exists": True},

@@ -27,6 +27,7 @@ import unicodedata
 
 import balises_core as B
 import balises_trace as _balises_trace
+from base_comptes import base_comptes
 
 anoloc_bp = Blueprint("anoloc", __name__)
 
@@ -170,7 +171,7 @@ def _get_user_visible_groups(config):
     from app import COL_USER_GROUPS, COL_GROUPS
     email = payload.get("email", "")
     db = _get_mongo_db()
-    user_doc = db["users"].find_one({"email": email}, {"_id": 1})
+    user_doc = base_comptes(db)["users"].find_one({"email": email}, {"_id": 1})
     if not user_doc:
         return None
 

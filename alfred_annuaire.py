@@ -22,6 +22,8 @@ import re
 import unicodedata
 from datetime import datetime, timedelta, timezone
 
+from base_comptes import base_comptes
+
 NOM_OUTIL = "cockpit_annuaire"
 RATE_10MIN = int(os.getenv("ALFRED_ANNUAIRE_RATE_10MIN", "20"))
 GROUPES_DEFAUT = "PCORG,ENCADREMENT PCORG"
@@ -68,7 +70,7 @@ def droit_annuaire(db, email):
     if not e:
         return False
     try:
-        u = db["users"].find_one({"$or": [{"email_normalise": e}, {"email": e}]}, DROIT)
+        u = base_comptes(db)["users"].find_one({"$or": [{"email_normalise": e}, {"email": e}]}, DROIT)
         if not _actif(u) or _type_compte(u) == "borne":
             return False
         if _type_compte(u) == "domaine" or "super_admin" in (u.get("global_roles") or []):
@@ -145,7 +147,7 @@ def t_annuaire(db, args, ctx):
                           "L'annuaire ne se consulte ni par service, ni par fonction, ni par liste.",
                 "consigne": CONSIGNE}
     trouves = []
-    for u in db["users"].find({"actif": {"$ne": False}}, FICHE):
+    for u in base_comptes(db)["users"].find({"actif": {"$ne": False}}, FICHE):
         if visible(u) and correspond(u, mots):
             trouves.append(u)
             if len(trouves) > MAX_FICHES:

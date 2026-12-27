@@ -34,6 +34,8 @@ from email.mime.text import MIMEText
 from email.utils import formatdate, make_msgid
 from zoneinfo import ZoneInfo
 
+from base_comptes import base_comptes
+
 logger = logging.getLogger(__name__)
 
 TZ_PARIS = ZoneInfo("Europe/Paris")
@@ -918,7 +920,7 @@ def recipient_emails(db, settings=None):
     if not oids:
         return []
     out, seen = [], set()
-    for u in db["users"].find({"_id": {"$in": oids},
+    for u in base_comptes(db)["users"].find({"_id": {"$in": oids},
                                "roles_by_app.cockpit": {"$exists": True},
                                "email": {"$exists": True, "$ne": ""}}, {"email": 1}):
         e = (u.get("email") or "").strip()

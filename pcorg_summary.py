@@ -19,6 +19,7 @@ import requests
 from pymongo import ASCENDING, DESCENDING
 
 import presents_etat
+from base_comptes import base_comptes
 
 TZ_PARIS = ZoneInfo("Europe/Paris")
 
@@ -3246,7 +3247,7 @@ def get_morning_report_emails(db):
             continue
     if not oids:
         return []
-    cur = db["users"].find(
+    cur = base_comptes(db)["users"].find(
         {
             "_id": {"$in": oids},
             "roles_by_app.cockpit": {"$exists": True},

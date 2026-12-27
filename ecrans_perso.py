@@ -33,6 +33,7 @@ from pymongo.errors import DuplicateKeyError
 import ecrans_sources
 import event_courant as EC
 import meteo
+from base_comptes import base_comptes
 
 ecrans_bp = Blueprint("ecrans_perso", __name__)
 
@@ -200,7 +201,7 @@ def _proprietaire(f):
             if est_jeton_borne(payload):
                 return _erreur(403, "borne_refusee")
             email = payload.get("email")
-            user = _db()["users"].find_one({"email": email}, {"_id": 1}) if email else None
+            user = base_comptes(_db())["users"].find_one({"email": email}, {"_id": 1}) if email else None
             if not user and not CODING:
                 return _erreur(404, "utilisateur_inconnu")
             return f(user["_id"] if user else ID_CODING, *args, **kwargs)
