@@ -1124,7 +1124,8 @@ def _inject_page_access():
             "alfred_chat_allowed": _alfred_chat_allowed_for_request,
             "bibler_allowed": _bibler_allowed_for_request,
             "bibler_publish_allowed": _bibler_publish_allowed_for_request,
-            "ecran_tv": _ecran_tv}
+            "ecran_tv": _ecran_tv,
+            "compte_borne": lambda: est_jeton_borne(_request_payload_peek())}
 
 
 def _user_dispatch_categories(payload):
@@ -3017,6 +3018,11 @@ app.register_blueprint(watch_bp)
 # Pas de csrf.exempt(watch_bp) : /state est un GET, que Flask-WTF ne protege
 # pas, et les routes admin qui ecrivent doivent garder la protection.
 
+# Ecrans personnalises (ecrans_perso.py). CSRF active : les ecritures viennent
+# de la page Mes ecrans, qui envoie X-CSRFToken.
+from ecrans_perso import ecrans_bp
+app.register_blueprint(ecrans_bp)
+
 # Exercices de crise : partis dans Cerebro (docs/claude/crise.md). /crise et
 # /crise/* repondent 302 vers la page /crise de Cerebro (crise_redirection.py,
 # COCKPIT_CEREBRO_CRISE_URL). Ni authentification, ni cookie, ni base ; GET
@@ -4313,9 +4319,11 @@ def api_balises_suivi():
     return jsonify(_balises_etat(demandes, balises_mur.SUIVI_MAX_GROUPES))
 
 
-def _balises_etat(demandes, maxi=None):
+def _balises_etat(demandes, maxi=None, event=None, year=None):
     """Etat du mur / du suivi operateur pour les groupes demandes (None =
-    tous les groupes visibles), visibilite de l'utilisateur appliquee."""
+    tous les groupes visibles), visibilite de l'utilisateur appliquee.
+    `event` / `year` imposes par l'appelant (ecrans personnalises) : l'adresse
+    n'est alors pas lue."""
     import balises_mur
     import anoloc as _anoloc
     maxi = maxi or balises_mur.MAX_GROUPES
@@ -4325,7 +4333,8 @@ def _balises_etat(demandes, maxi=None):
     # l'adresse, sinon l'evenement courant ; fiches des evenements actifs
     tablettes, paires = {}, []
     if demandes or demandes is None:
-        event, year = request.args.get("event"), request.args.get("year")
+        if not (event and year):
+            event, year = request.args.get("event"), request.args.get("year")
         if not (event and year):
             event, year = EC.current_event(db)
         for gid, docs in _anoloc._field_tablets_seeing_pair_by_group(db, event, year).items():
@@ -6445,6 +6454,19 @@ _PCORG_SIG_CACHE = {}   # (event, year) -> (monotonic, sig)
 _PCORG_SIG_TTL = 2.0
 
 
+def _pcorg_ouvertes(cat_query, event, year):
+    """(filtre des fiches ouvertes, borne basse de `ts` ou None) : ce que montre
+    la main courante, partage entre /api/pcorg/live et les ecrans personnalises.
+    En SAISON, seules les fiches des PCORG_SAISON_OPEN_DAYS derniers jours, et
+    celles de l'annee precedente au changement d'annee."""
+    filtre = {"event": event, "year": year, "category": cat_query,
+              "status_code": {"$nin": [10]}}
+    if not EC.is_saison(event):
+        return filtre, None
+    filtre["year"] = _pcorg_open_years(event, year)
+    return filtre, datetime.now(timezone.utc) - timedelta(days=PCORG_SAISON_OPEN_DAYS)
+
+
 @app.route('/api/pcorg/sig', methods=['GET'])
 @role_required("user")
 def pcorg_signature():
@@ -6517,23 +6539,18 @@ def pcorg_live():
     saison = EC.is_saison(event)
     all_open = (request.args.get("all_open") or "").strip().lower() in ("1", "true", "yes")
     older_open = 0
+    open_q, since = _pcorg_ouvertes(base["category"], event, year)
     if saison:
         # Main courante permanente : fiches ouvertes recentes seulement (les
-        # oubliees de l'annee s'accumulent), + SAISON/<annee-1> au changement
-        # d'annee. all_open=1 : toutes, plafonnees.
-        open_q = {**base, "year": _pcorg_open_years(event, year), "status_code": {"$nin": [10]}}
+        # oubliees de l'annee s'accumulent). all_open=1 : toutes, plafonnees.
         if all_open:
             open_docs = list(col.find(open_q, PCO_PROJECTION).sort("ts", -1).limit(PCORG_ALL_OPEN_CAP))
         else:
-            since = datetime.now(timezone.utc) - timedelta(days=PCORG_SAISON_OPEN_DAYS)
             open_docs = list(col.find({**open_q, "ts": {"$gte": since}}, PCO_PROJECTION)
                              .sort("ts", -1).limit(PCORG_ALL_OPEN_CAP))
             older_open = col.count_documents({**open_q, "ts": {"$not": {"$gte": since}}})
     else:
-        open_docs = list(col.find(
-            {**base, "status_code": {"$nin": [10]}},
-            PCO_PROJECTION
-        ).sort("ts", -1))
+        open_docs = list(col.find(open_q, PCO_PROJECTION).sort("ts", -1))
 
     closed_query = {**base, "status_code": 10}
     closed_docs = list(col.find(

@@ -771,6 +771,11 @@ n'accepte que `intrusions/`, jamais `captures/`).
   remplacent jamais) : badge vert "cloturee / vue par X a HH:MM"
   (`statut_par`, `statut_le` de `_mur_episode`, 27/10/2026), sinon une
   cloturee semblait encore d'actualite.
+  Vert SEULEMENT si au moins une camera surveille (`surveillance` {actives,
+  total} d'`etat_mur`, cameras placees sur la carte ou non, partage avec les
+  ecrans personnalises) : tout en pause = "SURVEILLANCE EN PAUSE" en gris,
+  aucune camera = "AUCUNE CAMERA", `null` = "SURVEILLANCE INCONNUE"
+  (26/12/2026). "Active" = dans son planning, pas "la camera repond".
   Pastille "a jour HH:MM" / "DONNEES ARRETEES" : un ecran calme ne doit pas
   ressembler a un ecran fige.
 - Carte : un point par appareil (`_detection_channels`, usage

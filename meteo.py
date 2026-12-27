@@ -406,13 +406,7 @@ def mur():
 @meteo_bp.route("/radar/sequence", methods=["GET"])
 @lecture_required
 def sequence_radar():
-    """Images ordonnees pour l'animation : observation puis prevision.
-
-    C'est tout ce dont une page radar a besoin -- des URL et des bornes. Aucun
-    decodage ni reprojection cote navigateur : le travail est fait a la
-    collecte, une fois, pour que les deux flux partagent la meme grille.
-    """
-    db = _db()
+    """Images ordonnees pour l'animation (radar_images)."""
     # Profondeur d'observation passee. Le radar sert a voir ce qui arrive :
     # une heure suffit pour lire le deplacement des cellules, la suite est de
     # la prevision PIAF.
@@ -420,6 +414,24 @@ def sequence_radar():
         minutes = max(15, min(720, int(request.args.get("minutes", 60))))
     except ValueError:
         minutes = 60
+    return jsonify(radar_images(_db(), minutes))
+
+
+def radar_images(db, minutes=60, champs=()):
+    """Observation des `minutes` passees puis prevision du dernier run PIAF.
+
+    C'est tout ce dont une page radar a besoin -- des URL et des bornes. Aucun
+    decodage ni reprojection cote navigateur : le travail est fait a la
+    collecte, une fois, pour que les deux flux partagent la meme grille.
+    Partage avec les ecrans personnalises (ecrans_sources.py), qui ajoutent a
+    chaque image les `champs` du document dont ils ont besoin.
+
+    Chaque image porte l'emprise de SA grille : la zone de collecte est
+    reglable, et une image posee sur l'emprise d'une autre montrerait la pluie
+    au mauvais endroit. Sans emprise, une image ne peut pas etre posee : ecartee.
+    """
+    def plus(document):
+        return {champ: document.get(champ) for champ in champs}
 
     depuis = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(minutes=minutes)
     images = []
@@ -427,11 +439,15 @@ def sequence_radar():
     for document in db["meteo_grilles"].find(
             {"flux": "obs_lame_eau", "valid_at": {"$gte": depuis}},
             {"valeurs": 0}).sort("valid_at", 1):
+        if not document.get("bbox"):
+            continue
         images.append({
+            "bbox": document["bbox"],
             "flux": "observation",
             "valid_at": _iso_utc(document["valid_at"]),
             "url": f"/static/meteo/radar/{document['png_path']}",
             "max_mmh": document.get("max_mmh"),
+            **plus(document),
         })
 
     dernier_run = db["meteo_grilles"].find_one({"flux": "piaf"}, sort=[("run_at", -1)])
@@ -439,21 +455,19 @@ def sequence_radar():
         for document in db["meteo_grilles"].find(
                 {"flux": "piaf", "run_at": dernier_run["run_at"]},
                 {"valeurs": 0}).sort("echeance_min", 1):
+            if not document.get("bbox"):
+                continue
             images.append({
+                "bbox": document["bbox"],
                 "flux": "prevision",
                 "valid_at": _iso_utc(document["valid_at"]),
                 "echeance_min": document.get("echeance_min"),
                 "url": f"/static/meteo/radar/{document['png_path']}",
                 "max_mmh": document.get("max_mmh"),
+                **plus(document),
             })
 
-    bornes = None
-    if images:
-        reference = db["meteo_grilles"].find_one({}, {"bbox": 1})
-        if reference:
-            bornes = reference.get("bbox")
-
-    return jsonify({"images": images, "bbox": bornes, "n": len(images)})
+    return {"images": images, "bbox": images[-1]["bbox"] if images else None, "n": len(images)}
 
 
 # ---------------------------------------------------------------------------

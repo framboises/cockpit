@@ -1443,12 +1443,15 @@ def etat_mur(db, now=None):
 
     groups = list(db["detection_groups"].find().sort("name", 1))
     etats = {str(g["_id"]): arming.group_state(g, now, db)[0] for g in groups}
-    cameras = {}
+    cameras, surveillees = {}, {}
     for ch in _detection_channels(db):
-        if "alerte" not in ch["modes"] or not ch["map"]:
+        if "alerte" not in ch["modes"]:
             continue
         gs = arming.channel_groups(groups, ch["camera_id"], ch["channel"])
-        arme = ch["enabled"] and ((not gs) or any(etats.get(str(g["_id"])) for g in gs))
+        arme = bool(ch["enabled"] and ((not gs) or any(etats.get(str(g["_id"])) for g in gs)))
+        surveillees[ch["camera_id"]] = surveillees.get(ch["camera_id"], False) or arme
+        if not ch["map"]:
+            continue
         c = cameras.setdefault(ch["camera_id"], {
             "id": ch["camera_id"], "nom": ch["camera_name"], "lat": ch["map"]["lat"], "lng": ch["map"]["lng"],
             "canaux": 0, "arme": False})
@@ -1456,6 +1459,13 @@ def etat_mur(db, now=None):
         c["arme"] = c["arme"] or arme
     for cid, c in cameras.items():
         c.update(par_camera.get(cid) or {"actif": False, "a_traiter": 0, "jour": 0})
+
+    # Cameras actives (au moins un canal dans son planning) sur leur total,
+    # PLACEES SUR LA CARTE OU NON. None = inconnu : une intrusion sans aucune
+    # camera connue prouve qu'une autre surveille, sans dire laquelle
+    surveillance = {"actives": sum(surveillees.values()), "total": len(surveillees)}
+    if not surveillees and (tot["intrusions"] or a_traiter or len(en_cours) > len(tests)):
+        surveillance = None
 
     zones_actives = {zz["id"] for e in en_cours for zz in e["zones"]}
     zs = [{"nom": z.get("name", ""), "couleur": z.get("color", "#d97706"), "polygone": z["polygon"],
@@ -1466,6 +1476,7 @@ def etat_mur(db, now=None):
         "en_cours": en_cours, "a_traiter": a_traiter, "derniere": derniere,
         "totaux": tot, "par_heure": par_heure,
         "cameras": sorted(cameras.values(), key=lambda c: c["nom"]),
+        "surveillance": surveillance,
         "zones": zs,
         "groupes": [{"nom": g.get("name", ""), "couleur": g.get("color", "#2563eb"), "arme": etats[str(g["_id"])],
                      "libelle": _pub_group(g, now, db=db)["state_label"]} for g in groups],

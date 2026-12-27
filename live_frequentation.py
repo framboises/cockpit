@@ -30,7 +30,7 @@ principal, corrections_compteurs / corrections_vehicules, activation). Pour
 une edition archivee on prend donc l'Area 628 ENCEINTE GENERALE, aucune
 correction, et l'activation estimee au debut de la serie continue de releves
 (ecart < 2 h). Le ___GLOBAL___ courant n'est utilise que s'il designe
-l'edition (meme evenement ET activation dans la fenetre).
+l'edition (meme evenement ET activation_de_l_edition).
 
 PIEGES :
   - `tranche` (tx) est en HEURE DE PARIS etiquetee UTC, `timestamp` (compteurs)
@@ -67,6 +67,11 @@ DEFAULT_LOCATION = {"id": "628", "type": "Area", "name": "ENCEINTE GENERALE"}
 WINDOW_BEFORE = timedelta(days=10)   # memes bornes que watch_peaks
 WINDOW_AFTER = timedelta(days=3)
 ACTIVATION_LOOKBACK = timedelta(days=7)
+# Le live-controle appartient a l'edition s'il a ete active moins de ce delai
+# avant la course : large, pour un reglage fait des le montage, mais sous un an,
+# pour ecarter celui de l'edition precedente. Les DONNEES, elles, ne sont
+# toujours lues que dans la fenetre course - 10 j / + 3 j.
+ACTIVATION_AVANT_COURSE_MAX = timedelta(days=300)
 ACTIVATION_GAP = timedelta(hours=2)
 QUARTER = timedelta(minutes=15)
 
@@ -159,6 +164,12 @@ def race_moment(db, event, year):
     return None, None
 
 
+def activation_de_l_edition(activation, course):
+    """Le live-controle active a cet instant suit-il l'edition courue a `course` ?
+    Deux instants UTC, tous deux naifs ou tous deux conscients."""
+    return course - ACTIVATION_AVANT_COURSE_MAX < activation <= course + WINDOW_AFTER
+
+
 def find_sources(db, event, year):
     """Sources live d'une edition, ou None si elle n'a pas d'archive live.
 
@@ -193,13 +204,14 @@ def find_sources(db, event, year):
         return None
     d0 = (race_dt - WINDOW_BEFORE).astimezone(timezone.utc).replace(tzinfo=None)
     d1 = (race_dt + WINDOW_AFTER).astimezone(timezone.utc).replace(tzinfo=None)
+    course = race_dt.astimezone(timezone.utc).replace(tzinfo=None)
 
     tx = [(c, {}) for c in colls["tx"]]
     structure = [(c, {}) for c in colls["structure"]]
     compteurs = [(c, {}) for c in colls["compteurs"]] + [("data_access", {})]
     direct = False
     act = pe._utc_naif(global_doc.get("activation_timestamp"))
-    if live_ev in names and act is not None and d0 <= act < d1:
+    if live_ev in names and act is not None and activation_de_l_edition(act, course):
         direct = True
         tx.append(("hsh_transactions_agg", {"evenement": live_ev}))
         structure.append(("hsh_structure", {"evenement": live_ev}))
@@ -218,7 +230,7 @@ def find_sources(db, event, year):
         return None
     # Edition archivee : le ___GLOBAL___ archive (s'il existe) donne compteur
     # principal, corrections et activation exacts. Garde : son activation doit
-    # tomber dans la fenetre de l'edition (le nom d'archive ment, cf. docstring).
+    # etre celle de l'edition (le nom d'archive ment, cf. docstring).
     global_src = "direct" if direct else None
     if not direct:
         for coll in colls.get("global") or []:
@@ -228,7 +240,7 @@ def find_sources(db, event, year):
                 logger.warning("live_frequentation : lecture de %s impossible", coll, exc_info=True)
                 continue
             sact = pe._utc_naif((snap or {}).get("activation_timestamp"))
-            if snap and sact is not None and d0 - ACTIVATION_LOOKBACK <= sact < d1:
+            if snap and sact is not None and activation_de_l_edition(sact, course):
                 global_doc, global_src = snap, "archive"
                 break
     return {
@@ -514,7 +526,10 @@ def load_live_edition(db, event, year, sources=None, with_door_series=False):
     lid = str(location.get("id"))
 
     parents, gate_area = _read_structure(db, src["structure"])
-    readings = _read_counter(db, src["compteurs"], location, d0 - ACTIVATION_LOOKBACK, d1)
+    # Depuis l'activation quand elle est connue : une remise a zero faite entre
+    # elle et la fenetre serait manquee, et les vehicules cumules trop tot
+    readings = _read_counter(db, src["compteurs"], location,
+                             min(d0 - ACTIVATION_LOOKBACK, activation or d0), d1)
     race_day_end = datetime.combine(src["race_date"] + timedelta(days=1), datetime.min.time(),
                                     tzinfo=pe.TZ_PARIS).astimezone(timezone.utc).replace(tzinfo=None)
     replay = None

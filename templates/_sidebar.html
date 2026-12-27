@@ -76,6 +76,12 @@
             <span class="material-symbols-outlined">dashboard</span>
             <span class="label">Cockpit</span>
         </a>{% endif %}
+        {# Hors de PAGE_REGISTRY : ouverte a tout utilisateur, quel que soit son
+           groupe. Un compte borne n'a pas d'ecrans (403) : pas de lien. #}
+        {% if compte_borne is not defined or not compte_borne() %}<a href="/mes-ecrans" class="{{ nav_class('/mes-ecrans') }}" title="Composer ses propres écrans : télé, ordinateur, petit afficheur" data-nav-item>
+            <span class="material-symbols-outlined">dashboard_customize</span>
+            <span class="label">Mes écrans</span>
+        </a>{% endif %}
         {% if page_allowed is not defined or page_allowed('wiki') %}<a href="/wiki" class="{{ nav_class('/wiki') }}" data-nav-item>
             <span class="material-symbols-outlined">menu_book</span>
             <span class="label">Wiki procedures</span>

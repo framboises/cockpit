@@ -348,6 +348,11 @@ def agreger_terrains(routes):
 
     Deplace depuis /trafic/waiting_data_structured. `currentTime` est en
     SECONDES (verifie sur waze_trafic : time=208 pour un trajet Heronniere).
+
+    Un troncon sans temps mesure (absent ou 0) n'est PAS un trajet instantane :
+    il sort des deux sommes, sinon son temps habituel seul compterait et l'acces
+    paraitrait fluide. `routesSansMesure` les compte ; quand aucun troncon n'est
+    mesure, status vaut "inconnu".
     """
     agg = {}
     for route in routes or []:
@@ -363,17 +368,22 @@ def agreger_terrains(routes):
         cle = (terrain, direction)
         if cle not in agg:
             agg[cle] = {"terrain": terrain, "direction": direction,
-                        "sumCurrent": 0, "sumHistoric": 0, "routesCount": 0}
-        agg[cle]["sumCurrent"] += max(0, cur)
-        agg[cle]["sumHistoric"] += max(0, hist)
+                        "sumCurrent": 0, "sumHistoric": 0, "routesCount": 0,
+                        "routesSansMesure": 0}
         agg[cle]["routesCount"] += 1
+        if cur <= 0:
+            agg[cle]["routesSansMesure"] += 1
+            continue
+        agg[cle]["sumCurrent"] += cur
+        agg[cle]["sumHistoric"] += max(0, hist)
 
     terrains = []
     for rec in agg.values():
         sum_cur = rec["sumCurrent"]
         sum_hist = rec["sumHistoric"]
         ratio = (sum_cur / sum_hist) if sum_hist > 0 else None
-        status, severite = classify_congestion(sum_cur, sum_hist)
+        status, severite = classify_congestion(sum_cur, sum_hist) if sum_cur > 0 \
+            else ("inconnu", 0)
         terrains.append({
             "terrain": rec["terrain"],
             "direction": rec["direction"],
@@ -385,6 +395,7 @@ def agreger_terrains(routes):
             "status": status,
             "severity": severite,
             "routesCount": rec["routesCount"],
+            "routesSansMesure": rec["routesSansMesure"],
         })
     terrains.sort(key=lambda t: (-1 if t["ratio"] is None else t["ratio"]),
                   reverse=True)
