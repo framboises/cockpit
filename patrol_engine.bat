@@ -1,4 +1,7 @@
 @echo off
+REM Compte MongoDB de l'application (homev2, docs/exploitation/04_mongo_authentification.md).
+call "E:\TITAN\secrets-mongo\charger-compte.bat" titan_cockpit
+if errorlevel 1 exit /b 5
 rem Tache planifiee "Cockpit - Patrouilles" (chaque minute) : delais des
 rem propositions de patrouille, pauses / reprises, planifications et envoi
 rem des intrusions aux tablettes. Boucle ~55 s puis sort (verrou en base).

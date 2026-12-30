@@ -1,4 +1,7 @@
 @echo off
+REM Compte MongoDB de l'application (homev2, docs/exploitation/04_mongo_authentification.md).
+call "E:\TITAN\secrets-mongo\charger-compte.bat" titan_cockpit
+if errorlevel 1 exit /b 5
 rem Tache planifiee "Cockpit - Fiches structurees" (chaque minute) :
 rem demandes de lots deposees depuis /admin/gravite-fiches, et traitement
 rem de nuit 23:00-06:50 s'il est active dans la page. Sort aussitot sinon.

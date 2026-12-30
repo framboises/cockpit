@@ -1,4 +1,7 @@
 @echo off
+REM Compte MongoDB de l'application (homev2, docs/exploitation/04_mongo_authentification.md).
+call "E:\TITAN\secrets-mongo\charger-compte.bat" titan_cockpit
+if errorlevel 1 exit /b 5
 REM ============================================================================
 REM  Cockpit - Verification nocturne de la synchro GroundMaster -> timeline
 REM  Lance par la tache planifiee « Cockpit - Verif synchro GroundMaster »

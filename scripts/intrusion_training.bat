@@ -1,4 +1,7 @@
 @echo off
+REM Compte MongoDB de l'application (homev2, docs/exploitation/04_mongo_authentification.md).
+call "E:\TITAN\secrets-mongo\charger-compte.bat" titan_cockpit
+if errorlevel 1 exit /b 5
 REM ============================================================================
 REM  Cockpit - Entrainement IA intrusions (scripts\intrusion_training.py)
 REM  Lance par tache planifiee Windows CHAQUE NUIT a 03:30. Ne fait rien tant
