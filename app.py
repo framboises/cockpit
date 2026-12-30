@@ -165,8 +165,8 @@ def decoder_jeton_portail(token):
 
     L'algorithme est choisi par l'en-tete, et une branche n'accepte jamais celui
     de l'autre (pas de confusion d'algorithme) : EdDSA -> cle du JWKS + iss
-    obligatoire ; HS256 -> JWT_SECRET (transitoire) ; tout autre alg -> refus.
-    JWKS injoignable : le jeton EdDSA est refuse, sans repli sur HS256.
+    obligatoire ; HS256 -> JWT_SECRET hors production seulement (refuse en production
+    depuis le 30/12/2026) ; tout autre alg -> refus. JWKS injoignable : jeton refuse.
     Toute erreur est une jwt.InvalidTokenError (JetonRevoque compris), donc
     traitee comme un jeton invalide par les appelants existants.
     """
@@ -179,7 +179,7 @@ def decoder_jeton_portail(token):
             # conversion, un JWKS injoignable donnerait une erreur 500.
             raise jwt.InvalidTokenError(f"cle EdDSA introuvable : {e}") from e
         payload = jwt.decode(token, cle, algorithms=['EdDSA'], issuer=TITAN_JWT_ISSUER)
-    elif alg == JWT_ALGORITHM:
+    elif alg == JWT_ALGORITHM and DEV_MODE:
         payload = jwt.decode(token, JWT_SECRET, algorithms=[JWT_ALGORITHM])
     else:
         raise jwt.InvalidAlgorithmError(f"algorithme refuse : {alg!r}")

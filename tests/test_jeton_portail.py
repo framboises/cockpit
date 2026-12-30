@@ -134,6 +134,12 @@ class TestAlgorithme:
     def test_hs256_valide_accepte(self, env):
         assert A.decoder_jeton_portail(_hs256(env["claims"]))["email"] == "op@test"
 
+    def test_hs256_refuse_en_production(self, env, monkeypatch):
+        monkeypatch.setattr(A, "DEV_MODE", False)
+        with pytest.raises(jwt.InvalidAlgorithmError):
+            A.decoder_jeton_portail(_hs256(env["claims"]))
+        assert A.decoder_jeton_portail(_eddsa(env))["email"] == "op@test"
+
     def test_eddsa_valide_accepte(self, env):
         assert A.decoder_jeton_portail(_eddsa(env))["email"] == "op@test"
 
