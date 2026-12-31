@@ -56,15 +56,15 @@ class CockpitApp extends Application.AppBase {
     // La fraicheur passe avant le niveau : une donnee perimee (telephone
     // hors de portee, jeton revoque, certificat expire) rend le niveau
     // affiche non fiable -- une bande verte dessus etait un mensonge, pas
-    // une absence d'alerte. `staleAfter` reprend le meme repli a 90 s que
-    // CockpitView et GlanceView.
+    // une absence d'alerte. BLANCHE et non or :
+    // l'or est deja le niveau 2, les deux se confondaient.
     (:glance)
     function getGlanceTheme() {
         var st = Cache.load();
-        var staleAfter = Application.Properties.getValue("staleAfter");
-        if (staleAfter == null) { staleAfter = 90; }
+        var staleAfter = Application.Properties.getValue("peremption");
+        if (staleAfter == null) { staleAfter = 660; }
         if (State.isStale(st, Time.now().value(), staleAfter)) {
-            return AppBase.GLANCE_THEME_GOLD;
+            return AppBase.GLANCE_THEME_WHITE;
         }
         var worst = State.worstLevel(st);
         if (worst >= 3) {

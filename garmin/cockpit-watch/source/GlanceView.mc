@@ -15,8 +15,8 @@ class CockpitGlanceView extends WatchUi.GlanceView {
         var h = dc.getHeight();
         var now = Time.now().value();
 
-        var staleAfter = Application.Properties.getValue("staleAfter");
-        if (staleAfter == null) { staleAfter = 90; }
+        var staleAfter = Application.Properties.getValue("peremption");
+        if (staleAfter == null) { staleAfter = 660; }
         var stale = State.isStale(st, now, staleAfter);
 
         // L'age accompagne le COMPTEUR, pas le WBGT. Le payload ne porte qu'un
@@ -57,6 +57,8 @@ class CockpitGlanceView extends WatchUi.GlanceView {
         var ligne2 = "WBGT " + Fmt.wbgt(st != null ? st["w"] : null)
                      + "   alerte " + al.toString();
 
+        // Donnee perimee : le niveau n'est plus fiable, la ligne passe au gris.
+        if (stale) { color = Graphics.COLOR_LT_GRAY; }
         dc.setColor(color, Graphics.COLOR_TRANSPARENT);
         dc.drawText(0, (h * 3) / 4, Graphics.FONT_GLANCE, ligne2,
                     Graphics.TEXT_JUSTIFY_LEFT | Graphics.TEXT_JUSTIFY_VCENTER);

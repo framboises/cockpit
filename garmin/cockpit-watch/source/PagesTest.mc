@@ -365,7 +365,7 @@ function testAutresErreursGardentLAge(logger) {
     Test.assertEqual(
         Pages.libelleFraicheur({"t" => now - 1800, "rx" => now - 1800},
                                1800, now),
-        "telephone injoignable 30 min");
+        "tel. absent 30 min");
     fraicheurSansErreur();
     return true;
 }

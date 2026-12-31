@@ -12,8 +12,8 @@
     <setting propertyKey="@Properties.pollNormal" title="@Strings.SetPollNormal">
         <settingConfig type="numeric" min="60" max="1800"/>
     </setting>
-    <setting propertyKey="@Properties.staleAfter" title="@Strings.SetStaleAfter">
-        <settingConfig type="numeric" min="30" max="3600"/>
+    <setting propertyKey="@Properties.peremption" title="@Strings.SetStaleAfter">
+        <settingConfig type="numeric" min="300" max="3600"/>
     </setting>
     <setting propertyKey="@Properties.alertVibrate" title="@Strings.SetAlertVibrate">
         <settingConfig type="boolean"/>

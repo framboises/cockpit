@@ -22,15 +22,15 @@ function testIsPastToleereLAbsenceDeMode(logger) {
 }
 
 (:test)
-function testEditionCloseNEstJamaisPerimee(logger) {
-    // LA regression a tenir. En mode past, `t` est nul par construction : le
-    // pic d'une edition close est definitif, rien n'y vieillit. Sans le
-    // court-circuit, la montre afficherait "perime" en permanence hors
-    // evenement, c'est-a-dire l'essentiel de l'annee.
+function testEditionCloseVieillitSelonLaReponse(logger) {
+    // Hors evenement, `t` est nul par construction : seul l'age de la reponse
+    // compte. Une montre qui dialogue avec le serveur n'est pas perimee, une
+    // montre coupee depuis la veille l'est (meteo, trafic et alertes vivent
+    // toute l'annee).
     var st = {"m" => "past", "t" => null, "rx" => 1000,
               "pk" => 52409, "pkt" => 900, "al" => []};
-    // Reponse recue il y a une journee entiere : toujours pas perimee.
-    Test.assertEqual(State.isStale(st, 1000 + 86400, 90), false);
+    Test.assertEqual(State.isStale(st, 1000 + 300, 660), false);
+    Test.assertEqual(State.isStale(st, 1000 + 86400, 660), true);
     return true;
 }
 

@@ -75,9 +75,9 @@ module Mock {
                     "er" => 5200, "p" => 58400,
                     "pk" => 50690, "pkt" => nowSec - 900,
                     "w" => 31.6, "wl" => 3,
-                    "al" => [{"l" => 3, "m" => "SOS tablette"},
-                             {"l" => 2, "m" => "Vent 72 km/h"},
-                             {"l" => 1, "m" => "Ouverture imminente"}],
+                    "al" => [{"l" => 3, "m" => "SOS tablette", "i" => "a1"},
+                             {"l" => 2, "m" => "Vent 72 km/h", "i" => "a2"},
+                             {"l" => 1, "m" => "Ouverture imminente", "i" => "a3"}],
                     "mc" => {"t" => nowSec, "s" => [3, 9], "sc" => [2, 5],
                              "tq" => [2, 3], "f" => [1, 2], "o" => [0, 2]},
                     "tr" => {"t" => nowSec, "vd" => 3, "ac" => 1, "z" => 6,
@@ -85,7 +85,7 @@ module Mock {
                                      ["Panorama", "-", 14, 2]]},
                     "me" => {"t" => nowSec - 300, "tc" => 31.6, "v" => 25.0,
                              "rf" => 72.0, "pl" => 15, "pm" => 8.0,
-                             "cn" => "Palpation renforcee", "cl" => 2,
+                             "cn" => "18h : Rafales 72 km/h — securiser les structures", "cl" => 2,
                              "vg" => 2},
                     "st" => {"t" => nowSec - 120, "pj" => 50690,
                              "ph" => "15h05", "n1" => 44100},
@@ -127,7 +127,7 @@ module Mock {
                     "er" => 3200, "p" => 44980,
                     "pk" => 39800, "pkt" => nowSec - 5400,
                     "w" => 27.4, "wl" => 1,
-                    "al" => [{"l" => 1, "m" => "Ouverture imminente"}],
+                    "al" => [{"l" => 1, "m" => "Ouverture imminente", "i" => "a3"}],
                     "mc" => null, "tr" => null, "me" => null, "st" => null};
         }
         // Scenario nominal (0 par defaut) : calme, aucun voyant.
@@ -136,7 +136,7 @@ module Mock {
                 "p" => 44980,
                 "pk" => 39800, "pkt" => nowSec - 5400,
                 "w" => 27.4, "wl" => 1,
-                "al" => [{"l" => 1, "m" => "Ouverture imminente"}],
+                "al" => [{"l" => 1, "m" => "Ouverture imminente", "i" => "a3"}],
                 "mc" => {"t" => nowSec, "s" => [0, 5], "sc" => [0, 2],
                          "tq" => [0, 1], "f" => [0, 0], "o" => [0, 1]},
                 "tr" => {"t" => nowSec, "vd" => 0, "ac" => 0, "z" => 1,
@@ -164,6 +164,26 @@ module Mock {
                 [base + 4500, "Ouverture tribunes", "SINGHER, SOMMER, DURAND", 5],
                 [base + 12600, "Warm-up", "Piste", 0],
                 [base + 21600, "Depart course", "Piste", 0]];
+    }
+
+    // Previsions simulees, forme de watch_meteo.previsions. Pire cas des
+    // colonnes : deux chiffres partout, une rafale a trois.
+    function meteo(base) {
+        var h = [];
+        for (var i = 0; i < 12; i += 1) {
+            h.add([base + 3600 * i, 24.0 - i, i < 4 ? 0.0 : 1.2 * i,
+                   18.0 + i, 35.0 + 6 * i, i < 1 ? 0 : (i < 5 ? 1 : (i < 8 ? 2 : 3)),
+                   i < 5 ? 0 : 1]);
+        }
+        var ciels = ["clair", "peu-nuageux", "brouillard", "averses",
+                     "orage", "couvert", "neige", "bruine"];
+        var j = [];
+        for (var i = 0; i < 8; i += 1) {
+            j.add([base + 86400 * (i + 1), -8 + i, 12 + i, i % 2 == 0 ? 0.0 : 13.1 * i,
+                   30.0 + 11 * i, i < 1 ? 0 : (i < 3 ? 1 : (i < 5 ? 2 : 3)),
+                   ciels[i], i < 3 ? 0 : 1]);
+        }
+        return {"h" => h, "j" => j};
     }
 
     function editions() {

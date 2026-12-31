@@ -1,7 +1,6 @@
 using Toybox.WatchUi;
 using Toybox.Graphics;
 using Toybox.Math;
-using Toybox.Time;
 
 // Frequentation : pic de presents du jour et son heure, compare au pic N-1
 // au jour EQUIVALENT (meme decalage a la course, watch_pages.build_
@@ -103,6 +102,7 @@ class FrequentationView extends WatchUi.View {
             dc.setColor(Graphics.COLOR_DK_GRAY, Graphics.COLOR_TRANSPARENT);
             dc.drawText(w / 2, dc.getHeight() / 2 - hS / 2, Graphics.FONT_SMALL,
                         "hors evenement", Graphics.TEXT_JUSTIFY_CENTER);
+            Pages.dessinerPiedHorsLigne(dc);
             return;
         }
 
@@ -173,20 +173,6 @@ class FrequentationView extends WatchUi.View {
         dc.drawText(w / 2, y, Graphics.FONT_XTINY, texteEdition,
                     Graphics.TEXT_JUSTIFY_CENTER);
 
-        // Pied de page : age du bloc "st", ou son absence nommee
-        // explicitement -- distinct du mode past deja court-circuite plus
-        // haut. Moitie basse, meme position fixe que les autres vues.
-        var yFoot = dc.getHeight() - hX - 17;
-        if (freq == null) {
-            dc.setColor(Graphics.COLOR_RED, Graphics.COLOR_TRANSPARENT);
-            dc.drawText(w / 2, yFoot, Graphics.FONT_XTINY, "indisponible",
-                        Graphics.TEXT_JUSTIFY_CENTER);
-        } else {
-            var now = Time.now().value();
-            var age = (freq["t"] != null) ? (now - freq["t"]) : null;
-            dc.setColor(Graphics.COLOR_DK_GRAY, Graphics.COLOR_TRANSPARENT);
-            dc.drawText(w / 2, yFoot, Graphics.FONT_XTINY,
-                        "maj " + Fmt.age(age), Graphics.TEXT_JUSTIFY_CENTER);
-        }
+        Pages.dessinerPied(dc, freq, null);
     }
 }

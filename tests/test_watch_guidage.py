@@ -4,6 +4,8 @@ import pytest
 
 from conftest import FakeDb
 
+from datetime import timedelta
+
 import watch_guidage
 
 
@@ -232,3 +234,22 @@ class TestListPoints:
 
     def test_liste_vide_sans_point(self):
         assert watch_guidage.list_points(_db()) == {}
+
+
+class TestExpirationEtService:
+    def test_un_point_oublie_n_est_plus_servi(self):
+        db = _db()
+        watch_guidage.set_point(db, TOKEN, LAT, LON, "A")
+        db[watch_guidage.COLLECTION].docs[0]["sent_at"] -= (
+            watch_guidage.EXPIRATION + timedelta(minutes=1))
+        assert watch_guidage.read_point(db, TOKEN) is None
+        assert watch_guidage.list_points(db)[TOKEN]["expired"] is True
+
+    def test_servi_puis_renvoye_redevient_non_servi(self):
+        db = _db()
+        seq = watch_guidage.set_point(db, TOKEN, LAT, LON, "A")["seq"]
+        assert watch_guidage.list_points(db)[TOKEN]["served_at"] is None
+        watch_guidage.marquer_servi(db, TOKEN, seq)
+        assert watch_guidage.list_points(db)[TOKEN]["served_at"] is not None
+        watch_guidage.set_point(db, TOKEN, LAT, LON, "B")
+        assert watch_guidage.list_points(db)[TOKEN]["served_at"] is None

@@ -8,7 +8,7 @@ import hashlib
 import logging
 import secrets
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from functools import wraps
 
 from bson.errors import InvalidId
@@ -16,6 +16,7 @@ from bson.objectid import ObjectId
 from flask import Blueprint, jsonify, request
 
 import watch_guidage
+import watch_meteo
 import watch_pages
 import watch_peaks
 import watch_state
@@ -54,6 +55,19 @@ TIMELINE_CACHE_TTL_S = 60
 _cache = {"at": 0.0, "payload": None}
 _editions_cache = {"at": 0.0, "payload": None}
 _timeline_cache = {"at": 0.0, "payload": None}
+
+# Les previsions changent au rythme des modeles (une heure au mieux).
+METEO_CACHE_TTL_S = 300
+_meteo_cache = {"at": 0.0, "payload": None}
+
+# Duree de l'alerte d'essai : deux reveils du service de fond (5 min chacun),
+# plus la marge d'un reveil retarde par la montre.
+TEST_DUREE = timedelta(minutes=12)
+
+# Apres un echec Waze direct, on n'insiste pas a chaque releve : la montre
+# attendrait dix secondes toutes les vingt secondes.
+WAZE_DIRECT_PAUSE_S = 60
+_waze_direct_echec = {}
 _rate_log = {}
 _indexes_ready = False
 
@@ -71,6 +85,8 @@ def reset_cache():
     _editions_cache["payload"] = None
     _timeline_cache["at"] = 0.0
     _timeline_cache["payload"] = None
+    _meteo_cache["at"] = 0.0
+    _meteo_cache["payload"] = None
 
 
 def reset_rate_limit():
@@ -393,17 +409,58 @@ def state():
     La copie est superficielle (`dict(...)`) : on n'ajoute que des cles de
     premier niveau, les blocs imbriques ne sont jamais modifies.
     """
-    maintenant = time.time()
-    if _cache["payload"] is not None and maintenant - _cache["at"] < CACHE_TTL_S:
-        payload = _cache["payload"]
-    else:
-        payload = watch_state.build_state(
-            _db(), datetime.now(), datetime.now(timezone.utc),
-            peaks=watch_peaks, pages=watch_pages)
-        _cache["payload"] = payload
-        _cache["at"] = maintenant
+    sortie = _avec_guidage(_payload_commun(), request.watch_token)
+    if sortie.get("gs") is not None:
+        try:
+            watch_guidage.marquer_servi(_db(), request.watch_token.get("_id"),
+                                        sortie["gs"])
+        except Exception:
+            logger.exception("Guidage servi, mais trace impossible")
+    return jsonify(sortie)
 
-    return jsonify(_avec_guidage(payload, request.watch_token))
+
+def _releve_waze_direct(flux):
+    """Le releve Waze par le chemin exact du mur circulation, ou None.
+
+    Appele seulement quand le collecteur est en retard. Un releve que
+    traffic.py declare STALE n'est pas frais : la montre preferera dire
+    qu'elle ne sait pas.
+    """
+    maintenant = time.time()
+    if maintenant - _waze_direct_echec.get(flux, 0.0) < WAZE_DIRECT_PAUSE_S:
+        return None
+    try:
+        import traffic
+        if flux == "trafic":
+            donnees, statut = traffic._get_waze_trafic_payload()
+            donnees = (donnees or {}).get("routes")
+        else:
+            donnees, statut = traffic._get_waze_alerts_payload()
+    except Exception:
+        _waze_direct_echec[flux] = maintenant
+        raise
+    if statut == "STALE" or not isinstance(donnees, list):
+        _waze_direct_echec[flux] = maintenant
+        return None
+    return donnees
+
+
+watch_pages.RELEVE_DIRECT = _releve_waze_direct
+
+
+def _payload_commun(frais=False):
+    """Le payload commun, en cache CACHE_TTL_S. `frais` force le calcul (page
+    d'administration : on y compare a un instant donne)."""
+    maintenant = time.time()
+    if (not frais and _cache["payload"] is not None
+            and maintenant - _cache["at"] < CACHE_TTL_S):
+        return _cache["payload"]
+    payload = watch_state.build_state(
+        _db(), datetime.now(), datetime.now(timezone.utc),
+        peaks=watch_peaks, pages=watch_pages)
+    _cache["payload"] = payload
+    _cache["at"] = maintenant
+    return payload
 
 
 def _avec_guidage(payload, jeton):
@@ -455,13 +512,11 @@ def timeline():
     le document timetable qu'une fois par minute quel que soit le nombre de
     montres enrolees.
     """
-    maintenant = time.time()
-    if (_timeline_cache["payload"] is not None
-            and maintenant - _timeline_cache["at"] < TIMELINE_CACHE_TTL_S):
-        return jsonify(_timeline_cache["payload"])
+    return jsonify(_timeline_commune())
 
-    db = _db()
-    now_utc = datetime.now(timezone.utc)
+
+def _evenement_rapporte(db, now_utc):
+    """(event, year) que la montre rapporte, ou (None, None)."""
     config = watch_state.read_config(db)
 
     # Meme resolution d'evenement que build_state, AVEC les deux memes
@@ -476,7 +531,18 @@ def timeline():
         counter = watch_state.read_counter(
             db, watch_state.read_principal_id(db),
             max_age=watch_state.COUNTER_MAX_AGE, now_utc=now_utc)
-    event, year = watch_state.resolve_event(config, counter)
+    return watch_state.resolve_event(config, counter)
+
+
+def _timeline_commune():
+    maintenant = time.time()
+    if (_timeline_cache["payload"] is not None
+            and maintenant - _timeline_cache["at"] < TIMELINE_CACHE_TTL_S):
+        return _timeline_cache["payload"]
+
+    db = _db()
+    now_utc = datetime.now(timezone.utc)
+    event, year = _evenement_rapporte(db, now_utc)
 
     # Hors evenement, `counter` est nul et resolve_event rend (None, None)
     # en mode auto : prochaines() rend alors une liste vide, que la page
@@ -486,7 +552,100 @@ def timeline():
                                                now_utc=now_utc)}
     _timeline_cache["payload"] = payload
     _timeline_cache["at"] = maintenant
-    return jsonify(payload)
+    return payload
+
+
+@watch_bp.route("/meteo", methods=["GET"])
+@bearer_required
+def meteo():
+    """Previsions des prochaines heures et des prochains jours (watch_meteo).
+
+    Endpoint paresseux comme /timeline : demande a l'ouverture de la page
+    meteo, jamais a chaque releve.
+    """
+    return jsonify(_meteo_commune())
+
+
+def _meteo_commune():
+    maintenant = time.time()
+    if (_meteo_cache["payload"] is not None
+            and maintenant - _meteo_cache["at"] < METEO_CACHE_TTL_S):
+        return _meteo_cache["payload"]
+    payload = {"ok": True}
+    payload.update(watch_meteo.previsions(_db(), datetime.now()))
+    # Une moitie en panne ne se met pas en cache : elle resterait absente cinq
+    # minutes apres le retour de la source.
+    if payload["h"] is not None and payload["j"] is not None:
+        _meteo_cache["payload"] = payload
+        _meteo_cache["at"] = maintenant
+    return payload
+
+
+# --- Apercu et essai : page d'administration --------------------------
+
+
+@watch_bp.route("/admin/apercu", methods=["GET"])
+def admin_apercu():
+    """Ce que la montre recoit, pour la simulation et le controle.
+
+    Memes fonctions que /state, /timeline et /meteo : la simulation ne peut pas
+    montrer autre chose que ce qui part au poignet. Les valeurs des murs ne
+    sont PAS calculees ici : la page les lit sur les API des murs eux-memes,
+    sinon le controle comparerait le serveur a lui-meme.
+    """
+    refus = _admin_guard()
+    if refus:
+        return refus
+    db = _db()
+    now_utc = datetime.now(timezone.utc)
+    jeton = None
+    try:
+        jeton = {"_id": ObjectId(str(request.args.get("montre")))}
+    except (InvalidId, TypeError):
+        pass        # pas de montre choisie : page Guidage vide
+
+    etat = _avec_guidage(_payload_commun(frais=True), jeton)
+    event, year = _evenement_rapporte(db, now_utc)
+    courant = None
+    try:
+        import event_courant
+        courant = event_courant.current_event(db)
+    except Exception as exc:
+        logger.warning("watch_api : evenement courant illisible (%s)", exc)
+    return jsonify({
+        "ok": True,
+        "maintenant": int(now_utc.timestamp()),
+        "state": etat,
+        "tl": _timeline_commune()["tl"],
+        "meteo": _meteo_commune(),
+        "event": event, "year": year,
+        "cockpit_event": courant[0] if courant else None,
+        "cockpit_year": courant[1] if courant else None,
+    })
+
+
+@watch_bp.route("/admin/test", methods=["POST"])
+def admin_alerte_test():
+    """Lance une alerte d'essai, visible de la seule montre, pour TEST_DUREE."""
+    refus = _admin_guard()
+    if refus:
+        return refus
+    corps = request.get_json(silent=True) or {}
+    try:
+        niveau = int(corps.get("level", 2))
+    except (TypeError, ValueError):
+        return jsonify({"ok": False, "error": "level_invalide"}), 400
+    if niveau < 1 or niveau > 3:
+        return jsonify({"ok": False, "error": "level_invalide"}), 400
+    fin = _maintenant() + TEST_DUREE
+    # Identifiant neuf a chaque essai : deux essais de suite vibrent tous deux.
+    _db()["watch_config"].update_one(
+        {"_id": "watch"},
+        {"$set": {"test": {"id": secrets.token_hex(3), "level": niveau,
+                           "until": fin, "by": _admin_identity()}}},
+        upsert=True)
+    reset_cache()
+    return jsonify({"ok": True, "minutes": int(TEST_DUREE.total_seconds() // 60)})
 
 
 # --- Guidage : routes d'administration --------------------------------
@@ -579,9 +738,14 @@ def editions():
     db = _db()
     now_utc = datetime.now(timezone.utc)
     liste = []
+    # Le compteur principal, comme le pic de la page 1 : sinon la meme edition
+    # pouvait porter deux pics differents sur la meme montre.
+    location_id = (watch_state.read_principal_id(db)
+                   or getattr(watch_peaks, "DEFAULT_LOCATION_ID", "628"))
     for edition in watch_peaks.list_editions(db, now_utc=now_utc):
         pic, instant = watch_peaks.cached_peak(
-            db, edition["event"], edition["year"], now_utc=now_utc)
+            db, edition["event"], edition["year"],
+            location_id=location_id, now_utc=now_utc)
         if pic is None:
             continue
         liste.append({

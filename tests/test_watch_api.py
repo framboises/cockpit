@@ -109,7 +109,7 @@ class TestEditions:
                             lambda d, now_utc=None: list(editions))
         monkeypatch.setattr(
             watch_api.watch_peaks, "cached_peak",
-            lambda d, ev, y, now_utc=None: pics.get((ev, y), (None, None)))
+            lambda d, ev, y, location_id=None, now_utc=None: pics.get((ev, y), (None, None)))
         return {"Authorization": "Bearer secret"}
 
     def test_sans_jeton_401(self, client):
@@ -163,7 +163,7 @@ class TestEditions:
         monkeypatch.setattr(watch_api.watch_peaks, "list_editions", compte)
         monkeypatch.setattr(
             watch_api.watch_peaks, "cached_peak",
-            lambda d, ev, y, now_utc=None: (50690, self.PIC_TS))
+            lambda d, ev, y, location_id=None, now_utc=None: (50690, self.PIC_TS))
         entetes = {"Authorization": "Bearer secret"}
         client.get("/api/v1/watch/editions", headers=entetes)
         client.get("/api/v1/watch/editions", headers=entetes)
@@ -551,6 +551,47 @@ class TestGuidage:
         liste = client.get("/api/v1/watch/admin/guidage").get_json()["guidage"]
         assert liste[str(self.id_a)]["label"] == "Porte Houx 5"
         assert str(self.id_b) not in liste
+
+
+class TestApercuEtEssai:
+    """Page d'administration : ce qu'elle simule est ce que la montre recoit."""
+
+    SECRET_A, SECRET_B = TestGuidage.SECRET_A, TestGuidage.SECRET_B
+    _monde, _etat, _envoyer = TestGuidage._monde, TestGuidage._etat, TestGuidage._envoyer
+
+    def test_l_apercu_rend_le_meme_etat_que_la_montre(self, client, monkeypatch):
+        import watch_api
+        self._monde(monkeypatch)
+        monkeypatch.setattr(watch_api.watch_meteo, "previsions", lambda d, n: {"h": [], "j": []})
+        self._envoyer(client, self.id_a, 47.95, 0.22, "Porte Houx 5")
+        apercu = client.get("/api/v1/watch/admin/apercu?montre=" + str(self.id_a)).get_json()
+        assert apercu["state"] == self._etat(client, self.SECRET_A)
+
+    def test_l_apercu_ne_marque_pas_le_guidage_comme_servi(self, client, monkeypatch):
+        import watch_api
+        db = self._monde(monkeypatch)
+        monkeypatch.setattr(watch_api.watch_meteo, "previsions", lambda d, n: {"h": [], "j": []})
+        self._envoyer(client, self.id_a, 47.95, 0.22, "Porte Houx 5")
+        client.get("/api/v1/watch/admin/apercu?montre=" + str(self.id_a))
+        assert watch_api.watch_guidage.list_points(db)[str(self.id_a)]["served_at"] is None
+        self._etat(client, self.SECRET_A)
+        assert watch_api.watch_guidage.list_points(db)[str(self.id_a)]["served_at"] is not None
+
+    def test_deux_essais_de_suite_ont_deux_identifiants(self, client, monkeypatch):
+        db = self._monde(monkeypatch)
+        ids = []
+        for _ in range(2):
+            assert client.post("/api/v1/watch/admin/test", json={"level": 3}).status_code == 200
+            ids.append(db["watch_config"].docs[0]["test"]["id"])
+        assert ids[0] != ids[1]
+
+    def test_essai_refuse_un_niveau_inconnu(self, client, monkeypatch):
+        self._monde(monkeypatch)
+        assert client.post("/api/v1/watch/admin/test", json={"level": 9}).status_code == 400
+
+    def test_previsions_exigent_un_jeton(self, client, monkeypatch):
+        self._monde(monkeypatch)
+        assert client.get("/api/v1/watch/meteo").status_code == 401
 
 
 class TestTimeline:

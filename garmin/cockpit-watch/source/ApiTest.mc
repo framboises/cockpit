@@ -25,11 +25,14 @@ module ApiTestSupport {
 function testToCacheCompactsAlerts(logger) {
     var data = {"t" => 100, "n" => "24HM 26", "e" => 5, "er" => 6,
                 "w" => 27.4, "wl" => 1,
-                "al" => [{"l" => 3, "m" => "SOS"}, {"l" => 1, "m" => "x"}]};
+                "al" => [{"l" => 3, "m" => "SOS", "i" => "ab12cd"},
+                         {"l" => 1, "m" => "x"}]};
     var st = Api.toCacheDict(data, 200);
     Test.assertEqual(st["al"].size(), 2);
     Test.assertEqual(st["al"][0][0], 3);
     Test.assertEqual(st["al"][0][1], "SOS");
+    Test.assertEqual(st["al"][0][2], "ab12cd");
+    Test.assert(st["al"][1][2] == null);
     return true;
 }
 
@@ -390,9 +393,9 @@ function testToTimelineListToleereUneReponseVide(logger) {
 (:test)
 function testMotErreurNommeLesCausesServeur(logger) {
     Test.assertEqual(Api.motErreur(401), "jeton refuse");
-    Test.assertEqual(Api.motErreur(429), "trop de requetes");
-    Test.assertEqual(Api.motErreur(500), "serveur en panne");
-    Test.assertEqual(Api.motErreur(503), "serveur en panne");
+    Test.assertEqual(Api.motErreur(429), "quota");
+    Test.assertEqual(Api.motErreur(500), "serveur HS");
+    Test.assertEqual(Api.motErreur(503), "serveur HS");
     return true;
 }
 
@@ -402,8 +405,8 @@ function testMotErreurRegroupeLesCodesBle(logger) {
     // BLE_CONNECTION_UNAVAILABLE...) veulent tous dire la meme chose a
     // l'usage : le telephone n'est pas joignable. Les distinguer
     // n'aiderait personne au poignet.
-    Test.assertEqual(Api.motErreur(-104), "telephone injoignable");
-    Test.assertEqual(Api.motErreur(-2), "telephone injoignable");
+    Test.assertEqual(Api.motErreur(-104), "tel. absent");
+    Test.assertEqual(Api.motErreur(-2), "tel. absent");
     return true;
 }
 
@@ -508,5 +511,18 @@ function testEmpreinteSansJetonEstNeutre(logger) {
     var e = Jeton.empreinte();
     Test.assert(e != null);
     Test.assert(e.length() == 4);
+    return true;
+}
+
+(:test)
+function testPrevisionsSurviventAuStorage(logger) {
+    var p = Api.toPrevisions(Mock.meteo(1000), 1000);
+    Cache.saveMeteo(p);
+    var relu = Cache.loadMeteo();
+    Test.assertEqual(relu["rx"], 1000);
+    Test.assertEqual(relu["h"].size(), 12);
+    Test.assertEqual(relu["j"].size(), 8);
+    Application.Storage.deleteValue(Cache.KEY_METEO);
+    Test.assert(Cache.loadMeteo() == null);
     return true;
 }

@@ -421,10 +421,10 @@ class TestContraintesMeteo:
     }
 
     def test_le_cas_reel_du_17_aout_passe_entier(self):
-        # 65 caracteres sur les 66 disponibles : l'operateur voit le pic ET
-        # l'heure ET l'action, sans troncature.
+        # `pic_heure` est la PREMIERE heure au-dessus du seuil, pas celle du
+        # maximum : << des 17h, max 45 >> et surtout pas << 45 a 17h >>.
         texte = watch_pages._texte_contrainte(self.VENT_REEL)
-        assert texte == ("Vent 45 km/h 17:00 — "
+        assert texte == ("Des 17h : vent max 45 km/h — "
                          "Surveiller bacher, signalisation, chapiteaux")
         assert len(texte) <= watch_pages.CONSIGNE_MAX
 
@@ -440,7 +440,7 @@ class TestContraintesMeteo:
         monkeypatch.setattr(watch_pages.meteo_etat, "etat_mur",
                             lambda db, now: etat)
         bloc = watch_pages.build_meteo(FakeDb(), NOW)
-        assert bloc["cn"].startswith("Vent 45 km/h 17:00")
+        assert bloc["cn"].startswith("Des 17h : vent max 45 km/h")
         assert bloc["cl"] == 1        # vigilance
 
     def test_une_consigne_plus_grave_prime_sur_une_contrainte(self, monkeypatch):
@@ -455,7 +455,7 @@ class TestContraintesMeteo:
         monkeypatch.setattr(watch_pages.meteo_etat, "etat_mur",
                             lambda db, now: etat)
         bloc = watch_pages.build_meteo(FakeDb(), NOW)
-        assert bloc["cn"] == "Foudre prevue — mise a l abri"
+        assert bloc["cn"] == "18h : Foudre prevue — mise a l abri"
         assert bloc["cl"] == 3
 
     def test_une_contrainte_plus_grave_prime_sur_une_consigne(self, monkeypatch):
@@ -473,7 +473,7 @@ class TestContraintesMeteo:
         monkeypatch.setattr(watch_pages.meteo_etat, "etat_mur",
                             lambda db, now: etat)
         bloc = watch_pages.build_meteo(FakeDb(), NOW)
-        assert bloc["cn"] == "Orage 17:00 — Mise a l abri a preparer"
+        assert bloc["cn"] == "Des 17h : orage — Mise a l abri a preparer"
         assert bloc["cl"] == 3
 
     def test_contrainte_normale_ne_dit_rien(self, monkeypatch):
@@ -513,12 +513,27 @@ class TestContraintesMeteo:
         # appliquee a la chaine complete -- elle coupe la fin, donc les
         # chiffres survivent par hasard sur un texte court. Defaut trouve
         # par sabotage.
-        prefixe = "Chaleur 30.5 WBGT 15:00 — "
+        prefixe = "Des 15h : chaleur max 30.5 WBGT — "
         assert texte.startswith(prefixe)
         # Et il reste de la place pour dire quoi faire : un prefixe seul,
         # ou suivi de deux mots, ne serait pas une consigne.
         assert len(texte) - len(prefixe) >= 12
-        assert texte[len(prefixe):] == longue["consigne"][:len(texte) - len(prefixe)]
+        assert longue["consigne"].startswith(texte[len(prefixe):])
+        # Coupe a la fin d'un mot, jamais au milieu.
+        assert longue["consigne"][len(texte) - len(prefixe)] == " "
+
+    def test_consigne_en_cours_se_distingue_d_une_consigne_a_venir(self):
+        c = {"niveau": "danger", "heure": "17:00", "texte": "Rafales 62 km/h — securiser les structures"}
+        assert watch_pages._texte_consigne(c, "17:00").startswith("En cours : Rafales 62")
+        assert watch_pages._texte_consigne(c, "14:00").startswith("17h : Rafales 62")
+
+    def test_le_sol_n_accole_jamais_un_cumul_de_pluie_a_l_unite_swi(self):
+        # Forme reelle de _contrainte_sol sur sol tres sec : pic = cumul en mm.
+        sol = {"cle": "sol", "libelle": "Sol", "valeur": 0.15, "unite": "SWI", "niveau": "vigilance",
+               "pic": 0.3, "pic_heure": None, "consigne": "Sols tres secs — risque incendie"}
+        texte = watch_pages._texte_contrainte(sol)
+        assert texte.startswith("Sol 0.15 SWI — ")
+        assert "0.3" not in texte
 
     def test_valeur_entiere_sans_decimale_parasite(self):
         # %g plutot que str() : 45.0 s'ecrit "45", 30.5 reste "30.5".
@@ -903,3 +918,38 @@ class TestFrequentation:
         assert bloc["pj"] == 52100
         assert bloc["ph"] == "14h15"
         assert bloc["n1"] == 49800
+
+
+class TestRepliWazeDirect:
+    """Collecteur arrete : le mur interroge Waze en direct, la montre aussi."""
+
+    VIEUX = datetime(2026, 8, 15, 9, 0)
+    FRAIS = datetime(2026, 8, 15, 11, 59)
+    ROUTE = {"name": "#I# Ouest", "time": 100, "historicTime": 100}
+
+    def _db(self, routes_a, alertes_a):
+        return FakeDb(
+            waze_trafic=[{"_id": "latest", "fetched_at": routes_a, "data": {"routes": [self.ROUTE]}}],
+            waze_alerts=[{"_id": "latest", "fetched_at": alertes_a, "data": []}])
+
+    def test_releve_perime_remplace_par_le_direct(self, monkeypatch):
+        directes = {"trafic": [dict(self.ROUTE, time=1000, historicTime=200)], "alertes": []}
+        monkeypatch.setattr(watch_pages, "RELEVE_DIRECT", directes.get)
+        bloc = watch_pages.build_trafic(self._db(self.VIEUX, self.VIEUX), NOW)
+        assert bloc["r"][0][2] == 1000
+        assert bloc["vd"] == 3
+        assert bloc["t"] == watch_pages._epoch(NOW)
+
+    def test_releve_frais_n_appelle_jamais_waze(self, monkeypatch):
+        def interdit(flux):
+            raise AssertionError("appel Waze inutile")
+        monkeypatch.setattr(watch_pages, "RELEVE_DIRECT", interdit)
+        assert watch_pages.build_trafic(self._db(self.FRAIS, self.FRAIS), NOW)["vd"] == 0
+
+    def test_direct_en_panne_ne_rend_pas_un_verdict_fluide(self, monkeypatch):
+        def casse(flux):
+            raise OSError("waze injoignable")
+        monkeypatch.setattr(watch_pages, "RELEVE_DIRECT", casse)
+        # Alertes fraiches mais temps de parcours vieux de trois heures.
+        bloc = watch_pages.build_trafic(self._db(self.VIEUX, self.FRAIS), NOW)
+        assert bloc["vd"] is None

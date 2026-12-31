@@ -122,16 +122,15 @@ module State {
     }
 
     function isStale(st, nowSec, staleAfter) {
-        // Une edition close ne vieillit pas : son pic est definitif. Sans ce
-        // court-circuit, `t` etant nul, la montre finirait par afficher
-        // "perime" sur un ecran dont TOUTE la donnee est figee par nature --
-        // un avertissement auquel aucune action ne peut repondre, et qui
-        // serait permanent hors evenement, c'est-a-dire l'essentiel de
-        // l'annee. Le mode repasse a "live" des la premiere reponse ou un
-        // evenement tourne.
-        if (isPast(st)) {
-            return false;
-        }
+        // `staleAfter` vaut 660 s par defaut (Properties.peremption) : le
+        // releve arrive toutes les 3 min application ouverte, toutes les 5 min
+        // en fond, et le compteur lui-meme a jusqu'a 3 min de retard. A 90 s,
+        // la montre se disait perimee en marche normale.
+        //
+        // Hors evenement, `t` est nul par construction et le pic est definitif :
+        // seul compte l'age de la REPONSE. Meteo, trafic et alertes, eux,
+        // continuent de vivre ; rendre "jamais perime" les laissait figes
+        // sans que rien ne le dise.
         var age = worstAgeSec(st, nowSec);
         if (age == null) {
             return true;

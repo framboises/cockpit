@@ -4,7 +4,10 @@
     <property id="token" type="string"></property>
     <property id="pollPeak" type="number">60</property>
     <property id="pollNormal" type="number">180</property>
-    <property id="staleAfter" type="number">90</property>
+    <!-- Nom neuf expres : les reglages survivent au rechargement, l'ancien
+         "staleAfter" a 90 s aurait garde sa valeur. 660 s = deux reveils de
+         fond manques. -->
+    <property id="peremption" type="number">660</property>
     <property id="alertVibrate" type="boolean">true</property>
     <property id="mockData" type="boolean">false</property>
     <property id="mockScenario" type="number">0</property>

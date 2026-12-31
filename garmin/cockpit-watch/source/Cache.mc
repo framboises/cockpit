@@ -34,6 +34,23 @@ module Cache {
         Application.Storage.deleteValue(KEY);
     }
 
+    // Troisieme cle : les previsions de la page meteo, {"rx", "h", "j"}.
+    const KEY_METEO = "mt";
+
+    function saveMeteo(p) {
+        p["v"] = SCHEMA_PAGES;
+        Application.Storage.setValue(KEY_METEO, p);
+    }
+
+    function loadMeteo() {
+        var p = Application.Storage.getValue(KEY_METEO);
+        if (p == null || !(p instanceof Toybox.Lang.Dictionary)
+            || p["v"] != SCHEMA_PAGES || p["rx"] == null) {
+            return null;
+        }
+        return p;
+    }
+
     function savePages(blocs) {
         blocs["v"] = SCHEMA_PAGES;
         Application.Storage.setValue(KEY_PAGES, blocs);

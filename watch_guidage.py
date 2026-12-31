@@ -16,7 +16,7 @@ premier, il ne s'empile pas derriere.
 
 import logging
 import math
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from pymongo import ReturnDocument
 
@@ -28,6 +28,10 @@ COLLECTION = "watch_guidage"
 # fleche. Mesure a la sonde : au-dela, il est tronque a l'affichage -- autant
 # le borner a l'ecriture, ou l'operateur voit ce qu'il tape.
 LABEL_MAX = 24
+
+# Un guidage dit << va la MAINTENANT >>. Au-dela, un point oublie en base
+# enverrait encore quelqu'un vers un incident clos la veille.
+EXPIRATION = timedelta(hours=12)
 
 _indexes_ready = False
 
@@ -130,6 +134,26 @@ def clear_point(db, token_id):
     return db[COLLECTION].delete_one({"token_id": token_id}).deleted_count > 0
 
 
+def _expire(doc):
+    envoye = doc.get("sent_at")
+    if not isinstance(envoye, datetime):
+        return False
+    if envoye.tzinfo is not None:
+        envoye = envoye.astimezone(timezone.utc).replace(tzinfo=None)
+    return _maintenant() - envoye > EXPIRATION
+
+
+def marquer_servi(db, token_id, seq):
+    """Note la PREMIERE fois ou ce point part vers la montre.
+
+    C'est la preuve que la montre a interroge le serveur apres l'envoi, pas que
+    quelqu'un l'a lu. Le filtre rend l'ecriture unique par envoi.
+    """
+    db[COLLECTION].update_one(
+        {"token_id": token_id, "seq": seq, "served_seq": {"$ne": seq}},
+        {"$set": {"served_seq": seq, "served_at": _maintenant()}})
+
+
 def read_point(db, token_id):
     """Bloc `gd` du payload, ou None. Ne leve jamais.
 
@@ -145,7 +169,7 @@ def read_point(db, token_id):
     except Exception:
         logger.exception("Lecture du point de guidage impossible")
         return None
-    if not doc:
+    if not doc or _expire(doc):
         return None
     try:
         return {
@@ -185,5 +209,8 @@ def list_points(db):
             "seq": doc.get("seq"),
             "sent_at": _epoch(doc.get("sent_at")),
             "sent_by": doc.get("sent_by"),
+            "served_at": (_epoch(doc.get("served_at"))
+                          if doc.get("served_seq") == doc.get("seq") else None),
+            "expired": _expire(doc),
         }
     return sortie

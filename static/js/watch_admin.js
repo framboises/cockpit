@@ -228,7 +228,7 @@
     if (!tbody) { return; }
     var ids = Object.keys(state.guidage || {});
     if (!ids.length) {
-      tbody.innerHTML = '<tr><td colspan="5" style="color:var(--muted);">'
+      tbody.innerHTML = '<tr><td colspan="6" style="color:var(--muted);">'
                         + 'Aucun guidage en cours.</td></tr>';
     } else {
       tbody.innerHTML = ids.map(function (id) {
@@ -238,6 +238,8 @@
           + '<td>' + esc(g.label) + '</td>'
           + '<td>' + esc(Number(g.lat).toFixed(5) + ', ' + Number(g.lon).toFixed(5)) + '</td>'
           + '<td>' + esc(formatInstant(g.sent_at)) + '</td>'
+          + '<td>' + esc(g.expired ? 'Expire'
+                         : g.served_at ? formatInstant(g.served_at) : 'Pas encore') + '</td>'
           + '<td class="col-shrink">'
           + '<button type="button" class="btn btn-secondary watch-admin-btn-sm" '
           + 'data-guidage-clear="' + esc(id) + '">Effacer</button></td>'
@@ -342,6 +344,24 @@
           showToast('error', 'Effacement refuse : ' + e.message);
         });
       });
+
+    document.getElementById('watch-test-envoyer').addEventListener('click', function (ev) {
+      var bouton = ev.currentTarget;
+      bouton.disabled = true;
+      request('POST', API + '/test', {
+        level: Number(document.getElementById('watch-test-niveau').value)
+      }).then(function (j) {
+        showToast('success', 'Essai en cours pendant ' + j.minutes + ' minutes.');
+        window.WatchSimulation.actualiser();
+      }).catch(function (e) {
+        showToast('error', 'Essai refuse : ' + e.message);
+      }).then(function () { bouton.disabled = false; });
+    });
+
+    // La colonne << Recu par la montre >> se remplit sans recharger la page.
+    setInterval(function () {
+      if (!document.hidden) { rechargerGuidage().catch(function () {}); }
+    }, 30000);
 
     document.getElementById('watch-token-form')
       .addEventListener('submit', function (ev) {
