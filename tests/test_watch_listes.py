@@ -91,7 +91,7 @@ def monde(monkeypatch):
     from flask_wtf.csrf import CSRFProtect
     cols = {
         "watch_tokens": Col([{"_id": ObjectId(), "label": n, "created_by": "a@b", "droits": d,
-                              "token_sha256": watch_api.hash_token(n)}
+                              "token_sha256": watch_api.hash_token(n), "emis_par_admin": True}
                              for n, d in (("nu", {}), ("terrain", {"terrain": True}),
                                           ("prendre", {"terrain": True, "prendre": True}),
                                           ("seul", {"prendre": True}))]),
@@ -158,7 +158,8 @@ def test_prise_en_charge_complete_avec_csrf_actif(monde):
     r = monde.c.post("/api/v1/watch/alertes/%s/prendre" % SOS,
                      headers=entete("prendre", **{"X-CSRFToken": j["x"], "Cookie": j["c"]}))
     assert r.status_code == 200
-    assert monde.appels == [(SOS, "field_sos", "prendre (montre)", "a@b")]
+    assert monde.appels == [(SOS, "field_sos", "prendre (montre)",
+                             "watch:%s" % monde.db["watch_tokens"].docs[2]["_id"])]
 
 
 @pytest.mark.parametrize("extra", [{}, {"X-CSRFToken": "faux"}, {"sans_cookie": 1}])
@@ -201,6 +202,7 @@ def test_groupe_page_montre_ne_donne_pas_de_droit(monde, monkeypatch):
     faux = sys.modules["app"]
     faux.CODING, faux.APP_KEY, faux.SUPER_ADMIN_ROLE = False, "cockpit", "super_admin"
     faux.request_admin_grant = lambda p: True
+    faux.est_jeton_borne = lambda p: p["email"] == "borne"
     faux.decoder_jeton_portail = lambda t: {"roles_by_app": {"cockpit": "user" if t == "u" else "admin"}, "email": t}
     app = monde.c.application
     app.config["WTF_CSRF_ENABLED"] = False
@@ -217,6 +219,25 @@ def test_groupe_page_montre_ne_donne_pas_de_droit(monde, monkeypatch):
     assert monde.c.post(url, json={"droit": "tout", "valeur": True}, headers={"Cookie": "access_token=a"}).status_code == 400
     assert monde.c.post(url, json=corps, headers={"Cookie": "access_token=a"}).status_code == 200
     assert monde.db["watch_tokens"].docs[0]["droits"] == {"terrain": True}
+    # Afficheur TV, meme porteur du role admin : rien.
+    assert monde.c.post(url, json=corps, headers={"Cookie": "access_token=borne"}).status_code == 403
+    assert monde.c.get("/api/v1/watch/admin/listes", headers={"Cookie": "access_token=borne"}).status_code == 403
+    # Jeton dont un non-administrateur connait le clair : pas de droit, mais retrait possible.
+    monde.db["watch_tokens"].docs[0].update(emis_par_admin=False, created_by="u", droits={})
+    assert monde.c.post(url, json=corps, headers={"Cookie": "access_token=a"}).status_code == 409
+    assert monde.db["watch_tokens"].docs[0]["droits"] == {}
+    assert monde.c.post(url, json=dict(corps, valeur=False), headers={"Cookie": "access_token=a"}).status_code == 200
+    # Son propre jeton, emis avant ce champ.
+    monde.db["watch_tokens"].docs[0].update(created_by="a")
+    assert monde.c.post(url, json=corps, headers={"Cookie": "access_token=a"}).status_code == 200
+    # Regles d'alerte : un ajout demande l'administrateur et une definition reelle.
+    cfg = lambda qui, *sl: monde.c.put("/api/v1/watch/admin/config", headers={"Cookie": "access_token=" + qui},
+                                       json={"alerts": [{"slug": x, "level": 1} for x in sl]}).status_code
+    monde.db["cockpit_alert_definitions"].docs.append({"slug": "vent"})
+    assert cfg("u", "field_sos", "vent") == 403
+    assert cfg("a", "field_sos", "inventee") == 400
+    assert cfg("a", "field_sos", "vent") == 200
+    assert cfg("u", "field_sos") == 200
 
 
 @pytest.mark.parametrize("direct,attendu", [(True, ("24H CAMIONS", 2026)), (False, ("SAISON", 2026))])

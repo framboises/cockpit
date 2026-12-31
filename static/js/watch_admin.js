@@ -53,6 +53,7 @@
         : '<button type="button" class="btn btn-secondary watch-admin-btn-sm" data-revoke="' +
           esc(t._id) + '">Revoquer</button>';
       return '<tr><td>' + esc(t.label) + '</td><td>' + esc(t.created_at) +
+             '<br>' + esc(t.created_by || '--') +
              '</td><td>' + esc(t.last_used_at || '--') + '</td><td>' +
              esc(t.last_ip || '--') + '</td><td class="col-shrink"><span class="watch-admin-pill ' +
              pillClass + '">' + etat + '</span></td><td class="col-shrink">' +
