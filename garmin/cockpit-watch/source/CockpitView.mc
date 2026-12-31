@@ -43,6 +43,7 @@ class CockpitView extends WatchUi.View {
     }
 
     function onShow() {
+        Alerting.marquerEcran(true);
         refresh();
         // onHide a eteint le GPS : le rallumer au retour d'un menu.
         entrerPage();
@@ -52,6 +53,7 @@ class CockpitView extends WatchUi.View {
     }
 
     function onHide() {
+        Alerting.marquerEcran(false);
         if (mTimer != null) {
             mTimer.stop();
             mTimer = null;
@@ -64,6 +66,7 @@ class CockpitView extends WatchUi.View {
     }
 
     function onTick() as Void {
+        Alerting.marquerEcran(true);
         refresh();
     }
 

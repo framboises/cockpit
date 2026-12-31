@@ -46,7 +46,7 @@ Trois points d'entrée (`CockpitApp.mc`) partagent un cache commun :
 | `ListeView.mc`, `DetailView.mc`, `Listes.mc`, `Gps.mc` | pages Balises et Portes, listes en menu natif, détail, « Je prends », cible choisie au poignet, GPS partagé |
 | `FrequentationView.mc` | page « Fréquentation » : pic de présents du jour et son heure, comparé au N-1 au même décalage à la course |
 | `EditionsView.mc` | consultation des pics par édition, atteinte par le menu de saut (MENU) |
-| `SautMenu.mc` | menu de saut : les huit pages du cycle plus « Pics par édition » |
+| `SautMenu.mc` | menu de saut : les dix pages du cycle, les listes, « Pics par édition », « Essai vibration » |
 | `GlanceView.mc` | glance |
 | `BgService.mc` | service de fond (`CockpitService extends ServiceDelegate`) |
 | `CockpitApp.mc` | les trois points d'entrée : device app, glance, background |
@@ -100,7 +100,7 @@ Huit pages en cycle, dans l'ordre d'urgence opérationnelle :
 | BAS (DOWN) | page suivante (`onNextPage`) |
 | HAUT (UP) | page précédente (`onPreviousPage`) ; appui long : MENU |
 | ENTER (START) | **Trafic**, **Météo**, **Timeline** : écran suivant ; **Alertes**, **Main courante**, **Fréquentation**, **Balises**, **Portes** : ouvre la liste (alertes, fiches, terrains, balises, portes) ; **Guidage** : choisir une balise, enregistrer le lieu, arrêter ; tableau de bord : rafraîchit |
-| **MENU** | **menu de saut** — les dix pages ci-dessus, les listes, puis « Pics par édition » ; choisir une page l'affiche directement (`setPage`), sans passer par le cycle |
+| **MENU** | **menu de saut** — les dix pages ci-dessus, les listes, « Pics par édition », puis « Essai vibration » (vibre sans serveur et nomme le réglage qui coupe la vibration) ; choisir une page l'affiche directement (`setPage`), sans passer par le cycle |
 
 ⚠️ Avec deux pages seulement (état du projet avant la tâche 13), avancer et
 reculer revenaient au même — `onPreviousPage` appelait `nextPage()` sans que

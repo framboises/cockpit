@@ -972,9 +972,10 @@ function testSautMenuEntreesDansLOrdre(logger) {
     var labels = ["Tableau de bord", "Alertes", "Main courante", "Trafic",
                   "Meteo", "Frequentation", "Guidage", "Timeline",
                   "Balises", "Portes", "Alertes en detail", "Fiches ouvertes",
-                  "Terrains", "Point de situation", "Pics par edition"];
+                  "Terrains", "Point de situation", "Pics par edition",
+                  "Essai vibration"];
     var ids = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, "alertes", "fiches", "parkings",
-               "point", -1];
+               "point", -1, -2];
     for (var i = 0; i < labels.size(); i += 1) {
         var item = menu.getItem(i);
         Test.assert(item != null);
