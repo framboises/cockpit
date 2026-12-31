@@ -26,18 +26,18 @@ function testFirstReadingDoesNotAlert(logger) {
 (:test)
 function testCheckMemorisesLevels(logger) {
     Alerting.reset();
-    Alerting.check({"wl" => 1, "al" => []});
+    Alerting.check({"wl" => 1, "al" => []}, false);
     Test.assertEqual(Application.Storage.getValue(Alerting.KEY_WL), 1);
-    Test.assertEqual(Application.Storage.getValue(Alerting.KEY_AL), 0);
+    Test.assertEqual(Application.Storage.getValue(Alerting.KEY_VUES).size(), 0);
     return true;
 }
 
 (:test)
 function testCheckTriggersOnceOnly(logger) {
     Alerting.reset();
-    Alerting.check({"wl" => 0, "al" => []});
-    var premier = Alerting.check({"wl" => 2, "al" => []});
-    var second = Alerting.check({"wl" => 2, "al" => []});
+    Alerting.check({"wl" => 0, "al" => []}, false);
+    var premier = Alerting.check({"wl" => 2, "al" => []}, false);
+    var second = Alerting.check({"wl" => 2, "al" => []}, false);
     Test.assertEqual(premier, true);
     Test.assertEqual(second, false);
     return true;
@@ -46,8 +46,8 @@ function testCheckTriggersOnceOnly(logger) {
 (:test)
 function testAlertLevelAlsoTriggers(logger) {
     Alerting.reset();
-    Alerting.check({"wl" => 0, "al" => []});
-    var declenche = Alerting.check({"wl" => 0, "al" => [[3, "SOS"]]});
+    Alerting.check({"wl" => 0, "al" => []}, false);
+    var declenche = Alerting.check({"wl" => 0, "al" => [[3, "SOS"]]}, false);
     Test.assertEqual(declenche, true);
     return true;
 }
@@ -108,10 +108,10 @@ function testCheckVibreALArriveeDUnPoint(logger) {
     // une sequence differente. C'est ce chemin-la, et pas guidageChange
     // seule, que le service de fond emprunte.
     Alerting.reset();
-    Test.assertEqual(Alerting.check({"wl" => 0, "al" => [], "gs" => 4}), false);
-    Test.assertEqual(Alerting.check({"wl" => 0, "al" => [], "gs" => 5}), true);
+    Test.assertEqual(Alerting.check({"wl" => 0, "al" => [], "gs" => 4}, false), false);
+    Test.assertEqual(Alerting.check({"wl" => 0, "al" => [], "gs" => 5}, false), true);
     // Troisieme releve identique : silence.
-    Test.assertEqual(Alerting.check({"wl" => 0, "al" => [], "gs" => 5}), false);
+    Test.assertEqual(Alerting.check({"wl" => 0, "al" => [], "gs" => 5}, false), false);
     Alerting.reset();
     return true;
 }
@@ -121,8 +121,63 @@ function testCheckSansGuidageSeComporteCommeAvant(logger) {
     // Non-regression : un payload sans champ `gs` (cache ecrit par une
     // version anterieure) ne doit ni lever ni vibrer.
     Alerting.reset();
-    Test.assertEqual(Alerting.check({"wl" => 0, "al" => []}), false);
-    Test.assertEqual(Alerting.check({"wl" => 0, "al" => []}), false);
+    Test.assertEqual(Alerting.check({"wl" => 0, "al" => []}, false), false);
+    Test.assertEqual(Alerting.check({"wl" => 0, "al" => []}, false), false);
     Alerting.reset();
+    return true;
+}
+
+// --- Une alerte = un signal ---------------------------------------------
+
+(:test)
+function testUnSecondSosPendantLePremierEstSignale(logger) {
+    // Le defaut d'origine : memoriser le niveau MAXIMAL rendait muette toute
+    // alerte de niveau egal ou inferieur a une alerte deja en cours.
+    Alerting.reset();
+    Alerting.check({"wl" => 0, "al" => []}, false);
+    Test.assertEqual(Alerting.check(
+        {"wl" => 0, "al" => [[3, "SOS tablette", "a"]]}, false), true);
+    Test.assertEqual(Alerting.check(
+        {"wl" => 0, "al" => [[3, "SOS tablette", "a"]]}, false), false);
+    Test.assertEqual(Alerting.check(
+        {"wl" => 0, "al" => [[3, "SOS tablette", "b"], [3, "SOS tablette", "a"]]},
+        false), true);
+    return true;
+}
+
+(:test)
+function testUneAlerteQuiRessortDuPlafondNeResonnePas(logger) {
+    Alerting.reset();
+    Alerting.check({"wl" => 0, "al" => [[1, "x", "a"], [1, "y", "b"]]}, false);
+    Alerting.check({"wl" => 0, "al" => [[1, "y", "b"]]}, false);
+    Test.assertEqual(Alerting.check(
+        {"wl" => 0, "al" => [[1, "x", "a"], [1, "y", "b"]]}, false), false);
+    return true;
+}
+
+(:test)
+function testMemoireDesAlertesEstBornee(logger) {
+    var vues = [];
+    for (var i = 0; i < 40; i += 1) { vues.add("v" + i.toString()); }
+    var m = Alerting.memoire([[1, "x", "neuve"]], vues);
+    Test.assertEqual(m.size(), Alerting.VUES_MAX);
+    Test.assertEqual(m[0], "neuve");
+    return true;
+}
+
+(:test)
+function testAncienServeurSansIdentifiant(logger) {
+    Test.assertEqual(Alerting.identifiant([3, "SOS"]), "SOS");
+    Test.assertEqual(Alerting.identifiant([3, "SOS", null]), "SOS");
+    Test.assertEqual(Alerting.identifiant([3, "SOS", "ab"]), "ab");
+    return true;
+}
+
+(:test)
+function testTextesDeLaNotification(logger) {
+    var t = Alerting.textes([[3, "SOS", "a"], [1, "Pluie", "b"]], 31.2, true);
+    Test.assertEqual(t.size(), 4);
+    Test.assertEqual(t[0], "SOS");
+    Test.assertEqual(t[3], "Nouveau guidage");
     return true;
 }

@@ -4,6 +4,7 @@ Fonctions pures et lectures Mongo, `db` toujours passe en argument. Aucun
 import Flask : ce module se teste sans application.
 """
 
+import hashlib
 import logging
 from datetime import datetime, timedelta, timezone
 
@@ -64,6 +65,47 @@ def entry_rate(entries_now, ts_now, entries_before, ts_before):
     return int(round(delta_e * 3600.0 / delta_s))
 
 
+def _identifiant_alerte(doc):
+    """Identifiant court et STABLE d'une alerte active, ou None.
+
+    La montre retient ceux qu'elle a deja signales : un second SOS vibre meme
+    si le premier est encore actif. Le moteur n'ecrit une alerte qu'une fois
+    ($setOnInsert sur dedup_key), son _id ne change donc pas tant qu'elle vit.
+    """
+    cle = doc.get("_id") or doc.get("dedup_key")
+    if cle is None:
+        return None
+    return hashlib.sha1(str(cle).encode("utf-8")).hexdigest()[:6]
+
+
+def _instant_alerte(doc):
+    """Epoch de declenchement (0 si absent), pour classer les plus recentes."""
+    moment = doc.get("triggeredAt")
+    if not isinstance(moment, datetime):
+        return 0
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=timezone.utc)
+    return moment.timestamp()
+
+
+def alerte_test(config, now_utc):
+    """Alerte d'essai lancee depuis /watch-admin, ou None.
+
+    Elle ne passe JAMAIS par cockpit_active_alerts : les operateurs ne la
+    voient pas, seule la montre la recoit.
+    """
+    essai = (config or {}).get("test") or {}
+    fin = essai.get("until")
+    if not isinstance(fin, datetime):
+        return None
+    if fin.tzinfo is None:
+        fin = fin.replace(tzinfo=timezone.utc)
+    if fin <= now_utc:
+        return None
+    return {"l": int(essai.get("level") or 2), "m": "Test depuis Cockpit",
+            "i": str(essai.get("id") or "test")}
+
+
 def select_alerts(active, config_alerts):
     """Filtre, note et tronque les alertes actives pour la montre.
 
@@ -73,6 +115,10 @@ def select_alerts(active, config_alerts):
     configuration, qui sert du meme coup de filtre : un slug absent ne part
     pas a la montre.
     """
+    # Les plus recentes d'abord a niveau egal (le tri final est stable) : au-dela
+    # de MAX_ALERTS, c'est une alerte ancienne qui saute, jamais la nouvelle.
+    active = sorted(active or [], key=_instant_alerte, reverse=True)
+
     par_slug = {}
     for regle in config_alerts or []:
         slug = regle.get("slug")
@@ -85,10 +131,14 @@ def select_alerts(active, config_alerts):
         if regle is None:
             continue
         libelle = regle.get("label") or doc.get("title") or ""
-        sortie.append({
+        alerte = {
             "l": int(regle.get("level", 1)),
             "m": libelle[:LABEL_MAX],
-        })
+        }
+        identifiant = _identifiant_alerte(doc)
+        if identifiant:
+            alerte["i"] = identifiant
+        sortie.append(alerte)
 
     sortie.sort(key=lambda a: -a["l"])
     return sortie[:MAX_ALERTS]
@@ -153,6 +203,7 @@ def read_config(db):
         "year": doc.get("year"),
         "alerts": doc.get("alerts") or [],
         "wbgt_levels": doc.get("wbgt_levels") or list(WBGT_DEFAULT_LEVELS),
+        "test": doc.get("test"),
     }
 
 
@@ -474,6 +525,11 @@ def build_state(db, now, now_utc=None, peaks=None, pages=None):
     except Exception as exc:
         logger.warning("watch_state : timeline indisponible (%s)", exc)
 
+    alertes = select_alerts(actives, config["alerts"])
+    essai = alerte_test(config, now_utc)
+    if essai:
+        alertes = [essai] + alertes[:MAX_ALERTS - 1]
+
     payload = {
         # `horodatage` est naif mais contient de l'UTC (pymongo, client non
         # tz_aware). .timestamp() l'interpreterait en heure locale du
@@ -499,7 +555,7 @@ def build_state(db, now, now_utc=None, peaks=None, pages=None):
         "pkt": int(pic_ts.timestamp()) if pic_ts else None,
         "w": round(wbgt, 1) if wbgt is not None else None,
         "wl": wbgt_level(wbgt, tuple(config["wbgt_levels"])),
-        "al": select_alerts(actives, config["alerts"]),
+        "al": alertes,
         # [epoch, activite, lieu, compte de factorisation], ou None.
         "nx": prochaine,
     }

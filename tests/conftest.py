@@ -178,6 +178,10 @@ class FakeCollection:
                 gauche, droite = expr["$eq"]
                 return (cls._eval_expr(doc, gauche)
                         == cls._eval_expr(doc, droite))
+            if list(expr.keys()) == ["$ifNull"]:
+                valeur, repli = expr["$ifNull"]
+                valeur = cls._eval_expr(doc, valeur)
+                return cls._eval_expr(doc, repli) if valeur is None else valeur
             raise NotImplementedError(
                 "FakeCollection.aggregate ne sait pas evaluer %r" % expr)
         return expr
@@ -187,9 +191,9 @@ class FakeCollection:
         id_spec = spec.get("_id")
         accum_specs = {cle: val for cle, val in spec.items() if cle != "_id"}
         for accum_expr in accum_specs.values():
-            if list(accum_expr.keys()) != ["$sum"] or accum_expr["$sum"] != 1:
-                # Seul $sum: 1 (compter des documents) est implemente : rien
-                # d'autre n'est appele par le code teste a ce jour.
+            if list(accum_expr.keys()) != ["$sum"]:
+                # Seul $sum est implemente : compte ($sum: 1) ou somme d'une
+                # expression ($sum: {$ifNull: [...]}, presents_etat).
                 raise NotImplementedError(
                     "FakeCollection.aggregate ne sait pas accumuler %r"
                     % accum_expr)
@@ -209,8 +213,8 @@ class FakeCollection:
                 groupes[cle_groupe].update(
                     {cle: 0 for cle in accum_specs})
                 ordre.append(cle_groupe)
-            for cle in accum_specs:
-                groupes[cle_groupe][cle] += 1
+            for cle, accum in accum_specs.items():
+                groupes[cle_groupe][cle] += cls._eval_expr(doc, accum["$sum"]) or 0
         return [groupes[cle_groupe] for cle_groupe in ordre]
 
     def _matching(self, query):

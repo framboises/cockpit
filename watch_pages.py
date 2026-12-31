@@ -52,53 +52,35 @@ STATUT_CLOS = 10
 # Niveaux de consigne du mur, replies sur l'echelle 0-3 de la montre.
 NIVEAUX_CONSIGNE = {"vigilance": 1, "danger": 2, "critique": 3}
 
-# Une consigne plus longue deborde ce que couperConsigne (MeteoView.mc) peut
-# repartir sur ses DEUX LIGNES. Remesure DEUX FOIS en aout 2026, la seconde
-# fois pour corriger la premiere :
-#
-#   1) Toutes les sondes de mise en page de ce projet, cette valeur comprise,
-#      avaient ete calibrees sur un ecran fenix 8 AMOLED de 454x454 (System.
-#      getDeviceSettings() code en dur a la mauvaise taille) alors que l'app
-#      cible fenix8solar51mm, dont l'ecran mesure REELLEMENT 280x280 -- rayon
-#      140, pas 227. Premiere remesure : 68 (coincidence numerique avec
-#      l'ancienne valeur, mais methode entierement neuve).
-#   2) Une relecture a trouve le MEME defaut de raisonnement sur l'axe des
-#      LARGEURS que celui corrige en (1) sur l'axe des ordonnees : le calcul
-#      de corde disponible (largeurUtile) evaluait la largeur a l'ANCRE du
-#      bloc de texte (son sommet), jamais a son bord le plus eloigne du
-#      centre -- qui est celui qui contraint reellement sur un cadran rond,
-#      et qui peut etre la BASE du bloc quand celui-ci est sous le centre.
-#      `Pages.largeurUtile(dc, y, hauteur)` corrige ce calcul dans toute
-#      l'app. Deuxieme remesure, a la corde REELLE : CONSIGNE_MAX retombe de
-#      68 a 66.
-#
-# Chiffres de la mesure finale (cf. DessinTest.mc et le rapport de tache) :
-#   - hauteurs de police reelles (280x280) : hX=22, hS=34, hM=39
-#   - corde disponible aux deux ordonnees ou la consigne se dessine
-#     desormais (pire cas : vigilance ET pluie affichees), bord contraignant
-#     (la BASE de chaque ligne, pas son sommet) : 266,47 px (ligne 1,
-#     y=161, base=183) et 250,05 px (ligne 2, y=181, base=203)
-#   - a cette corde, FONT_SMALL (le choix d'origine) ne tenait que ~43
-#     caracteres au total sur ses deux lignes : les deux pires consignes
-#     REELLES (52 et 59 caracteres, ci-dessous) en ressortaient tronquees
-#     AVANT LEUR VERBE alors meme qu'elles ne debordaient pas de l'ecran --
-#     invisible a un test qui ne verifie que la geometrie. MeteoView.mc est
-#     donc passee en FONT_XTINY pour la consigne (l'emphase visuelle cede
-#     devant l'integrite du message de securite), qui tient ENTIER sur deux
-#     lignes jusqu'a 66 caracteres, tronque des 68
-# Les deux pires consignes REELLES passent toujours entieres, avec marge :
-# foudre + grele (52 caracteres) et WBGT danger (59 caracteres,
-# meteo_thermique.py) -- 7 caracteres d'ecart au-dessus de la plus longue
-# des deux. 66 reste exactement a la marge verifiee (n=66 confirme tenir
-# entier, n=68 tronque).
-CONSIGNE_MAX = 66
+# Borne de la consigne. MeteoView la repartit sur TROIS lignes en FONT_XTINY
+# (266, 250 et 225 px de corde au pire cas, vigilance et pluie affichees, soit
+# environ 7,8 px par caractere) : la premiere porte les chiffres, les deux
+# suivantes l'action. Au-dela de la corde, la vue coupe au mot.
+CONSIGNE_MAX = 90
 
-# Alertes perimees au-dela de cette duree : meme convention que
-# MONGO_MAX_AGE_SECONDS (traffic.py), qui protege le MUR en repliant sur un
-# appel Waze direct passe ce delai. La montre n'a pas ce repli -- passe ce
-# delai, elle rend `ac`/`z`/`vd` a None plutot qu'un compte fige qui
-# semblerait a jour.
+# L'action seule, sur ses deux lignes (250 + 225 px, soit 60 caracteres moins
+# ce que perd la coupe au mot). Mesure par testCouperConsigneLongue... .
+ACTION_MAX = 55
+
+# Releves Waze perimes au-dela de cette duree : meme convention que
+# MONGO_MAX_AGE_SECONDS (traffic.py). Passe ce delai, le MUR interroge Waze en
+# direct ; la montre fait pareil par RELEVE_DIRECT, sinon elle rend
+# `ac`/`z`/`vd` a None plutot qu'un compte fige qui semblerait a jour.
 ALERTES_MAX_AGE = 300
+
+# Repli du mur, pose par watch_api (ce module ne peut pas importer traffic) :
+# RELEVE_DIRECT("trafic" | "alertes") -> liste fraiche, ou None.
+RELEVE_DIRECT = None
+
+
+def _releve_direct(flux):
+    if RELEVE_DIRECT is None:
+        return None
+    try:
+        return RELEVE_DIRECT(flux)
+    except Exception as exc:
+        logger.warning("watch_pages : releve Waze direct %s impossible (%s)", flux, exc)
+        return None
 
 
 def _epoch(moment):
@@ -230,6 +212,24 @@ def build_trafic(db, now_utc=None):
 
     routes = trafic_etat.lire_routes(db)
     alertes = trafic_etat.lire_alertes(db)
+    t_routes = trafic_etat.fraicheur(db)
+    t_alertes = trafic_etat.fraicheur_alertes(db)
+
+    def _frais(moment):
+        age = _age_seconds(moment, now_utc)
+        return age is not None and age <= ALERTES_MAX_AGE
+
+    # Collecteur arrete : le mur continue avec un appel Waze direct, la montre
+    # aussi. Sans cela elle restait sur le dernier releve quand le mur avancait.
+    if not _frais(t_routes):
+        directes = _releve_direct("trafic")
+        if directes is not None:
+            routes, t_routes = directes, now_utc.replace(tzinfo=None)
+    if not _frais(t_alertes):
+        directes = _releve_direct("alertes")
+        if directes is not None:
+            alertes, t_alertes = directes, now_utc.replace(tzinfo=None)
+
     if not routes and not alertes:
         return None
 
@@ -239,10 +239,7 @@ def build_trafic(db, now_utc=None):
     axes = trafic_etat.axes_mur(routes)
     pire = max([axe["severity"] for axe in axes] or [0])
 
-    t_routes = trafic_etat.fraicheur(db)
-    t_alertes = trafic_etat.fraicheur_alertes(db)
-    age_alertes = _age_seconds(t_alertes, now_utc)
-    alertes_fraiches = age_alertes is not None and age_alertes <= ALERTES_MAX_AGE
+    alertes_fraiches = _frais(t_alertes)
 
     if alertes_fraiches:
         comptes = trafic_etat.compter_alertes(alertes)
@@ -250,7 +247,11 @@ def build_trafic(db, now_utc=None):
         jm = comptes.get("JAM", 0)
         hz = comptes.get("HAZARD", 0)
         z = comptes.get("total", 0)
+        # Des temps de parcours perimes ne permettent pas d'affirmer FLUIDE.
+        # Un accident en zone, lui, suffit a dire CRITIQUE.
         vd = trafic_etat.verdict_global(comptes, pire)
+        if not _frais(t_routes) and not ac:
+            vd = None
         trafic_etat.rattacher_alertes(axes, alertes)
     else:
         # Collecteur d'alertes arrete ou document perime : ne JAMAIS rendre
@@ -337,44 +338,88 @@ def build_trafic(db, now_utc=None):
     }
 
 
-def _texte_contrainte(contrainte):
-    """Une contrainte du mur, ramenee a une ligne de cadran.
+def _heure_courte(heure):
+    """"17:00" -> "17h" ; None si l'heure est absente ou illisible."""
+    try:
+        return "%02dh" % int(str(heure).split(":")[0])
+    except ValueError:
+        return None
+
+
+def _couper_au_mot(texte, maximum):
+    """Texte borne, coupe a la derniere espace : un demi-mot ne dit rien."""
+    if len(texte) <= maximum:
+        return texte
+    coupe = texte[:maximum + 1]
+    espace = coupe.rfind(" ")
+    return (coupe[:espace] if espace > 0 else texte[:maximum]).rstrip(" ,-—")
+
+
+def _assembler(tete, action):
+    """<< tete — action >>, l'action seule cedant a la borne CONSIGNE_MAX."""
+    if not action:
+        return tete
+    prefixe = tete + " — "
+    reste = CONSIGNE_MAX - len(prefixe)
+    if reste < 12:
+        return _couper_au_mot(action, CONSIGNE_MAX)
+    return prefixe + _couper_au_mot(action, min(reste, ACTION_MAX))
+
+
+def _texte_consigne(consigne, heure_actuelle=None):
+    """Consigne horaire du mur, precedee de SON heure.
+
+    La montre affichait << Rafales 62 km/h >> sous les rafales de l'heure en
+    cours sans dire que les 62 km/h etaient prevus plus tard : les deux
+    chiffres paraissaient se contredire.
+    """
+    texte = (consigne.get("texte") or "").strip()
+    if not texte:
+        return None
+    heure = _heure_courte(consigne.get("heure"))
+    if heure is None:
+        return _couper_au_mot(texte, CONSIGNE_MAX)
+    moment = "En cours" if heure == _heure_courte(heure_actuelle) else heure
+    tete, _, action = (moment + " : " + texte).partition(" — ")
+    return _assembler(tete, action)
+
+
+def _texte_contrainte(contrainte, heure_actuelle=None):
+    """Une contrainte du mur, ramenee a la consigne de la montre.
 
     Rend None quand il n'y a rien a dire : l'orage en simple << vigilance >>
-    porte une consigne VIDE cote mur (rien a preparer pour une instabilite
-    sans declencheur), et afficher un titre sans action ne dirait rien.
+    porte une consigne VIDE cote mur.
 
-    Les CHIFFRES d'abord, l'action ensuite -- et c'est l'action qui se
-    tronque si la corde manque, jamais les chiffres. Meme regle que la
-    ligne d'axe de TraficView : un nombre ampute se lit comme une valeur,
-    un texte coupe se voit. L'heure du pic est le coeur de l'information
-    (c'est une PREVISION), la valeur courante etant deja portee par `rf`.
+    `pic_heure` est la PREMIERE heure ou le seuil est franchi, pas celle du
+    maximum (titan_shared, _premiere_heure) : d'ou << Des 17h : vent max
+    45 km/h >>. Ecrire << 45 km/h a 17h >> etait faux une fois sur deux
+    (222 heures sur 439 mesurees sur l'ete et l'automne 2026).
+
+    Les CHIFFRES d'abord, l'action ensuite, et c'est l'action qui se coupe.
     """
     action = (contrainte.get("consigne") or "").strip()
     if not action:
         return None
 
     tete = (contrainte.get("libelle") or "").strip()
-    pic = contrainte.get("pic")
-    if pic is not None:
-        unite = (contrainte.get("unite") or "").strip()
+    unite = (contrainte.get("unite") or "").strip()
+    if contrainte.get("cle") == "sol":
+        # Pour le sol, `pic` est un CUMUL de pluie en mm alors que `unite` peut
+        # valoir SWI : les accoler donnait << Sol 0.3 SWI >>, un chiffre faux.
+        # Le couple coherent est valeur + unite.
+        if contrainte.get("valeur") is not None:
+            tete += " %g %s" % (contrainte["valeur"], unite)
+    elif contrainte.get("pic") is not None:
         # %g plutot que str() : 45.0 s'ecrit "45", 30.5 reste "30.5".
-        tete += " %g" % pic
+        tete += " max %g" % contrainte["pic"]
         if unite:
             tete += " " + unite
-    heure = contrainte.get("pic_heure")
+    heure = _heure_courte(contrainte.get("pic_heure"))
     if heure:
-        tete += " " + str(heure)
-    if not tete:
-        return action
-
-    prefixe = tete + " — "
-    reste = CONSIGNE_MAX - len(prefixe)
-    if reste < 12:
-        # Corde trop courte pour dire quoi faire : l'action seule vaut mieux
-        # qu'un chiffre suivi de trois mots inintelligibles.
-        return action
-    return prefixe + action[:reste]
+        debut = ("En cours" if heure == _heure_courte(heure_actuelle)
+                 else "Des " + heure)
+        tete = debut + " : " + (tete[:1].lower() + tete[1:])
+    return _assembler(tete, action)
 
 
 def build_meteo(db, now):
@@ -418,12 +463,12 @@ def build_meteo(db, now):
         rang = NIVEAUX_CONSIGNE.get(entree.get("niveau"), 0)
         if rang > niveau:
             niveau = rang
-            consigne = entree.get("texte")
+            consigne = _texte_consigne(entree, actuel.get("heure"))
 
     for contrainte in etat.get("contraintes") or []:
         rang = NIVEAUX_CONSIGNE.get(contrainte.get("niveau"), 0)
         if rang > niveau:
-            texte = _texte_contrainte(contrainte)
+            texte = _texte_contrainte(contrainte, actuel.get("heure"))
             if texte:
                 niveau = rang
                 consigne = texte
@@ -473,7 +518,7 @@ def build_meteo(db, now):
         # transmet l'intensite mesuree au radar (pl vaut alors 0).
         "pm": _as_float(pluie.get("pic_mmh") if pluie.get("pic_mmh") is not None
                         else pluie.get("intensite_mmh")) if attendue else None,
-        "cn": consigne[:CONSIGNE_MAX] if consigne else None,
+        "cn": consigne,
         "cl": niveau,
         "vg": vg,
     }

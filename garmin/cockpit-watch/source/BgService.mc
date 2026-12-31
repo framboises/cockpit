@@ -15,7 +15,7 @@ class CockpitService extends System.ServiceDelegate {
     function onFetched(ok, st) {
         if (ok && st != null) {
             Cache.save(st);
-            Alerting.check(st);
+            Alerting.check(st, true);
         }
         Background.exit(null);
     }

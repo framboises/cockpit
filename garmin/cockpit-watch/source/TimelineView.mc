@@ -31,6 +31,11 @@ class TimelineView extends WatchUi.View {
     hidden var mSousPage = 0;
     hidden var mListe = null;      // null = pas encore recue
     hidden var mErreur = false;
+    hidden var mRecueA = 0;
+
+    // Une application laissee ouverte gardait la liste de son premier
+    // affichage : les vignettes passees n'en sortaient jamais.
+    hidden const RAFRAICHIR_S = 600;
 
     function initialize() {
         View.initialize();
@@ -42,7 +47,8 @@ class TimelineView extends WatchUi.View {
         // La liste survit a la sortie de page : elle change lentement (des
         // horaires poses a l'avance) et le serveur la cache deja 60 s. La
         // redemander a chaque passage serait du trafic BLE pur perte.
-        if (mListe == null) {
+        if (mListe == null
+            || Time.now().value() - mRecueA > RAFRAICHIR_S) {
             Api.fetchTimeline(method(:onRecue));
         }
     }
@@ -50,6 +56,7 @@ class TimelineView extends WatchUi.View {
     function onRecue(ok, liste) as Void {
         if (ok && liste != null) {
             mListe = liste;
+            mRecueA = Time.now().value();
             mErreur = false;
         } else if (mListe == null) {
             mErreur = true;
@@ -281,6 +288,7 @@ class TimelineView extends WatchUi.View {
     }
 
     hidden function dessinerPied(dc) {
+        if (Pages.dessinerPiedHorsLigne(dc)) { return; }
         var w = dc.getWidth();
         var hX = dc.getFontHeight(Graphics.FONT_XTINY);
         var y = dc.getHeight() - hX - 17;

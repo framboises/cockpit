@@ -1,6 +1,5 @@
 using Toybox.WatchUi;
 using Toybox.Graphics;
-using Toybox.Time;
 
 // Main courante : fiches PC Organisation en instance, par categorie, lues
 // depuis Pages.bloc(Cache.loadPages(), "mc"). Aucun appel reseau propre a
@@ -64,6 +63,7 @@ class MainCouranteView extends WatchUi.View {
             dc.setColor(Graphics.COLOR_DK_GRAY, Graphics.COLOR_TRANSPARENT);
             dc.drawText(w / 2, dc.getHeight() / 2 - hS / 2, Graphics.FONT_SMALL,
                         "hors evenement", Graphics.TEXT_JUSTIFY_CENTER);
+            Pages.dessinerPiedHorsLigne(dc);
             return;
         }
 
@@ -109,19 +109,6 @@ class MainCouranteView extends WatchUi.View {
         dc.drawText(w / 2, y, Graphics.FONT_SMALL, texteAutres,
                     Graphics.TEXT_JUSTIFY_CENTER);
 
-        // Pied de page : age du bloc, ou son absence nommee explicitement --
-        // jamais un silence qui laisserait croire que tout va bien.
-        var yFoot = dc.getHeight() - hX - 17;
-        if (mc == null) {
-            dc.setColor(Graphics.COLOR_RED, Graphics.COLOR_TRANSPARENT);
-            dc.drawText(w / 2, yFoot, Graphics.FONT_XTINY, "indisponible",
-                        Graphics.TEXT_JUSTIFY_CENTER);
-        } else {
-            var now = Time.now().value();
-            var age = (mc["t"] != null) ? (now - mc["t"]) : null;
-            dc.setColor(Graphics.COLOR_DK_GRAY, Graphics.COLOR_TRANSPARENT);
-            dc.drawText(w / 2, yFoot, Graphics.FONT_XTINY,
-                        "maj " + Fmt.age(age), Graphics.TEXT_JUSTIFY_CENTER);
-        }
+        Pages.dessinerPied(dc, mc, null);
     }
 }

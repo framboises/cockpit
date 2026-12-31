@@ -1,5 +1,6 @@
 using Toybox.Math;
 using Toybox.Graphics;
+using Toybox.Time;
 
 // Ce module n'existe que pour l'app : AUCUNE annotation (:glance) ni
 // (:background) ici. C'est ce qui garantit que les quatre blocs (mc/tr/me/st)
@@ -105,6 +106,55 @@ module Pages {
             return "hors ligne " + Fmt.age(ageReponse);
         }
         return "maj " + Fmt.age(ageDonnee);
+    }
+
+    // La montre n'a-t-elle plus de reponse du serveur ?
+    function horsLigne(st, nowSec) {
+        var age = State.responseAgeSec(st, nowSec);
+        return age != null && age > SEUIL_HORS_LIGNE_S;
+    }
+
+    // Pied commun a toutes les pages : la cause en rouge si la montre est
+    // hors ligne, "indisponible" si le serveur n'a pas pu fournir CE bloc,
+    // l'age de la donnee sinon. `suffixe` (position dans un livret) ou null.
+    function dessinerPied(dc, donnees, suffixe) {
+        var st = Cache.load();
+        var now = Time.now().value();
+        var texte;
+        var couleur = Graphics.COLOR_RED;
+        if (donnees == null && !horsLigne(st, now)) {
+            texte = "indisponible";
+        } else {
+            var age = (donnees != null && donnees["t"] != null)
+                      ? (now - donnees["t"]) : null;
+            texte = libelleFraicheur(st, age, now);
+            if (!horsLigne(st, now)) { couleur = Graphics.COLOR_DK_GRAY; }
+        }
+        if (suffixe != null) { texte += "  " + suffixe; }
+        ecrirePied(dc, texte, couleur);
+    }
+
+    // Pour les ecrans sans pied (alertes, "hors evenement") : rien quand tout
+    // va bien, la cause sinon. Rend true si elle a ete dessinee.
+    function dessinerPiedHorsLigne(dc) {
+        var st = Cache.load();
+        var now = Time.now().value();
+        if (!horsLigne(st, now)) { return false; }
+        ecrirePied(dc, libelleFraicheur(st, null, now), Graphics.COLOR_RED);
+        return true;
+    }
+
+    function ecrirePied(dc, texte, couleur) {
+        var h = dc.getFontHeight(Graphics.FONT_XTINY);
+        var y = dc.getHeight() - h - 17;
+        var dispo = largeurUtile(dc, y, h);
+        while (texte.length() > 1
+               && dc.getTextWidthInPixels(texte, Graphics.FONT_XTINY) > dispo) {
+            texte = texte.substring(0, texte.length() - 1);
+        }
+        dc.setColor(couleur, Graphics.COLOR_TRANSPARENT);
+        dc.drawText(dc.getWidth() / 2, y, Graphics.FONT_XTINY, texte,
+                    Graphics.TEXT_JUSTIFY_CENTER);
     }
 
     // --- Indicateur de pagination ---------------------------------------

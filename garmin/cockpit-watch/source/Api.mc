@@ -30,6 +30,7 @@ module Api {
     // sur le lien BLE a la fois, c'est tout son objet.
     var mEditionsCallback = null;
     var mTimelineCallback = null;
+    var mMeteoCallback = null;
 
     // Code de la derniere reponse /state, conserve en Storage pour survivre
     // au redemarrage de l'app ET etre visible depuis le service de fond.
@@ -82,10 +83,14 @@ module Api {
         // qui n'existe pas.
         if (code == ERR_SANS_JETON) { return "jeton absent"; }
         if (code == 401) { return "jeton refuse"; }
-        if (code == 429) { return "trop de requetes"; }
-        if (code >= 500) { return "serveur en panne"; }
+        if (code == 429) { return "quota"; }
+        if (code >= 500) { return "serveur HS"; }
         if (code > 0) { return "erreur " + code.toString(); }
-        return "telephone injoignable";
+        // Mots COURTS : suivis de l'age, ils doivent tenir dans les 133 px du
+        // pied de page. -1 a -5 : passerelle Bluetooth (hote, delai, file) ;
+        // -104 : telephone non connecte.
+        if (code >= -5 || code == -104) { return "tel. absent"; }
+        return "hors ligne";
     }
 
     function toCacheDict(data, nowSec) {
@@ -93,7 +98,9 @@ module Api {
         var brut = (data != null) ? data["al"] : null;
         if (brut != null) {
             for (var i = 0; i < brut.size(); i += 1) {
-                al.add([brut[i]["l"], brut[i]["m"]]);
+                // Le troisieme element, l'identifiant, est ce qui permet de
+                // signaler chaque alerte une fois et une seule (Alerting).
+                al.add([brut[i]["l"], brut[i]["m"], brut[i]["i"]]);
             }
         }
         return {
@@ -319,6 +326,62 @@ module Api {
             },
             new Lang.Method(Api, :onReceiveTimeline)
         );
+    }
+
+    // Previsions meteo : {"rx", "h", "j"} (watch_meteo.py). Les lignes sont
+    // deja des tableaux compacts.
+    function toPrevisions(data, nowSec) {
+        return {"rx" => nowSec,
+                "h" => (data != null) ? data["h"] : null,
+                "j" => (data != null) ? data["j"] : null};
+    }
+
+    function fetchMeteo(callback) {
+        var maintenant = Time.now().value();
+        var mock = Application.Properties.getValue("mockData");
+        if (mock != null && mock) {
+            callback.invoke(true, toPrevisions(Mock.meteo(maintenant), maintenant));
+            return;
+        }
+
+        var host = Application.Properties.getValue("host");
+        var token = Jeton.valeur();
+        if (host == null || host.length() == 0
+            || token == null || token.length() == 0
+            || (mInFlightSince != null
+                && (maintenant - mInFlightSince) < IN_FLIGHT_TIMEOUT_S)) {
+            callback.invoke(false, null);
+            return;
+        }
+        mInFlightSince = maintenant;
+        mMeteoCallback = callback;
+
+        Communications.makeWebRequest(
+            "https://" + host + "/api/v1/watch/meteo",
+            {},
+            {
+                :method => Communications.HTTP_REQUEST_METHOD_GET,
+                :headers => {
+                    "Authorization" => "Bearer " + token
+                },
+                :responseType => Communications.HTTP_RESPONSE_CONTENT_TYPE_JSON
+            },
+            new Lang.Method(Api, :onReceiveMeteo)
+        );
+    }
+
+    function onReceiveMeteo(responseCode as Lang.Number,
+                        data as Lang.Dictionary or Lang.String
+                            or PersistedContent.Iterator or Null) as Void {
+        mInFlightSince = null;
+        if (mMeteoCallback == null) {
+            return;
+        }
+        if (responseCode != 200 || data == null) {
+            mMeteoCallback.invoke(false, null);
+            return;
+        }
+        mMeteoCallback.invoke(true, toPrevisions(data, Time.now().value()));
     }
 
     function onReceiveTimeline(responseCode as Lang.Number,

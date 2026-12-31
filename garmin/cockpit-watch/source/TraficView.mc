@@ -1,6 +1,5 @@
 using Toybox.WatchUi;
 using Toybox.Graphics;
-using Toybox.Time;
 
 // Trafic : un petit livret a l'interieur de la page, feuillete avec START.
 //
@@ -287,7 +286,10 @@ class TraficView extends WatchUi.View {
         } else {
             var pire = axePireSeverite(liste);
             if (pire[3] == null || pire[3] <= 0) {
-                texte = liste.size().toString() + " axes, tous fluides";
+                // Verdict impossible = releves perimes ou alertes inconnues :
+                // affirmer << tous fluides >> serait un calme invente.
+                texte = (vd == null) ? "releves trop anciens"
+                        : liste.size().toString() + " axes, tous fluides";
             } else {
                 texte = pire[0] + " " + Fmt.DASH + " " + statutSeverite(pire[3]);
                 couleur = couleurSeverite(pire[3]);
@@ -451,23 +453,8 @@ class TraficView extends WatchUi.View {
     // Le compteur de sous-pages est ce qui dit qu'il Y A quelque chose
     // apres -- sans lui, rien n'indique que START feuillette.
     hidden function dessinerPied(dc, tr) {
-        var w = dc.getWidth();
-        var hX = dc.getFontHeight(Graphics.FONT_XTINY);
-        var yFoot = dc.getHeight() - hX - 17;
-        var now = Time.now().value();
-        var age = (tr != null && tr["t"] != null) ? (now - tr["t"]) : null;
-        // Distingue un collecteur en retard d'une montre hors de portee :
-        // les deux affichaient le meme age (cf. Pages.libelleFraicheur).
-        var texte = Pages.libelleFraicheur(Cache.load(), age, now);
         var total = nbSousPages();
-        if (total > 1) {
-            texte += "  " + (sousPage() + 1).toString() + "/"
-                     + total.toString();
-        }
-        dc.setColor(Graphics.COLOR_DK_GRAY, Graphics.COLOR_TRANSPARENT);
-        dc.drawText(w / 2, yFoot, Graphics.FONT_XTINY,
-                    ajusterTexte(dc, texte, Graphics.FONT_XTINY,
-                                 Pages.largeurUtile(dc, yFoot, hX)),
-                    Graphics.TEXT_JUSTIFY_CENTER);
+        Pages.dessinerPied(dc, tr, (total > 1)
+            ? (sousPage() + 1).toString() + "/" + total.toString() : null);
     }
 }

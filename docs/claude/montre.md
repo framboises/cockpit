@@ -410,3 +410,42 @@ minutes perdues à chaque fois, toujours sur `monkeydo` (le simulateur met une
 Lancer `monkeyc` et `monkeydo` **au premier plan** et attendre le résultat
 dans la même invocation. Seul `connectiq` — le service graphique — se lance
 en arrière-plan, parce qu'il doit rester vivant.
+
+### Alertes : un signal par alerte, deux chemins
+
+- Chaque alerte du payload porte `i` (empreinte de son `_id`). `Alerting.mc`
+  garde les 20 derniers identifiants signalés. L'ancienne règle « le niveau
+  maximal monte » rendait muet un second SOS pendant le premier.
+- Application ouverte : `Attention`. Application fermée :
+  `Notifications.showNotification`. `Attention` n'existe pas en fond.
+- Un état n'est mémorisé que si le signal est parti.
+- Essai : `POST /admin/test`, champ `test` de `watch_config`, 12 minutes,
+  jamais écrit dans `cockpit_active_alerts`.
+
+### Livret météo (`watch_meteo.py`, `GET /meteo`)
+
+`h` = `[epoch, temp, pluie, vent, rafale, niveau rafale, niveau pluie]` (frise
+du mur) ; `j` = `[epoch midi, min, max, pluie, rafale, niveau, ciel, tendance]`
+à partir de demain. Une moitié en panne vaut `None`. La ligne grise de la page
+est l'heure EN COURS ; la consigne colorée porte sur une heure À VENIR et la
+nomme (`18h : Rafales 62 km/h`). Ne jamais retirer cette heure : sans elle les
+deux chiffres semblent se contredire. `pic_heure` est la PREMIÈRE heure au-dessus
+du seuil, pas celle du maximum : écrire « Des 17h : ... max », jamais « à 17h ».
+
+### Aperçu et contrôle de `/watch-admin`
+
+`static/js/watch_simulation.js` est un PORTAGE des vues Monkey C : toute vue
+modifiée sur la montre se modifie aussi là. `/admin/apercu` appelle les mêmes
+fonctions que `/state`, `/timeline` et `/meteo`. Le tableau lit la colonne des
+murs sur LEURS API (`/api/live-controle/dashboard`, `/alerts`,
+`/trafic/all_routes`, `/api/meteo/mur`, `/api/pcorg/stats`) : ne jamais la
+servir depuis `watch_*`, le serveur se comparerait à lui-même. Un écart est
+affirmé après deux lectures de suite.
+
+Écart légitime connu : après une remise à zéro du compteur dans la journée, la
+montre exclut du pic les relevés d'avant, le mur non.
+
+### Guidage : expiration et accusé
+
+Un point expire après 12 h. `served_at` dit que la montre l'a reçu, pas que le
+porteur l'a lu.

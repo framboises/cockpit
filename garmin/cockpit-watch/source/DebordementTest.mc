@@ -580,7 +580,7 @@ function testDebordementMeteoPireCasNeDeborgePas(logger) {
                      "me" => {"t" => Time.now().value() - 300, "tc" => 31.6,
                               "v" => 25.0, "rf" => 72.0, "pl" => 15,
                               "pm" => 8.0,
-                              "cn" => "Palpation renforcee sur tous les postes nord et sud avant le d",
+                              "cn" => "En cours : WBGT 30.5 C — Travail lourd a suspendre, rotations courtes et eau a disposition",
                               "cl" => 2, "vg" => 2}});
     var dc = dcEnregistrement();
     vue.onUpdate(dc);
@@ -1386,5 +1386,47 @@ function testAxeNeTronqueJamaisLesChiffresSurDeuxLignes(logger) {
     Test.assert(tlContient(dc, "+1m 30s"));
     Test.assert(tlContient(dc, "ENT"));
     Test.assert(tlContient(dc, "ACC"));
+    return true;
+}
+
+(:test)
+function testDebordementLivretMeteo(logger) {
+    // Les cinq ecrans du livret, y compris temperatures negatives, rafale a
+    // trois chiffres et ciel long. Un ecran vide serait aussi un defaut.
+    Application.Storage.deleteValue(Cache.KEY_PAGES);
+    var now = Time.now().value();
+    Cache.saveMeteo(Api.toPrevisions(Mock.meteo(now), now));
+    var vue = new MeteoView();
+    for (var p = 0; p < 5; p += 1) {
+        Test.assertEqual(vue.sousPage(), p);
+        var dc = dcEnregistrement();
+        vue.onUpdate(dc);
+        verifierNeDebordePas(logger, dc, piedStandard(dc));
+        Test.assert(dc.rects().size() > 8);
+        vue.sousPageSuivante();
+    }
+    Application.Storage.deleteValue(Cache.KEY_METEO);
+    return true;
+}
+
+(:test)
+function testLaCauseHorsLigneTientAuPied(logger) {
+    // Chaque libelle d'erreur doit tenir ENTIER dans le pied le plus etroit.
+    var dc = dcEnregistrement();
+    var h = dc.getFontHeight(Graphics.FONT_XTINY);
+    var dispo = Pages.largeurUtile(dc, dc.getHeight() - h - 17, h);
+    var codes = [401, 429, 503, 404, -104, -300];
+    for (var i = 0; i < codes.size(); i += 1) {
+        var t = Api.motErreur(codes[i]) + " 23 h";
+        var l = dc.getTextWidthInPixels(t, Graphics.FONT_XTINY);
+        logger.debug(t + " : " + l.toString() + " / " + dispo.toString());
+        Test.assert(l <= dispo);
+    }
+    // Les deux erreurs de jeton portent son empreinte, pas un age : une
+    // empreinte coupee ferait conclure a un mauvais jeton.
+    var j = Api.motErreur(401) + " " + Jeton.empreinte();
+    logger.debug(j + " : "
+                 + dc.getTextWidthInPixels(j, Graphics.FONT_XTINY).toString());
+    Test.assert(dc.getTextWidthInPixels(j, Graphics.FONT_XTINY) <= dispo);
     return true;
 }

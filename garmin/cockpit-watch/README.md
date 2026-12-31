@@ -33,7 +33,7 @@ Trois points d'entrée (`CockpitApp.mc`) partagent un cache commun :
 | `State.mc` | accès typés au cache : niveaux (`wbgtLevel`, `alertMax`, `worstLevel`), âges (`dataAgeSec` = âge de la donnée, `responseAgeSec` = âge de la réponse HTTP, `worstAgeSec` = le pire des deux) |
 | `Fmt.mc` | formatage : groupement des milliers, âges lisibles, WBGT à une décimale, jour et heure d'un epoch (rendus en heure locale de la montre) |
 | `Api.mc` | requêtes réseau vers `/api/v1/watch/state` et `/api/v1/watch/editions`, conversion des payloads, garde anti-doublon bornée à 30 s |
-| `Alerting.mc` | transition de niveau + vibration, jamais en boucle |
+| `Alerting.mc` | une alerte = un signal : vibration application ouverte, notification système application fermée |
 | `Mock.mc` | cinq scénarios simulés pour travailler sans backend, plus une liste d'éditions |
 | `Pages.mc` | accesseurs de lecture des blocs de pages (`mc`/`tr`/`me`/`st`/`gd`) dans le cache Storage dédié, plus `verdictMot`, `vigilanceMot` et `largeurUtile` (corde du cadran rond) |
 | `CockpitView.mc` / `CockpitDelegate.mc` | console (device app) : tableau de bord (page 0), liste des alertes (page 1), et aiguillage inline (`pageView`) vers les quatre vues de pages annexes (2 à 5) |
@@ -42,7 +42,7 @@ Trois points d'entrée (`CockpitApp.mc`) partagent un cache commun :
 | `GuidageView.mc` | page « Guidage » : flèche vers le point reçu, distance, START enregistre un waypoint natif. **Seul endroit de l'app qui allume un capteur continu** |
 | `Geo.mc` | distance haversine, cap initial, angle relatif — fonctions pures, testées en valeur |
 | `TraficView.mc` | page « Trafic » : livret feuilleté à START — bilan (verdict global, accidents/bouchons/dangers, axe le plus dégradé) puis tous les axes du mur, quatre par écran |
-| `MeteoView.mc` | page « Météo » : température, vent, rafale, pluie à venir, consigne la plus grave du mur |
+| `MeteoView.mc` | page « Météo », livret START : maintenant, par heure (12 h), par jour (8 jours, `/meteo`) |
 | `FrequentationView.mc` | page « Fréquentation » : pic de présents du jour et son heure, comparé au N-1 au même décalage à la course |
 | `EditionsView.mc` | consultation des pics par édition, atteinte par le menu de saut (MENU) |
 | `SautMenu.mc` | menu de saut : les huit pages du cycle plus « Pics par édition » |
@@ -87,7 +87,7 @@ Huit pages en cycle, dans l'ordre d'urgence opérationnelle :
 | 1 | Alertes | liste complète des alertes actives |
 | 2 | Main courante | compteurs PC org en cours/terminées par catégorie |
 | 3 | Trafic | **livret** : bilan, puis tous les axes du mur quatre par écran (START feuillette) |
-| 4 | Météo | température, vent, rafale, pluie à venir, consigne la plus grave |
+| 4 | Météo | maintenant et consigne ; START : heures à venir, puis jours à venir |
 | 5 | Fréquentation | pic de présents du jour, son heure, comparaison N-1 |
 | 6 | Guidage | flèche et distance vers un point envoyé depuis le cockpit |
 | 7 | Timeline | ce qui tombe dans les 12 h à venir, en délais (« dans 42 min ») |
@@ -824,8 +824,8 @@ qui est la protection qui compte : un binaire perdu se neutralise côté serveur
 | `token` | vide | jeton Bearer, émis depuis `/watch-admin` |
 | `pollPeak` | 60 s | période quand ça chauffe |
 | `pollNormal` | 180 s | période au repos |
-| `staleAfter` | 90 s | au-delà, la donnée s'affiche en rouge |
-| `alertVibrate` | vrai | couper la vibration |
+| `peremption` | 660 s | au-delà, la donnée est affichée comme périmée (glance grisée, pied rouge). Remplace `staleAfter`, dont la valeur 90 s aurait survécu au rechargement |
+| `alertVibrate` | vrai | couper vibrations et notifications |
 | `mockData` | faux | travailler sans réseau |
 | `mockScenario` | 0 | scénario simulé (0 nominal, 1 WBGT, 2 alerte critique, 3 donnée périmée, **4 hors événement**) |
 
@@ -953,7 +953,7 @@ d'afficher quelque chose, sans jamais signaler qu'elle a perdu le fil.
   TLS RSA CA G1 / DigiCert Global Root G2). Passé cette date, `makeWebRequest`
   refuse la requête et **la montre affiche une donnée qui vieillit sans
   message explicite** — elle repasse simplement en rouge au bout de
-  `staleAfter`.
+  `peremption`.
 - **Jeton révoqué** depuis `/watch-admin`, ou jeton émis dans le mauvais
   environnement : un jeton créé en dev (`titan_dev`) ne vaut rien en prod
   (`titan`). Même symptôme que le certificat : la donnée affichée vieillit,
@@ -999,26 +999,15 @@ pas un choix), entretient le cache et alerte entre deux consultations.
 n'a pas encore eu lieu : elle demande un accès USB à la montre, qui n'a pas
 été disponible pendant ce projet. Trois questions restent ouvertes.
 
-### 1. `Attention.vibrate` fonctionne-t-il depuis le `ServiceDelegate` ?
+### 1. La notification application fermée arrive-t-elle au poignet ?
 
-Le SDK ne le documente ni ne l'interdit — zéro occurrence du mot
-« background » dans `Attention.html`. `BgService.onFetched` appelle
-aujourd'hui `Alerting.check(st)` directement.
-
-Protocole (voir `task-11-brief.md`, étape 4) : fermer l'app, laisser la
-montre au repos, faire monter artificiellement un niveau depuis
-`/watch-admin`, attendre le prochain cycle de fond (<= 5 min).
-
-- Si la montre vibre : rien à faire.
-- Si elle reste muette : appliquer le repli. Dans `BgService.onFetched`,
-  remplacer `Alerting.check(st)` par `Background.exit(st)` et déplacer
-  l'appel à `Alerting.check` dans `CockpitApp.onBackgroundData(data)`.
-  L'alerte se déclenche alors à la prochaine ouverture de l'app ou de la
-  glance, plutôt qu'en tâche de fond. L'appel à `Attention` est confiné à
-  la seule fonction `Alerting.buzz()`, ce qui fait tenir ce repli en une
-  ligne.
-
-**Résultat constaté :** _(à compléter après la tâche 11)_
+`Attention` n'est pas disponible dans un service de fond : la montre n'a
+jamais vibré application fermée, et l'alerte était pourtant notée comme
+signalée. Le fond passe désormais par `Notifications.showNotification`
+(permission `Notifications`). **À vérifier sur la montre** : quitter Cockpit,
+envoyer « Alerte d'essai » depuis `/watch-admin`, attendre cinq minutes. Si
+rien n'arrive : réglages de notifications de la montre, puis mode Ne pas
+déranger.
 
 ### 2. Consommation réelle sur 24 h
 

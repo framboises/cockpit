@@ -174,6 +174,11 @@ from conftest import FakeDb  # noqa: E402
 NOW = datetime(2026, 8, 14, 12, 0)
 
 
+def _consigne_max():
+    import watch_pages
+    return watch_pages.CONSIGNE_MAX
+
+
 def _max_axes():
     """Plafond d'axes de la page trafic, lu a la source.
 
@@ -506,7 +511,10 @@ class TestPresentsEtMotif:
                                      now_utc=NOW.replace(tzinfo=timezone.utc))
         assert st["mr"] == "sans_releve"
 
-    def test_repli_sur_entrees_moins_sorties(self):
+    def test_sans_current_les_presents_sont_inconnus(self):
+        # Le calcul est celui du cockpit (presents_etat), qui part de `current`.
+        # Un repli entrees - sorties, propre a la montre, compterait autrement
+        # que les murs : mieux vaut un tiret.
         db = FakeDb(
             data_access=[
                 {"_id": "___GLOBAL___", "compteur_principal_id": "628",
@@ -515,7 +523,7 @@ class TestPresentsEtMotif:
             ],
         )
         st = watch_state.build_state(db, NOW, now_utc=NOW)
-        assert st["p"] == 47213
+        assert st["p"] is None
 
     def test_mode_live_sans_motif(self):
         # `mr` ne vaut jamais autre chose que None en direct : ce n'est pas
@@ -780,7 +788,7 @@ class TestBuildStatePics:
             }],
             cockpit_active_alerts=[
                 {"definition_slug": "s%d" % i, "event": "24H MOTOS",
-                 "year": "2026", "title": "t", "expiresAt": NOW + timedelta(hours=1)}
+                 "dedup_key": "cle-%d" % i, "year": "2026", "title": "t", "expiresAt": NOW + timedelta(hours=1)}
                 for i in range(5)
             ],
             evenement=[{"nom": "24H MOTOS", "short": "24HM"}],
@@ -804,7 +812,7 @@ class TestBuildStatePics:
                        ["i", "o", "-", "p"][i % 4], 1799, 3, 5, 1799]
                       for i in range(_max_axes())]},
             me={"t": 1, "tc": 31.2, "v": 22, "rf": 38, "pl": 45, "pm": 8.4,
-                "cn": "Suspendre toute activite exterieure non protegee",
+                "cn": "C" * _consigne_max(),
                 "cl": 3, "vg": 2},
             st={"t": 1, "pj": 142622, "ph": "16h15", "n1": 138600},
         )
@@ -822,7 +830,9 @@ class TestBuildStatePics:
         # (watch_timeline.ACTIVITE_MAX / LIEU_MAX). La liste complete, elle,
         # ne voyage jamais dans ce payload -- elle vit sur /timeline.
         st["nx"] = [1786871218, "O" * 30, "L" * 24, 12]
-        brut = json.dumps(st, ensure_ascii=False).encode("utf-8")
+        # Separateurs compacts : ce que Flask envoie reellement hors debug.
+        brut = json.dumps(st, ensure_ascii=False,
+                          separators=(",", ":")).encode("utf-8")
         assert len(brut) < 2048
 
 
@@ -914,3 +924,41 @@ class TestFuseauxHoraires:
         # datetime conscient sait convertir son propre epoch sans repasser
         # par le `.replace(tzinfo=utc)` du code teste.
         assert abs(st["t"] - instant.timestamp()) < 2
+
+
+class TestIdentifiantsAlerte:
+    """La montre signale des ALERTES, pas un niveau maximal : un second SOS
+    pendant le premier restait muet."""
+
+    CONFIG = [{"slug": "field_sos", "level": 3, "label": "SOS tablette"}]
+
+    def _sos(self, cle, minute):
+        return {"_id": cle, "definition_slug": "field_sos", "title": "SOS",
+                "triggeredAt": datetime(2026, 8, 14, 10, minute)}
+
+    def test_deux_sos_portent_deux_identifiants_stables(self):
+        a, b = self._sos("a", 0), self._sos("b", 5)
+        un = watch_state.select_alerts([a, b], self.CONFIG)
+        deux = watch_state.select_alerts([b, a], self.CONFIG)
+        assert len({x["i"] for x in un}) == 2
+        assert un == deux
+
+    def test_au_dela_du_plafond_la_plus_recente_reste(self):
+        docs = [self._sos(str(i), i) for i in range(7)]
+        gardes = {x["i"] for x in watch_state.select_alerts(docs, self.CONFIG)}
+        assert len(gardes) == watch_state.MAX_ALERTS
+        assert watch_state._identifiant_alerte(docs[-1]) in gardes
+        assert watch_state._identifiant_alerte(docs[0]) not in gardes
+
+
+class TestAlerteEssai:
+    def _etat(self, until):
+        db = FakeDb(watch_config=[{"_id": "watch", "test": {"id": "abc123", "level": 2, "until": until}}])
+        return watch_state.build_state(db, NOW, now_utc=NOW.replace(tzinfo=timezone.utc))["al"]
+
+    def test_essai_en_cours_part_a_la_montre(self):
+        assert self._etat(NOW.replace(tzinfo=None) + timedelta(minutes=5)) == [
+            {"l": 2, "m": "Test depuis Cockpit", "i": "abc123"}]
+
+    def test_essai_expire_disparait(self):
+        assert self._etat(NOW.replace(tzinfo=None) - timedelta(minutes=1)) == []

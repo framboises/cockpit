@@ -702,75 +702,55 @@ function testDessinMeteoBlocAbsentNeLevePas(logger) {
     return true;
 }
 
-// Reprise mise en page (ecran REEL 280x280, fenix8solar51mm -- PAS 454, cf.
-// rapport de tache) : CONSIGNE_MAX (watch_pages.py) passe de 68 a 66. Deux
-// mesures successives, toutes deux invalidees par une relecture qui a
-// trouve le MEME defaut de raisonnement sur l'axe des largeurs que celui
-// qui a motive toute cette tache sur l'axe des ordonnees :
-//
-//   1) Premiere mesure (sonde) : dispo1=276,83 px, dispo2=267,72 px, en
-//      passant `largeurUtile(dc, y)` -- la corde a l'ANCRE (le sommet du
-//      bloc de texte), pas a son bord le plus eloigne du centre.
-//   2) Relecture : sur un cadran rond, la corde RETRECIT en s'eloignant du
-//      centre, donc c'est le bord du bloc [y, y+hauteur] le plus eloigne
-//      qui contraint -- pas forcement l'ancre. `Pages.largeurUtile(dc, y,
-//      hauteur)` corrige ce calcul dans toute l'app (cf. Pages.mc). A la
-//      corde REELLE (dispo1=266,47 px a y=161/base=183, dispo2=250,05 px a
-//      y=181/base=203, toutes deux plus etroites qu'annonce), la capacite
-//      de couperConsigne en FONT_XTINY tombe de 68 a 66 caracteres --
-//      verifie a la sonde (retiree apres usage) : n=66 tient ENTIER,
-//      n=68 tronque desormais.
-//
-// Les DEUX consignes reelles les plus longues (foudre+grele 52 caracteres,
-// WBGT danger 59 caracteres) tiennent toujours ENTIERES a 66, avec 7
-// caracteres de marge au-dessus de la plus longue des deux (WBGT).
-//
-// Ce test rejoue les DEUX pires consignes REELLES du systeme (meteo_etat.py,
-// foudre+grele 52 caracteres et WBGT danger 59 caracteres) contre le
-// dispo1/dispo2 CORRIGES et verifie qu'aucune des deux lignes n'est
-// tronquee -- CONSIGNE_MAX ne sert a rien si couperConsigne tronque quand
-// meme la seconde ligne derriere lui.
+// Trois lignes de consigne, cordes du pire cas (vigilance affichee, consigne
+// a partir de y=161) : 266, 250 et 225 px. CONSIGNE_MAX (watch_pages.py) vaut
+// 90 : ces tests verifient que les consignes reelles y tiennent ENTIERES.
+function recoller(lignes) {
+    var out = "";
+    for (var i = 0; i < lignes.size(); i += 1) {
+        out += (i > 0 ? " " : "") + lignes[i];
+    }
+    return out;
+}
+
 (:test)
-function testCouperConsigneNeTronquePasLesDeuxConsignesReelles(logger) {
-    var dc = dcDeTest();
-    var vue = new MeteoView();
-    // Mesures via Pages.largeurUtile (bord contraignant, pas l'ancre),
-    // pire cas (vigilance affichee, consigne demarre a y=161) : dispo1 a
-    // y=161/base=183, dispo2 a y=181/base=203.
-    var dispo1 = 266.47;
-    var dispo2 = 250.05;
-
-    var foudre = "Foudre prevue sur la zone avec grele — mise a l'abri";
-    var lignesFoudre = vue.couperConsigne(dc, foudre, Graphics.FONT_XTINY,
-                                          dispo1, dispo2);
-    Test.assertEqual(lignesFoudre.size(), 2);
-    Test.assertEqual(lignesFoudre[0] + " " + lignesFoudre[1], foudre);
-
-    var wbgt = "WBGT 30.5 °C — Travail lourd a suspendre, rotations courtes";
-    var lignesWbgt = vue.couperConsigne(dc, wbgt, Graphics.FONT_XTINY,
-                                        dispo1, dispo2);
-    Test.assertEqual(lignesWbgt.size(), 2);
-    Test.assertEqual(lignesWbgt[0] + " " + lignesWbgt[1], wbgt);
+function testCouperConsigneChiffresPuisAction(logger) {
+    var lignes = new MeteoView().couperConsigne(dcDeTest(),
+        "18h : Rafales 62 km/h — securiser les structures legeres",
+        Graphics.FONT_XTINY, [266, 250, 225]);
+    Test.assertEqual(lignes[0], "18h : Rafales 62 km/h");
+    Test.assertEqual(lignes[1], "securiser les structures legeres");
+    Test.assertEqual(lignes.size(), 2);
     return true;
 }
 
-// Complement en VALEUR (pas seulement "ne leve pas") : CONSIGNE_MAX (66)
-// doit survivre au decoupage ENTIER sur les deux lignes, au pire dispo
-// mesure -- c'est la garantie que le plafond cote serveur et la capacite
-// reelle de la vue restent alignes. Si l'un des deux bouge sans l'autre, ce
-// test tombe.
 (:test)
-function testConsigneMaxTientEntierSurDeuxLignes(logger) {
-    var dc = dcDeTest();
+function testCouperConsigneLongueTientSurTroisLignes(logger) {
+    var action = "Travail lourd a suspendre, rotations courtes et eau ici";   // 55
+    var lignes = new MeteoView().couperConsigne(dcDeTest(),
+        "En cours : WBGT 30.5 C — " + action,
+        Graphics.FONT_XTINY, [266, 250, 225]);
+    Test.assertEqual(lignes.size(), 3);
+    Test.assertEqual(lignes[1] + " " + lignes[2], action);
+    return true;
+}
+
+(:test)
+function testCouperConsigneSansTiret(logger) {
+    var texte = "Palpation renforcee sur tous les postes nord et sud avant le depart";
+    var lignes = new MeteoView().couperConsigne(dcDeTest(), texte,
+        Graphics.FONT_XTINY, [266, 250, 225]);
+    Test.assertEqual(recoller(lignes), texte);
+    return true;
+}
+
+(:test)
+function testRadarMuetNEstPasUnCielSec(logger) {
     var vue = new MeteoView();
-    var dispo1 = 266.47;
-    var dispo2 = 250.05;
-    var alphabet = "Palpation renforcee sur tous les postes nord et sud avant le depart des courses prevues cet apres midi la";
-    var texte = alphabet.substring(0, 66);
-    var lignes = vue.couperConsigne(dc, texte, Graphics.FONT_XTINY,
-                                    dispo1, dispo2);
-    Test.assertEqual(lignes.size(), 2);
-    Test.assertEqual(lignes[0] + " " + lignes[1], texte);
+    var now = Time.now().value();
+    Test.assert(!vue.pluiePerimee({"t" => now - 900}));
+    Test.assert(vue.pluiePerimee({"t" => now - 7200}));
+    Test.assert(vue.pluiePerimee({"t" => null}));
     return true;
 }
 
@@ -1043,6 +1023,40 @@ function testStartNeFeuilletePasAilleurs(logger) {
         vue.onSelectPressed();
         Test.assertEqual(trafic.sousPage(), 0);
     }
+    return true;
+}
+
+(:test)
+function testStartFeuilletteLeLivretMeteoEtLeQuitterLeReferme(logger) {
+    var now = Time.now().value();
+    Cache.saveMeteo(Api.toPrevisions(Mock.meteo(now), now));
+    var vue = new CockpitView();
+    vue.setPage(CockpitView.PAGE_METEO);
+    var meteo = vue.pageView(CockpitView.PAGE_METEO);
+    Test.assertEqual(meteo.nbSousPages(), 5);
+    for (var i = 1; i < 5; i += 1) {
+        vue.onSelectPressed();
+        Test.assertEqual(meteo.sousPage(), i);
+    }
+    vue.onSelectPressed();
+    Test.assertEqual(meteo.sousPage(), 0);
+    vue.onSelectPressed();
+    vue.nextPage();
+    Test.assertEqual(meteo.sousPage(), 0);
+    Application.Storage.deleteValue(Cache.KEY_METEO);
+    return true;
+}
+
+(:test)
+function testLivretMeteoPerdLesHeuresPassees(logger) {
+    // Cache vieux de sept heures : les six premieres lignes sont revolues,
+    // un ecran d'heures disparait au lieu de montrer le passe.
+    var vieux = Time.now().value() - 7 * 3600;
+    Cache.saveMeteo(Api.toPrevisions(Mock.meteo(vieux), vieux));
+    var vue = new MeteoView();
+    Test.assert(vue.heures().size() <= 6);
+    Test.assertEqual(vue.nbSousPages(), 4);
+    Application.Storage.deleteValue(Cache.KEY_METEO);
     return true;
 }
 

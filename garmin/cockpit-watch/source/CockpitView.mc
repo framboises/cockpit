@@ -86,7 +86,7 @@ class CockpitView extends WatchUi.View {
             // pendant que l'app est ouverte au poignet ne vibrait jamais --
             // il fallait attendre le prochain cycle de fond (jusqu'a 5 min),
             // et l'alerte etait perdue si le niveau redescendait entre-temps.
-            Alerting.check(st);
+            Alerting.check(st, false);
         }
         // En cas d'echec on garde le cache : l'age affiche dira lui-meme
         // depuis combien de temps la donnee n'a pas bouge.
@@ -102,6 +102,10 @@ class CockpitView extends WatchUi.View {
                 mPeriod = p;
             }
         }
+        // Une page a chargement paresseux ouverte pendant ce releve a vu sa
+        // demande refusee (une seule requete a la fois) : le lien est libre,
+        // on la relance. activer() ne redemande rien si la liste est fraiche.
+        if (ok) { chargerPage(); }
         WatchUi.requestUpdate();
     }
 
@@ -109,6 +113,9 @@ class CockpitView extends WatchUi.View {
     // aux trois endroits qui le testent : un decalage silencieux d'un rang
     // enverrait START feuilleter une page qui n'a pas de sous-pages.
     static const PAGE_TRAFIC = 3;
+
+    // Index de la page meteo, second livret du cycle.
+    static const PAGE_METEO = 4;
 
     // Index de la page Guidage. Nomme pour la meme raison que PAGE_TRAFIC :
     // c'est lui qui decide quand allumer et eteindre le GPS.
@@ -160,6 +167,9 @@ class CockpitView extends WatchUi.View {
         if (mPage == PAGE_TRAFIC) {
             mTrafic.remiseAZero();
         }
+        if (mPage == PAGE_METEO) {
+            mMeteo.remiseAZero();
+        }
         if (mPage == PAGE_GUIDAGE) {
             mGuidage.desactiver();
         }
@@ -175,10 +185,17 @@ class CockpitView extends WatchUi.View {
         if (mPage == PAGE_GUIDAGE) {
             mGuidage.activer();
         }
+        chargerPage();
+    }
+
+    // Requetes paresseuses : activer() ne redemande rien si la donnee est la
+    // et encore fraiche.
+    hidden function chargerPage() {
         if (mPage == PAGE_TIMELINE) {
-            // Requete paresseuse, une seule fois : activer() ne redemande
-            // rien si la liste est deja la.
             mTimeline.activer();
+        }
+        if (mPage == PAGE_METEO) {
+            mMeteo.activer();
         }
     }
 
@@ -189,6 +206,10 @@ class CockpitView extends WatchUi.View {
     function onSelectPressed() {
         if (mPage == PAGE_TRAFIC) {
             mTrafic.sousPageSuivante();
+            return;
+        }
+        if (mPage == PAGE_METEO) {
+            mMeteo.sousPageSuivante();
             return;
         }
         if (mPage == PAGE_TIMELINE) {
@@ -222,7 +243,7 @@ class CockpitView extends WatchUi.View {
     function pageView(n) {
         if (n == 2) { return mMainCourante; }
         if (n == 3) { return mTrafic; }
-        if (n == 4) { return mMeteo; }
+        if (n == PAGE_METEO) { return mMeteo; }
         if (n == PAGE_GUIDAGE) { return mGuidage; }
         if (n == PAGE_TIMELINE) { return mTimeline; }
         return mFrequentation;
@@ -332,7 +353,10 @@ class CockpitView extends WatchUi.View {
         // WBGT, colore par son niveau.
         y = y + hX + 5;
         var wl = State.wbgtLevel(st);
-        dc.setColor(levelColor(wl), Graphics.COLOR_TRANSPARENT);
+        // Gris sans mesure : le vert affirmerait une absence de risque.
+        dc.setColor((st != null && st["w"] != null) ? levelColor(wl)
+                                                    : Graphics.COLOR_DK_GRAY,
+                    Graphics.COLOR_TRANSPARENT);
         dc.drawText(w / 2, y, Graphics.FONT_MEDIUM,
                     "WBGT " + Fmt.wbgt(st != null ? st["w"] : null),
                     Graphics.TEXT_JUSTIFY_CENTER);
@@ -439,9 +463,12 @@ class CockpitView extends WatchUi.View {
 
         // Pied de page, positionne depuis le bas de l'ecran (rond : la corde
         // disponible se retrecit pres du bord, d'ou des textes courts).
-        var staleAfter = Application.Properties.getValue("staleAfter");
-        if (staleAfter == null) { staleAfter = 90; }
+        var staleAfter = Application.Properties.getValue("peremption");
+        if (staleAfter == null) { staleAfter = 660; }
         var age = State.worstAgeSec(st, now);
+
+        // Hors ligne, la cause prime sur tout le reste, evenement ou pas.
+        if (Pages.dessinerPiedHorsLigne(dc)) { return; }
 
         if (passe) {
             // Le pied nomme la CAUSE du mode passe, pas seulement l'etat :
@@ -503,6 +530,7 @@ class CockpitView extends WatchUi.View {
         dc.setColor(Graphics.COLOR_WHITE, Graphics.COLOR_TRANSPARENT);
         dc.drawText(w / 2, 30, Graphics.FONT_XTINY, "ALERTES",
                     Graphics.TEXT_JUSTIFY_CENTER);
+        Pages.dessinerPiedHorsLigne(dc);
         var al = (mState != null && mState["al"] != null) ? mState["al"] : [];
         if (al.size() == 0) {
             dc.setColor(Graphics.COLOR_DK_GRAY, Graphics.COLOR_TRANSPARENT);
