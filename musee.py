@@ -83,6 +83,10 @@ TX_RECOUVREMENT_MIN = 10       # chevauchement des fenetres transactions
 DEFAUT_STATUTS_PASSAGE = ("0", "107", "133")
 DEFAUT_RELEVE_PERIME_MIN = 15
 DEFAUT_TRANSACTIONS = True
+# Increment impossible entre deux releves d'un meme compteur. Maximum reel
+# constate a fin 2026 : 63 en 5 minutes.
+SAUT_MIN = 300
+SAUT_PAR_MIN = 60
 DEFAUT_SITE_MARGE_MIN = 30         # sorties tardives / arrivees en avance
 SITE_MARGE_MAX = 240
 SITE_SENS = ("mixte", "entree", "sortie")
@@ -830,31 +834,41 @@ def build_structure(inventaire, archives, passages=None):
 def cumul_compteur(series):
     """Somme des increments d'un compteur cumulatif [(ts, entries), ...] trie.
 
-    Robuste a une remise a zero (chute d'entries : le compteur repart de 0, le
-    nouveau releve compte en entier) et a une lecture fautive isolee (chute
-    suivie d'un retour au niveau precedent : ignoree), comme
-    presents_etat.counter_baseline. Retourne (total, [(ts, delta)], resets)."""
+    Un compteur Handshake ne fait pas que monter :
+      - lecture isolee aberrante, en haut ou en bas, suivie d'un retour au
+        niveau precedent : ignoree ;
+      - recul leger (34243 puis 34242 le 19/11/2026) : correction de la borne,
+        rien a compter. Le prendre pour une remise a zero ajoutait 34242
+        visiteurs ;
+      - chute vers zero : remise a zero, le nouveau releve compte en entier ;
+      - increment impossible pour le temps ecoule : ecarte, le comptage repart
+        du nouveau niveau.
+
+    Retourne (total, [(ts, delta)], resets, sauts) ; `sauts` = increments
+    ecartes [(ts, delta)]."""
     if not series:
-        return 0, [], 0
+        return 0, [], 0, []
     total, resets = 0, 0
-    deltas = []
-    prev = series[0][1]
+    deltas, sauts = [], []
+    prev_ts, prev = series[0]
     n = len(series)
     for i in range(1, n):
         ts, e = series[i]
-        if e >= prev:
-            d = e - prev
-        else:
-            nxt = series[i + 1][1] if i + 1 < n else None
-            if nxt is not None and nxt >= prev:
-                continue                      # lecture fautive isolee
-            d = e                             # remise a zero
-            resets += 1
-        prev = e
+        nxt = series[i + 1][1] if i + 1 < n else None
+        if nxt is not None and (e < prev <= nxt or prev <= nxt < e):
+            continue                          # lecture isolee aberrante
+        remise = e * 2 < prev
+        d = e if remise else max(e - prev, 0)
+        minutes = (ts - prev_ts).total_seconds() / 60
+        prev_ts, prev = ts, e
+        if d > max(SAUT_MIN, SAUT_PAR_MIN * minutes):
+            sauts.append((ts, d))
+            continue
+        resets += remise
         if d:
             total += d
             deltas.append((ts, d))
-    return total, deltas, resets
+    return total, deltas, resets, sauts
 
 
 def _series(releves, loc_id, champ="entries"):
@@ -889,10 +903,10 @@ def compute_day(db, date_str, cfg, until=None):
     avant_ouverture = base_idx is not None
     if base_idx is None and serie:
         base_idx = 0
-    cpt_total, cpt_deltas, resets = (0, [], 0)
+    cpt_total, cpt_deltas, resets, sauts = (0, [], 0, [])
     baseline = None
     if base_idx is not None:
-        cpt_total, cpt_deltas, resets = cumul_compteur(serie[base_idx:])
+        cpt_total, cpt_deltas, resets, sauts = cumul_compteur(serie[base_idx:])
         b_ts, b_e = serie[base_idx]
         baseline = {"ts": b_ts, "heure": paris(b_ts).strftime("%H:%M"), "entries": b_e,
                     "avant_ouverture": avant_ouverture}
@@ -910,7 +924,7 @@ def compute_day(db, date_str, cfg, until=None):
         for i, (ts, _e) in enumerate(s):
             if ts < open_dt:
                 b = i
-        n, _d, _r = cumul_compteur(s[b:]) if s else (0, [], 0)
+        n = cumul_compteur(s[b:])[0]
         cpt_cp[loc["id"]] = {"nom": loc["nom"], "n": n, "mobile": loc["mobile"]}
 
     # --- Passages (transactions) -----------------------------------------
@@ -936,8 +950,10 @@ def compute_day(db, date_str, cfg, until=None):
         slot["n"] += 1
 
     # --- Choix de la source ------------------------------------------------
+    # Un saut ecarte a pu cacher de vrais passages : les transactions, si elles
+    # couvrent la journee, priment alors sur le compteur.
     partiel_depuis = None
-    if serie and avant_ouverture:
+    if serie and avant_ouverture and not (sauts and tx_complet):
         visiteurs, source = cpt_total, "compteur"
     elif tx_complet:
         visiteurs, source = tx_total, "transactions"
@@ -976,6 +992,7 @@ def compute_day(db, date_str, cfg, until=None):
         "pic_heure": pic,
         "baseline": baseline,
         "resets": resets,
+        "sauts": len(sauts),
         "nb_releves": len(releves),
         "premier_releve": releves[0]["ts"] if releves else None,
         "dernier_releve": releves[-1]["ts"] if releves else None,
@@ -1142,12 +1159,13 @@ def compute_site_day(db, date_str, cfg, fenetre=None):
         base_idx = 0
     sub = [r for r in releves[base_idx:] if r["ts"] <= end] if base_idx is not None else []
 
-    c_e = c_s = 0
+    c_e = c_s = nb_sauts = 0
     c_events, c_heure, c_cp = [], {}, {}
     for cid, loc in ids.items():
         slot = c_cp.setdefault(cid, {"nom": loc["nom"], "entrees": 0, "sorties": 0})
         for champ, key in (("entries", "entrees"), ("exits", "sorties")):
-            tot, deltas, _r = cumul_compteur(_series(sub, cid, champ))
+            tot, deltas, _r, sauts = cumul_compteur(_series(sub, cid, champ))
+            nb_sauts += len(sauts)
             slot[key] += tot
             for ts, d in deltas:
                 p = paris(ts)
@@ -1187,7 +1205,7 @@ def compute_site_day(db, date_str, cfg, fenetre=None):
         slot["sorties"] += s
 
     partiel = None
-    if len(sub) and avant:
+    if len(sub) and avant and not (nb_sauts and tx_complet):
         source = "compteur"
     elif tx_complet:
         source = "transactions"
@@ -1229,6 +1247,7 @@ def compute_site_day(db, date_str, cfg, fenetre=None):
         "entrees_tx": t_e if (tx_complet or t_events) else None,
         "sorties_tx": t_s if (tx_complet or t_events) else None,
         "tx_complet": tx_complet,
+        "sauts": nb_sauts,
         "par_heure": dict(sorted(par_heure.items())),
         "par_checkpoint": par_cp,
         "nb_releves": len(releves),

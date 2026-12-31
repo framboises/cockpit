@@ -52,7 +52,7 @@ Area 511 `VISITES MUSEE` (compteur 523) ; Gate 512 `ENTREE MUSEE` ; checkpoints 
 
 ### Visiteurs du jour (`musee.compute_day`)
 
-1. **Compteur** si un releve existe AVANT l'ouverture du jour : somme des increments de l'Area depuis ce releve. Remise a zero = chute d'`entries` (le nouveau releve compte en entier), lecture fautive isolee ignoree (meme regle que `presents_etat.counter_baseline`).
+1. **Compteur** si un releve existe AVANT l'ouverture du jour : somme des increments de l'Area depuis ce releve. Regles de `cumul_compteur` (31/12/2026, tests `tests/test_musee_sauts.py`) : remise a zero = chute sous la MOITIE du niveau (le nouveau releve compte en entier) ; ⚠️ **recul leger = correction de la borne, rien a compter** (34243 -> 34242 le 19/11/2026 donnait 34 246 visiteurs ; aussi les 02/11, 04/12, 14/12) ; lecture isolee aberrante, en haut ou en bas, ignoree ; increment > max(300, 60 par minute ecoulee) ecarte (maximum reel constate : 63 en 5 min), compte dans `sauts`, journalise par le collecteur, et les transactions priment ce jour-la si leur couverture est complete. Journees deja enregistrees : `scripts/musee_recalcul.py` (liste les ecarts, n'ecrit que les jours passes a `--ecrire`).
 2. Sinon **transactions** si la couverture du jour part de minuit (`musee_jours.tx_depuis == "00:00:00"`, pas de `tx_retard`) : passages de l'Area dont le statut est dans `statuts_passage` (statuts que Skidata compte, cf. `scan_import_hsh.STATUTS_PASSAGE`). Les refus (106, 117...) ne comptent pas.
 3. Sinon `compteur_partiel` (« depuis HH:MM seulement »), affiche tel quel.
 
