@@ -150,9 +150,17 @@
   }
 
   // --- Page 0 : tableau de bord -------------------------------------------
+  // SAISON (CockpitView.dessinerSaison) : visites libres et musee.
+  function colonneSaison(ctx, x, y, n, perime, l1, l2) {
+    var place = HAUT.N + 4 - HAUT.X;
+    texte(ctx, x, y + (place - HAUT.M) / 2, nb(n), 'M', perime ? C.sombre : C.blanc);
+    texte(ctx, x, y + place, l1, 'X', C.gris);
+    texte(ctx, x, y + place + 20, l2, 'X', C.gris);
+  }
+
   function pageMain(ctx, d) {
-    var st = d.state, al = st.al || [], passe = st.m === 'past';
-    var y = 24, titre = st.n || DASH;
+    var st = d.state, al = st.al || [], passe = st.m === 'past', sa = st.sa;
+    var y = 24, titre = (sa && sa.n) || st.n || DASH;
     if (al.length) {
       var longue = titre + ' . ' + al.length + (al.length > 1 ? ' alertes' : ' alerte');
       var courte = titre + ' . ' + al.length;
@@ -161,11 +169,19 @@
     }
     texte(ctx, W / 2, y, titre, 'X', C.gris);
     y += 26;
-    texte(ctx, W / 2, y, nb(passe ? st.pk : st.p), 'N', C.blanc);
-    y += 71;
-    texte(ctx, W / 2, y, passe
-      ? (nul(st.pkt) ? 'pic' : 'pic ' + jour(st.pkt) + ' ' + heure(st.pkt))
-      : nb(st.e) + ' entrees - ' + (nul(st.er) ? DASH : st.er) + ' pers/h', 'X', C.gris);
+    if (sa) {
+      if (sa.s) {
+        colonneSaison(ctx, R - 58, y, sa.p, sa.pp, 'libres sur site', nb(sa.e) + ' entrees');
+      }
+      colonneSaison(ctx, sa.s ? R + 58 : R, y, sa.v, sa.vp, 'musee', 'entrees');
+      y += 71;
+    } else {
+      texte(ctx, W / 2, y, nb(passe ? st.pk : st.p), 'N', C.blanc);
+      y += 71;
+      texte(ctx, W / 2, y, passe
+        ? (nul(st.pkt) ? 'pic' : 'pic ' + jour(st.pkt) + ' ' + heure(st.pkt))
+        : nb(st.e) + ' entrees - ' + (nul(st.er) ? DASH : st.er) + ' pers/h', 'X', C.gris);
+    }
     y += 27;
     texte(ctx, W / 2, y, 'WBGT ' + fixe(st.w, 1), 'M',
           nul(st.w) ? C.sombre : niveau(st.wl || 0));
@@ -190,6 +206,12 @@
         texte(ctx, W / 2, y, a.m, 'X', niveau(a.l));
         y += 24;
       });
+    }
+    if (sa) {
+      var mort = sa.vp || sa.pp;
+      centre(ctx, 241, !mort && sa.d ? 'depuis ' + sa.d
+        : 'releve ' + age(nul(sa.t) ? null : maintenant() - sa.t), mort ? C.rouge : C.sombre);
+      return;
     }
     if (passe) {
       var panne = st.mr === 'sans_releve';
@@ -798,6 +820,14 @@
     };
 
     // La montre suit le compteur ou l'epingle ; le mur, l'evenement choisi.
+    if (st.sa) {
+      var mu = murs.musee, si = (mu && mu.site) || {};
+      ligne('Saison, entrees du musee', st.sa.v, mu && mu.visiteurs, !!mu);
+      if (st.sa.s || si.visible) {
+        ligne('Saison, visiteurs libres presents', st.sa.p, si.presents, !!mu);
+        ligne('Saison, entrees en visite libre', st.sa.e, si.entrees, !!mu);
+      }
+    }
     var ici = (d.event || DASH) + ' ' + (d.year || ''), la = (d.cockpit_event || DASH) + ' ' + (d.cockpit_year || '');
     if (ici === la) { ligne('Evenement', ici, la, true); }
     else { info('Evenement', ici, la, 'evenements differents'); }
@@ -935,11 +965,12 @@
         direct ? lire('/api/live-controle/dashboard' + q) : null,
         direct ? lire('/api/pcorg/stats' + q + '&period=all') : null,
         lire('/alerts'), lire('/trafic/all_routes'), lire('/api/meteo/mur'),
-        lire('/api/active-alerts'), lire(API + '/config')
+        lire('/api/active-alerts'), lire(API + '/config'),
+        d.state.sa ? lire('/api/musee/state') : null
       ]).then(function (r) {
         rendreControle(construireControle(d, {
           dash: r[0], pcorg: r[1], alertes: Array.isArray(r[2]) ? r[2] : null,
-          routes: r[3], meteo: r[4], actives: Array.isArray(r[5]) ? r[5] : null, config: r[6] }));
+          routes: r[3], meteo: r[4], actives: Array.isArray(r[5]) ? r[5] : null, config: r[6], musee: r[7] }));
       });
     }).catch(function (e) {
       $('watch-controle-bilan').textContent = 'Controle impossible : ' + e.message;

@@ -357,6 +357,30 @@ function testDebordementCockpitPage0ModePastNeDeborgePas(logger) {
     return true;
 }
 
+// SAISON : grands chiffres, puis musee seul, puis donnee absente et perimee.
+(:test)
+function testDebordementCockpitPage0SaisonNeDebordePas(logger) {
+    var now = Time.now().value();
+    var cas = [
+        {"n" => "SAISON 26", "v" => 12345, "vp" => 0, "s" => 1, "p" => 12345, "e" => 23456, "pp" => 0, "d" => null, "t" => now - 240},
+        {"n" => "SAISON 26", "v" => 997, "vp" => 0, "s" => 0, "p" => null, "e" => null, "pp" => 0, "d" => "14:05", "t" => now},
+        {"n" => "SAISON 27", "v" => null, "vp" => 1, "s" => 1, "p" => null, "e" => null, "pp" => 1, "d" => null, "t" => null}];
+    for (var i = 0; i < cas.size(); i += 1) {
+        Application.Storage.deleteValue(Cache.KEY_PAGES);
+        var vue = new CockpitView();
+        Cache.save({"t" => null, "rx" => now, "m" => "past", "mr" => "inactif",
+                    "n" => "24HC 26", "pk" => 52409, "pkt" => 1783175368,
+                    "w" => 32.6, "wl" => 2, "sa" => cas[i],
+                    "al" => [[3, "SOS tablette"], [2, "Vent 72 km/h"]]});
+        Cache.savePages({"mc" => null, "tr" => {"vd" => 3}, "me" => {"vg" => 3}, "st" => null});
+        vue.onFetched(false, null);
+        var dc = dcEnregistrement();
+        vue.onUpdate(dc);
+        verifierNeDebordePas(logger, dc, piedStandard(dc));
+    }
+    return true;
+}
+
 // CockpitView, page 1 (ALERTES) : le serveur borne deja a 5
 // (watch_state.MAX_ALERTS), labels jusqu'a 24 caracteres
 // (watch_state.LABEL_MAX) -- pas de convention de pied fixe sur cette page,

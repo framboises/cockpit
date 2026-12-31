@@ -346,7 +346,9 @@ class CockpitView extends WatchUi.View {
         // sur le mauvais evenement serait invisible. Le compte d'alertes y
         // est accroche pour rester visible malgre la troncature a deux
         // lignes plus bas.
+        var sa = State.saison(st);
         var label = (st != null && st["n"] != null) ? st["n"] : "--";
+        if (sa != null && sa["n"] != null) { label = sa["n"]; }
         var y = 24;
         var n = (st != null && st["al"] != null) ? st["al"].size() : 0;
         if (n > 0) {
@@ -389,14 +391,21 @@ class CockpitView extends WatchUi.View {
         }
 
         y = y + hX + 4;
-        dc.setColor(Graphics.COLOR_WHITE, Graphics.COLOR_TRANSPARENT);
-        dc.drawText(w / 2, y, Graphics.FONT_NUMBER_MEDIUM, Fmt.count(chiffre),
-                    Graphics.TEXT_JUSTIFY_CENTER);
+        if (sa != null) {
+            // Meme hauteur que le chiffre d'epreuve et sa sous-ligne : tout ce
+            // qui suit garde sa place.
+            dessinerSaison(dc, sa, y);
+            y = y + hN + 2;
+        } else {
+            dc.setColor(Graphics.COLOR_WHITE, Graphics.COLOR_TRANSPARENT);
+            dc.drawText(w / 2, y, Graphics.FONT_NUMBER_MEDIUM, Fmt.count(chiffre),
+                        Graphics.TEXT_JUSTIFY_CENTER);
 
-        y = y + hN + 2;
-        dc.setColor(Graphics.COLOR_LT_GRAY, Graphics.COLOR_TRANSPARENT);
-        dc.drawText(w / 2, y, Graphics.FONT_XTINY, sousLigne,
-                    Graphics.TEXT_JUSTIFY_CENTER);
+            y = y + hN + 2;
+            dc.setColor(Graphics.COLOR_LT_GRAY, Graphics.COLOR_TRANSPARENT);
+            dc.drawText(w / 2, y, Graphics.FONT_XTINY, sousLigne,
+                        Graphics.TEXT_JUSTIFY_CENTER);
+        }
 
         // WBGT, colore par son niveau.
         y = y + hX + 5;
@@ -518,6 +527,15 @@ class CockpitView extends WatchUi.View {
         // Hors ligne, la cause prime sur tout le reste, evenement ou pas.
         if (Pages.dessinerPiedHorsLigne(dc)) { return; }
 
+        if (sa != null) {
+            var rouge = State.saisonPerimee(sa) || State.isStale(st, now, staleAfter);
+            var releve = (sa["t"] != null) ? now - sa["t"] : null;
+            var pied = "releve " + Fmt.age(releve);
+            if (!rouge && sa["d"] != null) { pied = "depuis " + sa["d"]; }
+            Pages.ecrirePied(dc, pied, rouge ? Graphics.COLOR_RED : Graphics.COLOR_DK_GRAY);
+            return;
+        }
+
         if (passe) {
             // Le pied nomme la CAUSE du mode passe, pas seulement l'etat :
             // "inactif" (live-controle arrete sur le cockpit, l'etat normal
@@ -552,6 +570,34 @@ class CockpitView extends WatchUi.View {
         var foot = "compteur " + Fmt.age(age);
         dc.drawText(w / 2, dc.getHeight() - hX - 17, Graphics.FONT_XTINY, foot,
                     Graphics.TEXT_JUSTIFY_CENTER);
+    }
+
+    // SAISON : visites libres a gauche (presents, puis entrees du jour),
+    // entrees du musee a droite. Sans visite libre ce jour, le musee seul.
+    hidden function dessinerSaison(dc, sa, y) {
+        var c = dc.getWidth() / 2;
+        if (sa["s"] == 1) {
+            colonneSaison(dc, c - 58, y, sa["p"], sa["pp"] == 1, "libres sur site",
+                          Fmt.count(sa["e"]) + " entrees");
+            colonneSaison(dc, c + 58, y, sa["v"], sa["vp"] == 1, "musee", "entrees");
+        } else {
+            colonneSaison(dc, c, y, sa["v"], sa["vp"] == 1, "musee", "entrees");
+        }
+    }
+
+    hidden function colonneSaison(dc, x, y, n, perime, ligne1, ligne2) {
+        var hX = dc.getFontHeight(Graphics.FONT_XTINY);
+        // Police moyenne : la premiere police de chiffres est trop haute pour
+        // laisser deux sous-lignes.
+        var police = Graphics.FONT_MEDIUM;
+        var place = dc.getFontHeight(Graphics.FONT_NUMBER_MEDIUM) + hX + 4 - 2 * hX;
+        dc.setColor(perime ? Graphics.COLOR_DK_GRAY : Graphics.COLOR_WHITE,
+                    Graphics.COLOR_TRANSPARENT);
+        dc.drawText(x, y + (place - dc.getFontHeight(police)) / 2, police, Fmt.count(n),
+                    Graphics.TEXT_JUSTIFY_CENTER);
+        dc.setColor(Graphics.COLOR_LT_GRAY, Graphics.COLOR_TRANSPARENT);
+        dc.drawText(x, y + place, Graphics.FONT_XTINY, ligne1, Graphics.TEXT_JUSTIFY_CENTER);
+        dc.drawText(x, y + place + hX - 2, Graphics.FONT_XTINY, ligne2, Graphics.TEXT_JUSTIFY_CENTER);
     }
 
     // Troncature caractere par caractere jusqu'a rentrer dans `dispo` --

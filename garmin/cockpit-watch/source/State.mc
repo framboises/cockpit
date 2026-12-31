@@ -109,6 +109,20 @@ module State {
         return st["gs"];
     }
 
+    // Chiffres de la SAISON : {n, v, vp, s, p, e, pp, d, t}, ou null hors
+    // SAISON. Present, il remplace presents et pic d'epreuve.
+    function saison(st) {
+        if (st == null || !(st["sa"] instanceof Toybox.Lang.Dictionary)) {
+            return null;
+        }
+        return st["sa"];
+    }
+
+    // Un chiffre au moins ne vit plus : la borne ne repond plus au serveur.
+    function saisonPerimee(sa) {
+        return sa["vp"] == 1 || sa["pp"] == 1;
+    }
+
     // La prochaine vignette de timeline : [epoch, activite, lieu, compte],
     // ou null. Le compte a rebours est calcule au POIGNET a partir de
     // l'epoch -- une heure formatee cote serveur serait juste a l'emission

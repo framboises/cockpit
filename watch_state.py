@@ -9,6 +9,7 @@ import logging
 from datetime import datetime, timedelta, timezone
 
 import presents_etat
+import watch_saison
 import watch_timeline
 
 logger = logging.getLogger(__name__)
@@ -525,6 +526,12 @@ def build_state(db, now, now_utc=None, peaks=None, pages=None):
     except Exception as exc:
         logger.warning("watch_state : timeline indisponible (%s)", exc)
 
+    saison = None
+    try:
+        saison = watch_saison.bloc(db, mode == "live", event, now_utc)
+    except Exception as exc:
+        logger.warning("watch_state : bloc saison indisponible (%s)", exc)
+
     alertes = select_alerts(actives, config["alerts"])
     essai = alerte_test(config, now_utc)
     if essai:
@@ -558,6 +565,8 @@ def build_state(db, now, now_utc=None, peaks=None, pages=None):
         "al": alertes,
         # [epoch, activite, lieu, compte de factorisation], ou None.
         "nx": prochaine,
+        # Visites libres et musee, ou None hors SAISON (watch_saison).
+        "sa": saison,
     }
     payload.update(blocs)
     return payload
