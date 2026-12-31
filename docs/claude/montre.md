@@ -464,6 +464,10 @@ forme de ligne : `[titre, détail, niveau, lat, lon, id, epoch, texte, prenable]
 - Les droits se donnent dans `/watch-admin` par un **administrateur Cockpit** (`_admin_guard(strict=True)`) : la
   page Montre accordée à un groupe ne suffit pas, sinon ce groupe s'ouvrirait par un jeton ce qu'on lui refuse.
   Même règle pour voir ces listes dans l'aperçu.
+- Un droit ne se donne qu'à un jeton **émis par un administrateur** (`emis_par_admin`, ou son propre jeton) :
+  sinon la personne qui a vu le clair recevrait le droit. Ajouter une règle d'alerte est réservé à
+  l'administrateur (elle ouvre lecture et prise en charge). Un compte borne n'administre jamais.
+- Une prise en charge est signée `watch:<id du jeton>`, jamais de l'e-mail de l'émetteur.
 - **Aucune exemption CSRF.** `GET /csrf` rend un jeton CSRF et le cookie de session signé qui le porte (session
   neuve, rien d'autre dedans) ; la montre les renvoie avec `Referer`. Seule écriture possible :
   `POST /alertes/<id>/prendre`, sur les slugs cochés, par `app.prendre_alerte`, commun avec le poste.

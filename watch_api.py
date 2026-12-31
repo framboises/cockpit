@@ -136,8 +136,11 @@ def hash_token(token):
     return hashlib.sha256(token.encode("utf-8")).hexdigest()
 
 
-def issue_token(db, label, created_by):
-    """Emet un jeton. Le clair est renvoye une seule fois et jamais stocke."""
+def issue_token(db, label, created_by, emis_par_admin=False):
+    """Emet un jeton. Le clair est renvoye une seule fois et jamais stocke.
+
+    `emis_par_admin` : seul un administrateur en a vu le clair. C'est la
+    condition pour lui donner plus tard des droits (admin_droits_token)."""
     _ensure_indexes(db)
     token = secrets.token_urlsafe(32)
     db["watch_tokens"].insert_one({
@@ -145,6 +148,7 @@ def issue_token(db, label, created_by):
         "token_sha256": hash_token(token),
         "created_at": _maintenant(),
         "created_by": created_by,
+        "emis_par_admin": bool(emis_par_admin),
         "revoked": False,
         "revoked_at": None,
         "last_used_at": None,
@@ -302,6 +306,12 @@ def _admin_guard(strict=False):
     except pyjwt.InvalidTokenError:
         return jsonify({"ok": False, "error": "unauthorized"}), 401
 
+    # Un afficheur TV est plafonne a user partout (app.role_required), meme si
+    # son compte portait par erreur un role plus eleve.
+    from app import est_jeton_borne
+    if est_jeton_borne(payload):
+        return jsonify({"ok": False, "error": "forbidden"}), 403
+
     # Meme regle que role_required, qui garde la page, et que
     # field.py:admin_required : un super_admin global vaut admin sur chaque
     # application, sans role cockpit explicite. Sans ca, la page s'ouvre mais
@@ -361,7 +371,8 @@ def admin_create_token():
     label = (donnees.get("label") or "").strip()
     if not label:
         return jsonify({"ok": False, "error": "label_requis"}), 400
-    token = issue_token(_db(), label, _admin_identity())
+    token = issue_token(_db(), label, _admin_identity(),
+                        emis_par_admin=_admin_guard(strict=True) is None)
     # Le clair n'est renvoye qu'ici, une seule fois.
     return jsonify({"ok": True, "token": token})
 
@@ -399,6 +410,21 @@ def admin_put_config():
     ok, erreur = validate_config(donnees)
     if not ok:
         return jsonify({"ok": False, "error": erreur}), 400
+
+    # Les regles cochees disent quelles alertes une montre lit en detail et peut
+    # prendre en charge : les changer est un acte d'administrateur, et seulement
+    # vers des definitions qui existent.
+    def slugs(regles):
+        return {r.get("slug") for r in regles or []}
+    avant = slugs(watch_state.read_config(_db()).get("alerts"))
+    ajouts = slugs(donnees.get("alerts")) - avant
+    if ajouts:
+        refus = _admin_guard(strict=True)
+        if refus:
+            return refus
+        connus = {d.get("slug") for d in _db()["cockpit_alert_definitions"].find({}, {"slug": 1})}
+        if ajouts - connus:
+            return jsonify({"ok": False, "error": "alerte_inconnue"}), 400
 
     maj = {
         "event_mode": donnees.get("event_mode", "auto"),
@@ -747,8 +773,10 @@ def prendre_alerte(alert_id):
         return jsonify({"ok": False, "error": "not_found"}), 404
     import app
     jeton = request.watch_token
+    # L'auteur est LA MONTRE, pas la personne qui a emis son jeton : elle n'est
+    # pas forcement celle qui la porte.
     corps, code = app.prendre_alerte(oid, slug, "%s (montre)" % jeton.get("label"),
-                                     jeton.get("created_by") or "")
+                                     "watch:%s" % jeton["_id"])
     reset_cache()
     return jsonify(corps), code
 
@@ -769,7 +797,15 @@ def admin_droits_token(token_id):
         cible = ObjectId(token_id)
     except (InvalidId, TypeError):
         return jsonify({"ok": False, "error": "introuvable"}), 404
-    res = _db()["watch_tokens"].update_one(
+    db = _db()
+    doc = db["watch_tokens"].find_one({"_id": cible})
+    # Un jeton cree par un compte du groupe Montre est connu de ce compte : lui
+    # donner un droit reviendrait a le donner a cette personne. Ceux d'avant ce
+    # champ passent si c'est leur propre auteur, administrateur, qui les ouvre.
+    if (valeur and doc and doc.get("emis_par_admin") is not True
+            and doc.get("created_by") != _admin_identity()):
+        return jsonify({"ok": False, "error": "jeton_a_reemettre_par_un_admin"}), 409
+    res = db["watch_tokens"].update_one(
         {"_id": cible, "revoked": {"$ne": True}}, {"$set": {"droits." + droit: valeur}})
     if not res.matched_count:
         return jsonify({"ok": False, "error": "introuvable"}), 404

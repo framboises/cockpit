@@ -342,6 +342,7 @@ class TestAdminGuardSuperAdmin:
         fake_app.decoder_jeton_portail = lambda t: pyjwt.decode(t, secret, algorithms=["HS256"])
         fake_app.APP_KEY = "cockpit"
         fake_app.SUPER_ADMIN_ROLE = "super_admin"
+        fake_app.est_jeton_borne = lambda p: p.get("type_compte") == "borne"
         monkeypatch.setitem(sys.modules, "app", fake_app)
         monkeypatch.setattr(watch_api, "_db", lambda: _FakeDb())
 
@@ -401,6 +402,7 @@ class TestGuidage:
         fake_app.decoder_jeton_portail = lambda t: pytest.fail("CODING : jeton non decode")
         fake_app.APP_KEY = "cockpit"
         fake_app.SUPER_ADMIN_ROLE = "super_admin"
+        fake_app.est_jeton_borne = lambda p: p.get("type_compte") == "borne"
         monkeypatch.setitem(sys.modules, "app", fake_app)
         watch_api.watch_guidage.reset_indexes()
         return db
