@@ -526,3 +526,14 @@ function testPrevisionsSurviventAuStorage(logger) {
     Test.assert(Cache.loadMeteo() == null);
     return true;
 }
+
+// toCacheDict recopie champ par champ : un oubli perdrait la SAISON sans bruit.
+(:test)
+function testSaisonTraverseLeCache(logger) {
+    var st = Api.toCacheDict({"t" => null, "m" => "past", "al" => [],
+                              "sa" => {"v" => 997, "vp" => 0, "pp" => 1}}, 200);
+    Test.assertEqual(State.saison(st)["v"], 997);
+    Test.assert(State.saisonPerimee(State.saison(st)));
+    Test.assert(State.saison(Api.toCacheDict({"al" => []}, 200)) == null);
+    return true;
+}

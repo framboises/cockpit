@@ -481,3 +481,15 @@ garanti. Hors direct, les listes suivent l'événement courant de Cockpit, pas l
 
 Simulateur Garmin : l'app s'ouvre sur la **glance** ; pour un essai réseau local, retirer la glance dans une
 copie et décocher `Use Device HTTPS Requirements` (sinon code -1001).
+
+### SAISON : visites libres et musée (`watch_saison.py`, bloc `sa`, 31/12/2026)
+
+En SAISON (`event_courant.current_event`, donc une par année civile, sans réglage au 1er janvier) et hors comptage
+d'épreuve en direct, le tableau de bord et la glance montrent les visiteurs libres présents (et leurs entrées) et
+les entrées du musée, à la place du pic de la dernière épreuve, **même si une épreuve close est restée épinglée**.
+Source unique : `musee.build_state`, celle du bloc Musée de l'accueil. Clés : `n` libellé, `v` entrées musée, `p` /
+`e` présents et entrées en visite libre, `s` 0 = pas de visite libre ce jour (musée seul), `vp` / `pp` relevé
+périmé (chiffre grisé, pied rouge), `d` comptage partiel depuis, `t` relevé le plus ancien. Absent = `--`, jamais 0.
+Agrégats sans donnée personnelle : aucun droit « Terrain » requis. Contrôlé par `/watch-admin` contre
+`/api/musee/state`. Seuls le tableau de bord et la glance basculent : main courante, fréquentation et timeline gardent
+leurs règles.

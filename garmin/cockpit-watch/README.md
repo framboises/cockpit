@@ -84,7 +84,7 @@ Huit pages en cycle, dans l'ordre d'urgence opérationnelle :
 
 | # | Page | Contenu |
 |---|------|---------|
-| 0 | Tableau de bord | présents/pic, WBGT, voyants, alertes (deux premières lignes) |
+| 0 | Tableau de bord | présents/pic (en SAISON : visiteurs libres et entrées du musée), WBGT, voyants, alertes (deux premières lignes) |
 | 1 | Alertes | liste complète des alertes actives |
 | 2 | Main courante | compteurs PC org en cours/terminées par catégorie |
 | 3 | Trafic | **livret** : bilan, puis tous les axes du mur quatre par écran (START feuillette) |

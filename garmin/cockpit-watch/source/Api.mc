@@ -130,6 +130,9 @@ module Api {
             // d'oeil -- c'est aussi ce qui permettra un jour de la poser sur
             // la glance sans requete supplementaire.
             "nx" => (data != null) ? data["nx"] : null,
+            // Chiffres de la SAISON (visites libres, musee), ou null. Dans le
+            // noyau : la glance les montre aussi.
+            "sa" => (data != null) ? data["sa"] : null,
             "al" => al,
             "rx" => nowSec,
             "ok" => true

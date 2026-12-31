@@ -27,10 +27,24 @@ class CockpitGlanceView extends WatchUi.GlanceView {
         // pas le cumul d'entrees, qui ne redescend jamais. Nul hors mode
         // live, comme `e` avant lui : la glance affiche alors un tiret.
         var ligne1 = Fmt.count(State.presents(st));
+        var sa = State.saison(st);
+        if (sa != null) {
+            ligne1 = "Musee " + Fmt.count(sa["v"]);
+            if (sa["s"] == 1) {
+                ligne1 = "Site " + Fmt.count(sa["p"]) + "  " + ligne1;
+            }
+        }
         if (stale) {
             ligne1 += "  " + Fmt.age(State.worstAgeSec(st, now));
         }
-        dc.setColor(stale ? Graphics.COLOR_LT_GRAY : Graphics.COLOR_WHITE,
+        // Zone de glance de 217 px : les libelles sautent avant les chiffres.
+        if (sa != null && sa["s"] == 1
+            && dc.getTextWidthInPixels(ligne1, Graphics.FONT_GLANCE) > dc.getWidth()) {
+            ligne1 = "S " + Fmt.count(sa["p"]) + "  M " + Fmt.count(sa["v"])
+                     + (stale ? "  " + Fmt.age(State.worstAgeSec(st, now)) : "");
+        }
+        var gris = stale || (sa != null && State.saisonPerimee(sa));
+        dc.setColor(gris ? Graphics.COLOR_LT_GRAY : Graphics.COLOR_WHITE,
                     Graphics.COLOR_TRANSPARENT);
         dc.drawText(0, h / 4, Graphics.FONT_GLANCE, ligne1,
                     Graphics.TEXT_JUSTIFY_LEFT | Graphics.TEXT_JUSTIFY_VCENTER);
