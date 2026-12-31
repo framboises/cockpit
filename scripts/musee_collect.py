@@ -222,6 +222,8 @@ def main(argv=None):
         log.info("Visiteurs du %s : %s (source %s, compteur %s, transactions %s)",
                  today, day["visiteurs"], day["source"], day["visiteurs_compteur"],
                  day["visiteurs_tx"])
+        if day["sauts"]:
+            log.warning("Musee : %s saut(s) de compteur ecarte(s) aujourd'hui", day["sauts"])
 
         if site_actif:
             if s_compteurs:
@@ -240,6 +242,9 @@ def main(argv=None):
             log.info("Site visites libres du %s : entrees %s, sorties %s, presents %s "
                      "(pic %s, source %s)", today, sday["entrees"], sday["sorties"],
                      sday["presents_now"], sday["presents_max"], sday["source"])
+            if sday["sauts"]:
+                log.warning("Site visites libres : %s saut(s) de compteur ecarte(s) aujourd'hui",
+                            sday["sauts"])
         return 1 if erreur and not compteurs else 0
     except Exception as exc:
         log.exception("Erreur collecte musee : %s", exc)
