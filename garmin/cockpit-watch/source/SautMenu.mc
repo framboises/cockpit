@@ -16,6 +16,12 @@ class SautMenu extends WatchUi.Menu2 {
         addItem(new WatchUi.MenuItem("Frequentation", null, 5, {}));
         addItem(new WatchUi.MenuItem("Guidage", null, 6, {}));
         addItem(new WatchUi.MenuItem("Timeline", null, 7, {}));
+        addItem(new WatchUi.MenuItem("Balises", null, 8, {}));
+        addItem(new WatchUi.MenuItem("Portes", null, 9, {}));
+        addItem(new WatchUi.MenuItem("Alertes en detail", null, "alertes", {}));
+        addItem(new WatchUi.MenuItem("Fiches ouvertes", null, "fiches", {}));
+        addItem(new WatchUi.MenuItem("Terrains", null, "parkings", {}));
+        addItem(new WatchUi.MenuItem("Point de situation", null, "point", {}));
         addItem(new WatchUi.MenuItem("Pics par edition", null, -1, {}));
     }
 }
@@ -40,7 +46,9 @@ class SautMenuDelegate extends WatchUi.Menu2InputDelegate {
     function onSelect(item) {
         var id = item.getId();
         WatchUi.popView(WatchUi.SLIDE_IMMEDIATE);
-        if (id == -1) {
+        if (id instanceof Toybox.Lang.String) {
+            Listes.ouvrir(id, mView);
+        } else if (id == -1) {
             var vue = new EditionsView();
             WatchUi.pushView(vue, new EditionsDelegate(vue), WatchUi.SLIDE_UP);
         } else {

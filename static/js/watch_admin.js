@@ -32,6 +32,16 @@
 
   var LEVEL_COLORS = { 1: 'var(--brand)', 2: 'var(--warning)', 3: 'var(--danger)' };
 
+  function droits(t) {
+    if (t.revoked) { return '--'; }
+    var actuels = t.droits || {};
+    return [['terrain', 'Terrain'], ['prendre', 'Je prends']].map(function (d) {
+      return '<label style="margin-right:10px;"><input type="checkbox" data-montre="' + esc(t._id) +
+             '" data-droit="' + d[0] + '"' + (actuels[d[0]] === true ? ' checked' : '') +
+             (d[0] === 'prendre' && actuels.terrain !== true ? ' disabled' : '') + '> ' + d[1] + '</label>';
+    }).join('');
+  }
+
   function renderTokens(tokens) {
     state.tokens = tokens;
     var tbody = document.querySelector('#watch-token-table tbody');
@@ -46,6 +56,7 @@
              '</td><td>' + esc(t.last_used_at || '--') + '</td><td>' +
              esc(t.last_ip || '--') + '</td><td class="col-shrink"><span class="watch-admin-pill ' +
              pillClass + '">' + etat + '</span></td><td class="col-shrink">' +
+             droits(t) + '</td><td class="col-shrink">' +
              bouton + '</td></tr>';
     }).join('');
   }
@@ -400,6 +411,21 @@
           showToast('success', 'Jeton revoque.');
           load();
         }).catch(function (e) { showToast('error', 'Revocation refusee : ' + e.message); });
+      });
+
+    document.querySelector('#watch-token-table')
+      .addEventListener('change', function (ev) {
+        var droit = ev.target.getAttribute('data-droit');
+        if (!droit) { return; }
+        request('POST', API + '/tokens/' + ev.target.getAttribute('data-montre') + '/droits',
+                { droit: droit, valeur: ev.target.checked }).then(function () {
+          showToast('success', 'Droit mis a jour.');
+          load();
+          if (window.WatchSimulation) { window.WatchSimulation.actualiser(); }
+        }).catch(function (e) {
+          showToast('error', 'Droit non modifie : ' + e.message);
+          load();
+        });
       });
 
     document.querySelector('#watch-alert-table')

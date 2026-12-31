@@ -24,6 +24,8 @@ class CockpitView extends WatchUi.View {
     hidden var mFrequentation;
     hidden var mGuidage;
     hidden var mTimeline;
+    hidden var mBalises;
+    hidden var mPortes;
 
     function initialize() {
         View.initialize();
@@ -33,6 +35,8 @@ class CockpitView extends WatchUi.View {
         mFrequentation = new FrequentationView();
         mGuidage = new GuidageView();
         mTimeline = new TimelineView();
+        mBalises = new ListeView("balises");
+        mPortes = new ListeView("portes");
     }
 
     function onLayout(dc) {
@@ -40,6 +44,8 @@ class CockpitView extends WatchUi.View {
 
     function onShow() {
         refresh();
+        // onHide a eteint le GPS : le rallumer au retour d'un menu.
+        entrerPage();
         mPeriod = periodMs();
         mTimer = new Timer.Timer();
         mTimer.start(method(:onTick), mPeriod, true);
@@ -54,6 +60,7 @@ class CockpitView extends WatchUi.View {
         // laisserait sinon le GPS allume sur une montre qui tient trente
         // jours autrement. C'est le seul capteur continu de toute l'app.
         mGuidage.desactiver();
+        mBalises.desactiver();
     }
 
     function onTick() as Void {
@@ -125,11 +132,15 @@ class CockpitView extends WatchUi.View {
     // en une entree du menu de saut.
     static const PAGE_TIMELINE = 7;
 
-    static const NB_PAGES = 8;
+    static const PAGE_BALISES = 8;
+    static const PAGE_PORTES = 9;
 
-    // Huit pages en cycle, dans l'ordre d'urgence operationnelle : tableau
+    static const NB_PAGES = 10;
+
+    // Dix pages en cycle, dans l'ordre d'urgence operationnelle : tableau
     // de bord, alertes, main courante, trafic, meteo, frequentation,
-    // guidage, timeline. Le guidage et la timeline ferment la marche : le
+    // guidage, timeline, balises, portes. Les quatre dernieres coutent un
+    // capteur ou une requete. Le guidage et la timeline : le
     // premier consomme un capteur, la seconde une requete -- on ne les
     // traverse pas par accident en feuilletant, et le menu de saut (MENU)
     // reste le chemin court vers l'une comme vers l'autre.
@@ -176,6 +187,9 @@ class CockpitView extends WatchUi.View {
         if (mPage == PAGE_TIMELINE) {
             mTimeline.remiseAZero();
         }
+        if (mPage == PAGE_BALISES) {
+            mBalises.desactiver();
+        }
     }
 
     // Le GPS ne s'allume QUE sur la page Guidage, et s'eteint des qu'on la
@@ -197,6 +211,12 @@ class CockpitView extends WatchUi.View {
         if (mPage == PAGE_METEO) {
             mMeteo.activer();
         }
+        if (mPage == PAGE_BALISES) {
+            mBalises.activer();
+        }
+        if (mPage == PAGE_PORTES) {
+            mPortes.activer();
+        }
     }
 
     // START. Sur la page trafic il feuillette le livret (bilan, puis les
@@ -217,14 +237,40 @@ class CockpitView extends WatchUi.View {
             return;
         }
         if (mPage == PAGE_GUIDAGE) {
-            // START pousse le point dans les lieux enregistres natifs, d'ou
-            // la navigation Garmin peut le reprendre. Sur cette page, un
-            // rafraichissement force n'apporterait rien : le point ne change
-            // que quand le cockpit en envoie un autre.
-            mGuidage.enregistrerWaypoint();
+            menuGuidage();
+            return;
+        }
+        var liste = listeDe(mPage);
+        if (liste != null) {
+            Listes.ouvrir(liste, self);
             return;
         }
         refresh();
+    }
+
+    // La liste que START ouvre depuis une page, ou null. Publique pour rester
+    // testable en VALEUR.
+    function listeDe(page) {
+        if (page == 1) { return "alertes"; }
+        if (page == 2) { return "fiches"; }
+        if (page == 5) { return "parkings"; }
+        if (page == PAGE_BALISES) { return "balises"; }
+        if (page == PAGE_PORTES) { return "portes"; }
+        return null;
+    }
+
+    hidden function menuGuidage() {
+        if (mGuidage.point() == null) {
+            setPage(PAGE_BALISES);
+            return;
+        }
+        var menu = new WatchUi.Menu2({:title => "Guidage"});
+        menu.addItem(new WatchUi.MenuItem("Balises", "changer de cible", :balises, {}));
+        menu.addItem(new WatchUi.MenuItem("Enregistrer", "dans mes lieux", :lieu, {}));
+        if (Cible.lire() != null) {
+            menu.addItem(new WatchUi.MenuItem("Arreter", null, :stop, {}));
+        }
+        WatchUi.pushView(menu, new GuidageDelegate(self), WatchUi.SLIDE_UP);
     }
 
     // Public pour rester testable en VALEUR (DessinTest.mc verifie que
@@ -246,6 +292,8 @@ class CockpitView extends WatchUi.View {
         if (n == PAGE_METEO) { return mMeteo; }
         if (n == PAGE_GUIDAGE) { return mGuidage; }
         if (n == PAGE_TIMELINE) { return mTimeline; }
+        if (n == PAGE_BALISES) { return mBalises; }
+        if (n == PAGE_PORTES) { return mPortes; }
         return mFrequentation;
     }
 
@@ -530,13 +578,16 @@ class CockpitView extends WatchUi.View {
         dc.setColor(Graphics.COLOR_WHITE, Graphics.COLOR_TRANSPARENT);
         dc.drawText(w / 2, 30, Graphics.FONT_XTINY, "ALERTES",
                     Graphics.TEXT_JUSTIFY_CENTER);
-        Pages.dessinerPiedHorsLigne(dc);
+        var horsLigne = Pages.dessinerPiedHorsLigne(dc);
         var al = (mState != null && mState["al"] != null) ? mState["al"] : [];
         if (al.size() == 0) {
             dc.setColor(Graphics.COLOR_DK_GRAY, Graphics.COLOR_TRANSPARENT);
             dc.drawText(w / 2, 130, Graphics.FONT_SMALL, "RAS",
                         Graphics.TEXT_JUSTIFY_CENTER);
             return;
+        }
+        if (!horsLigne) {
+            Pages.ecrirePied(dc, "START : detail", Graphics.COLOR_DK_GRAY);
         }
         // Le serveur borne deja a 5 alertes (watch_state.MAX_ALERTS), qui
         // tiennent toutes entre y=66 et y=186 (mesure au device, ecran

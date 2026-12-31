@@ -1,6 +1,8 @@
 """Blueprint de l'API montre.
 
-Lecture seule, authentifiee par jeton Bearer revocable. Aucun acces direct a
+Authentifiee par jeton Bearer revocable, en lecture seule a UNE exception pres :
+prendre en charge une alerte (/alertes/<id>/prendre), reservee aux jetons qui en
+ont recu le droit et soumise au CSRF comme toute ecriture. Aucun acces direct a
 Mongo depuis l'exterieur : cette couche est la seule surface exposee.
 """
 
@@ -16,6 +18,7 @@ from bson.objectid import ObjectId
 from flask import Blueprint, jsonify, request
 
 import watch_guidage
+import watch_listes
 import watch_meteo
 import watch_pages
 import watch_peaks
@@ -60,6 +63,18 @@ _timeline_cache = {"at": 0.0, "payload": None}
 METEO_CACHE_TTL_S = 300
 _meteo_cache = {"at": 0.0, "payload": None}
 
+# Listes a la demande (watch_listes). Les balises bougent : dix secondes. Le
+# calcul des portes et des terrains est plus lourd et change moins vite.
+LISTES_TTL_S = {"balises": 10, "portes": 30, "parkings": 60, "fiches": 20,
+                "alertes": 5, "point": 60}
+_listes_cache = {}
+
+# Positions du personnel, textes de main courante, detail des alertes : hors de
+# portee d'un jeton tant qu'un administrateur ne lui en a pas donne le droit.
+# Une montre se perd et son jeton est compile dans l'application.
+LISTES_SENSIBLES = frozenset(("balises", "fiches", "alertes", "point"))
+DROITS = ("terrain", "prendre")
+
 # Duree de l'alerte d'essai : deux reveils du service de fond (5 min chacun),
 # plus la marge d'un reveil retarde par la montre.
 TEST_DUREE = timedelta(minutes=12)
@@ -87,6 +102,7 @@ def reset_cache():
     _timeline_cache["payload"] = None
     _meteo_cache["at"] = 0.0
     _meteo_cache["payload"] = None
+    _listes_cache.clear()
 
 
 def reset_rate_limit():
@@ -265,8 +281,12 @@ def validate_config(payload):
     return True, None
 
 
-def _admin_guard():
-    """Renvoie une reponse d'erreur si l'appelant n'est pas admin, sinon None."""
+def _admin_guard(strict=False):
+    """Renvoie une reponse d'erreur si l'appelant n'est pas admin, sinon None.
+
+    `strict` : la page Montre accordee par un groupe ne suffit pas. Reserve a
+    ce qui donne acces a des donnees que ce groupe n'a pas forcement le droit
+    de lire (positions du personnel, textes des fiches)."""
     import jwt as pyjwt
     from app import (CODING, decoder_jeton_portail, APP_KEY,
                      SUPER_ADMIN_ROLE)
@@ -289,6 +309,8 @@ def _admin_guard():
     is_super_admin = SUPER_ADMIN_ROLE in (payload.get("global_roles") or [])
     role = (payload.get("roles_by_app") or {}).get(APP_KEY)
     if not is_super_admin and role != "admin":
+        if strict:
+            return jsonify({"ok": False, "error": "forbidden"}), 403
         # Page Montre accordee par un groupe (app.ADMIN_PAGE_REGISTRY).
         # Introuvable (module app reduit, tests) : on ferme.
         import app as _app
@@ -579,6 +601,208 @@ def _meteo_commune():
         _meteo_cache["payload"] = payload
         _meteo_cache["at"] = maintenant
     return payload
+
+
+# --- Listes a la demande et prise en charge ----------------------------
+
+
+def _evenement_liste(db, now_utc):
+    """L'evenement rapporte pendant le direct ; sinon celui du cockpit. Une
+    montre restee epinglee sur une epreuve close rendrait autrement une main
+    courante vide pendant que la SAISON vit."""
+    if watch_state.read_live_active(db):
+        event, year = _evenement_rapporte(db, now_utc)
+        if event and year is not None:
+            return event, year
+    import event_courant
+    event, year = event_courant.current_event(db)
+    return event, watch_state._safe_int(year)
+
+
+def _etat_balises(db, now_utc):
+    """L'etat de la page Suivi GPS, tous groupes actifs."""
+    import anoloc
+    import balises_mur
+    import event_courant
+    event, year = _evenement_liste(db, now_utc)
+    tablettes = {
+        gid: [balises_mur.tablette(t) for t in docs]
+        for gid, docs in anoloc._field_tablets_seeing_pair_by_group(db, event, year).items()}
+    paires = list(event_courant.active_pairs(db))
+    if event and year is not None and (event, year) not in paires:
+        paires.append((event, year))
+    return balises_mur.etat_mur(db, None, tablettes=tablettes, paires=paires,
+                                maxi=balises_mur.SUIVI_MAX_GROUPES)
+
+
+def _slugs_prenables(db):
+    """SOS et alertes en mode critique : la regle de app.prendre_alerte."""
+    return {"field_sos", "field-sos"} | {
+        d.get("slug") for d in db["cockpit_alert_definitions"].find(
+            {"display_mode": "critical"}, {"slug": 1})}
+
+
+def _calculer_liste(db, quoi, droit_prendre):
+    now_utc = datetime.now(timezone.utc)
+    if quoi == "balises":
+        return watch_listes.balises(_etat_balises(db, now_utc))
+    if quoi == "alertes":
+        return watch_listes.alertes(
+            db, watch_state.read_config(db).get("alerts"), now_utc,
+            _slugs_prenables(db) if droit_prendre else ())
+    if quoi == "point":
+        return watch_listes.point(db, now_utc)
+    if quoi == "fiches":
+        import app
+        event, year = _evenement_liste(db, now_utc)
+        saison = app.EC.is_saison(event)
+        filtre, depuis = app._pcorg_ouvertes(
+            {"$regex": "^PC[OS]\\." if saison else "^PCO"}, event, year)
+        return watch_listes.fiches(db, filtre, depuis)
+    event, year = _evenement_rapporte(db, now_utc)
+    if not event or year is None:
+        return []           # hors evenement : ni portes ni terrains en direct
+    if quoi == "portes":
+        import portes_etat
+        return watch_listes.portes(portes_etat.etat(db, event, year, vue="tv"))
+    import terrains_fill
+    donnees = terrains_fill.calculer(db, event, year, illisible_inconnu=True)
+    if not donnees["groups"]:
+        # `year` est tantot un entier, tantot une chaine selon la collection.
+        donnees = terrains_fill.calculer(db, event, str(year), illisible_inconnu=True)
+    return watch_listes.parkings(donnees["groups"])
+
+
+def _liste_commune(quoi, droit_prendre=False):
+    cle = (quoi, bool(droit_prendre) and quoi == "alertes")
+    maintenant = time.time()
+    garde = _listes_cache.get(cle)
+    if garde and maintenant - garde[0] < LISTES_TTL_S[quoi]:
+        return garde[1]
+    payload = {"ok": True, "q": quoi, "t": int(maintenant),
+               "l": _calculer_liste(_db(), quoi, droit_prendre)}
+    _listes_cache[cle] = (maintenant, payload)
+    return payload
+
+
+def _a_droit(jeton, droit):
+    """Vrai seulement si le droit vaut exactement True : absent = refuse."""
+    return ((jeton or {}).get("droits") or {}).get(droit) is True
+
+
+def _peut_prendre(jeton):
+    # Prendre en charge suppose de lire l'alerte.
+    return _a_droit(jeton, "prendre") and _a_droit(jeton, "terrain")
+
+
+@watch_bp.route("/liste/<quoi>", methods=["GET"])
+@bearer_required
+def liste(quoi):
+    """Une liste de watch_listes, demandee a l'ouverture de sa page."""
+    if quoi not in LISTES_TTL_S:
+        return jsonify({"ok": False, "error": "liste_inconnue"}), 404
+    # Avant toute lecture du cache, qui est commun a toutes les montres.
+    if quoi in LISTES_SENSIBLES and not _a_droit(request.watch_token, "terrain"):
+        return jsonify({"ok": False, "error": "droit_absent"}), 403
+    return jsonify(_liste_commune(quoi, _peut_prendre(request.watch_token)))
+
+
+@watch_bp.route("/csrf", methods=["GET"])
+@bearer_required
+def jeton_ecriture():
+    """Jeton CSRF et cookie de session qui le porte, pour l'unique ecriture.
+
+    Flask-WTF compare le jeton de l'en-tete a celui de la session, et la montre
+    ne sait pas lire un Set-Cookie. On lui donne donc les deux dans le corps ;
+    elle les renvoie tels quels et la verification reste celle de tout Cockpit,
+    sans aucune exemption."""
+    from flask import current_app, session
+    from flask_wtf.csrf import generate_csrf
+    if not _peut_prendre(request.watch_token):
+        return jsonify({"ok": False, "error": "droit_absent"}), 403
+    session.clear()         # une session neuve, qui ne porte que ce jeton
+    jeton = generate_csrf()
+    signeur = current_app.session_interface.get_signing_serializer(current_app)
+    reponse = jsonify({"ok": True, "x": jeton, "c": "%s=%s" % (
+        current_app.config["SESSION_COOKIE_NAME"], signeur.dumps(dict(session)))})
+    reponse.headers["Cache-Control"] = "no-store"
+    return reponse
+
+
+@watch_bp.route("/alertes/<alert_id>/prendre", methods=["POST"])
+@bearer_required
+def prendre_alerte(alert_id):
+    """<< Je prends >> depuis le poignet : meme effet que sur un poste."""
+    if not _peut_prendre(request.watch_token):
+        return jsonify({"ok": False, "error": "droit_absent"}), 403
+    try:
+        oid = ObjectId(alert_id)
+    except (InvalidId, TypeError):
+        return jsonify({"ok": False, "error": "invalid_id"}), 400
+    db = _db()
+    doc = db["cockpit_active_alerts"].find_one({"_id": oid}, {"definition_slug": 1})
+    slug = (doc or {}).get("definition_slug")
+    suivis = {r.get("slug") for r in watch_state.read_config(db).get("alerts") or []}
+    if not slug or slug not in suivis:
+        return jsonify({"ok": False, "error": "not_found"}), 404
+    import app
+    jeton = request.watch_token
+    corps, code = app.prendre_alerte(oid, slug, "%s (montre)" % jeton.get("label"),
+                                     jeton.get("created_by") or "")
+    reset_cache()
+    return jsonify(corps), code
+
+
+@watch_bp.route("/admin/tokens/<token_id>/droits", methods=["POST"])
+def admin_droits_token(token_id):
+    """Donne ou retire un droit a une montre. Administrateur seulement : un
+    groupe qui n'a que la page Montre ne doit pas pouvoir s'ouvrir par un jeton
+    ce que ses propres droits lui refusent."""
+    refus = _admin_guard(strict=True)
+    if refus:
+        return refus
+    corps = request.get_json(silent=True) or {}
+    droit, valeur = corps.get("droit"), corps.get("valeur") is True
+    if droit not in DROITS:
+        return jsonify({"ok": False, "error": "droit_inconnu"}), 400
+    try:
+        cible = ObjectId(token_id)
+    except (InvalidId, TypeError):
+        return jsonify({"ok": False, "error": "introuvable"}), 404
+    res = _db()["watch_tokens"].update_one(
+        {"_id": cible, "revoked": {"$ne": True}}, {"$set": {"droits." + droit: valeur}})
+    if not res.matched_count:
+        return jsonify({"ok": False, "error": "introuvable"}), 404
+    logger.warning("Montre %s : droit %s %s par %s", token_id, droit,
+                   "donne" if valeur else "retire", _admin_identity())
+    return jsonify({"ok": True, "droit": droit, "valeur": valeur})
+
+
+@watch_bp.route("/admin/listes", methods=["GET"])
+def admin_listes():
+    """Les listes que recoit la montre choisie, pour la simulation. Une source
+    en panne rend None, sans masquer les autres."""
+    refus = _admin_guard()
+    if refus:
+        return refus
+    db, jeton = _db(), None
+    try:
+        jeton = db["watch_tokens"].find_one({"_id": ObjectId(str(request.args.get("montre")))})
+    except (InvalidId, TypeError):
+        pass
+    sortie, complet = {}, _admin_guard(strict=True) is None
+    for quoi in LISTES_TTL_S:
+        # Ce que CETTE montre recevrait, et jamais plus que ce que la personne
+        # qui regarde a le droit de lire.
+        if quoi in LISTES_SENSIBLES and not (complet and _a_droit(jeton, "terrain")):
+            sortie[quoi] = "droit"
+            continue
+        try:
+            sortie[quoi] = _liste_commune(quoi, _peut_prendre(jeton))["l"]
+        except Exception:
+            logger.exception("Liste montre %s illisible", quoi)
+            sortie[quoi] = None
+    return jsonify({"ok": True, "listes": sortie})
 
 
 # --- Apercu et essai : page d'administration --------------------------

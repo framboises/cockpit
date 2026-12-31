@@ -144,6 +144,14 @@ module Pages {
         return true;
     }
 
+    function couper(dc, texte, font, dispo) {
+        var t = texte;
+        while (t.length() > 1 && dc.getTextWidthInPixels(t, font) > dispo) {
+            t = t.substring(0, t.length() - 1);
+        }
+        return t;
+    }
+
     function ecrirePied(dc, texte, couleur) {
         var h = dc.getFontHeight(Graphics.FONT_XTINY);
         var y = dc.getHeight() - h - 17;

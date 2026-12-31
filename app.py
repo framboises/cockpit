@@ -5611,30 +5611,38 @@ def take_active_alert(alert_id):
     allowed = _get_user_alert_slugs(user)
     if allowed is not None and slug not in allowed:
         return jsonify({"ok": False, "error": "not_found"}), 404
+    name = _pcorg_operator(user) or user.get("email", "?")
+    corps, code = prendre_alerte(oid, slug, name, user.get("email", ""))
+    return jsonify(corps), code
+
+
+def prendre_alerte(oid, slug, name, email):
+    """Prise en compte d'une alerte, commune au poste et a la montre
+    (watch_api). L'appelant a verifie que l'utilisateur voit ce slug.
+    Rend (dict, code HTTP)."""
     is_sos = slug in ("field_sos", "field-sos")
     def_doc = COL_ALERT_DEFS.find_one({"slug": slug}) or {"slug": slug}
     meta = _alert_def_meta(def_doc)
     if not is_sos and meta["display_mode"] != "critical":
-        return jsonify({"ok": False, "error": "not_takeable"}), 400
+        return {"ok": False, "error": "not_takeable"}, 400
 
-    name = _pcorg_operator(user) or user.get("email", "?")
     now = datetime.now(timezone.utc)
     doc = COL_ACTIVE_ALERTS.find_one_and_update(
         {"_id": oid, "taken_at": {"$exists": False}},
-        {"$set": {"taken_at": now, "taken_by": user.get("email", ""), "taken_by_name": name}},
+        {"$set": {"taken_at": now, "taken_by": email, "taken_by_name": name}},
         return_document=ReturnDocument.AFTER,
     )
     if doc is None:
         cur = COL_ACTIVE_ALERTS.find_one({"_id": oid}, {"taken_at": 1, "taken_by_name": 1})
         if not cur:
-            return jsonify({"ok": False, "error": "not_found"}), 404
+            return {"ok": False, "error": "not_found"}, 404
         taken = cur.get("taken_at")
         if isinstance(taken, datetime) and taken.tzinfo is None:
             taken = taken.replace(tzinfo=timezone.utc)
         # Deja pris par quelqu'un d'autre (ou par soi sur un autre poste)
-        return jsonify({"ok": False, "error": "already_taken",
-                        "taken_by_name": cur.get("taken_by_name"),
-                        "taken_at": taken.isoformat() if isinstance(taken, datetime) else None}), 409
+        return {"ok": False, "error": "already_taken",
+                "taken_by_name": cur.get("taken_by_name"),
+                "taken_at": taken.isoformat() if isinstance(taken, datetime) else None}, 409
 
     ad = doc.get("actionData") or {}
     heure = now.astimezone(ZoneInfo("Europe/Paris")).strftime("%H:%M")
@@ -5646,7 +5654,7 @@ def take_active_alert(alert_id):
                             PH.make_entry(name, texte),
                             inc_bounce=True)
         except Exception:
-            logger.exception("Chronologie prise en compte alerte %s", alert_id)
+            logger.exception("Chronologie prise en compte alerte %s", oid)
     if is_sos and ad.get("device_id"):
         try:
             db["field_messages"].insert_one({
@@ -5658,7 +5666,7 @@ def take_active_alert(alert_id):
                 "title": "SOS pris en charge",
                 "body": "%s (PC org) a pris en charge votre SOS a %s." % (name, heure),
                 "priority": "high",
-                "from": user.get("email", ""),
+                "from": email,
                 "createdAt": now,
                 "expiresAt": now + timedelta(days=7),
                 "ack_at": None,
@@ -5666,10 +5674,10 @@ def take_active_alert(alert_id):
             from field import send_push_to_device
             send_push_to_device(db, ObjectId(ad["device_id"]), "SOS pris en charge",
                                 "%s (PC org) a pris en charge votre SOS." % name,
-                                url="/field", tag="field-sos-taken-" + str(alert_id))
+                                url="/field", tag="field-sos-taken-" + str(oid))
         except Exception:
-            logger.exception("Notification tablette prise en charge SOS %s", alert_id)
-    return jsonify({"ok": True, "taken_by_name": name, "taken_at": now.isoformat()})
+            logger.exception("Notification tablette prise en charge SOS %s", oid)
+    return {"ok": True, "taken_by_name": name, "taken_at": now.isoformat()}, 200
 
 
 # ---------------------------------------------------------------------------
