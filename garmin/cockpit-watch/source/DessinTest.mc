@@ -1,3 +1,4 @@
+using Toybox.WatchUi;
 using Toybox.Test;
 using Toybox.Graphics;
 using Toybox.Time;
@@ -960,18 +961,20 @@ function testDessinChaquePageNeLevePas(logger) {
     return true;
 }
 
-// Menu de saut (SautMenu) : sept entrees dans l'ordre attendu, les six pages
-// du cycle puis les editions -- verifie en VALEUR (id + libelle de chaque
+// Menu de saut (SautMenu) : les dix pages du cycle, les listes, puis les
+// editions -- verifie en VALEUR (id + libelle de chaque
 // entree), pas seulement que la construction ne leve pas. Un oubli d'entree
 // ou un mauvais ordre serait invisible a un simple "ne leve pas".
 
 (:test)
-function testSautMenuSeptEntreesDansLOrdre(logger) {
+function testSautMenuEntreesDansLOrdre(logger) {
     var menu = new SautMenu();
     var labels = ["Tableau de bord", "Alertes", "Main courante", "Trafic",
                   "Meteo", "Frequentation", "Guidage", "Timeline",
-                  "Pics par edition"];
-    var ids = [0, 1, 2, 3, 4, 5, 6, 7, -1];
+                  "Balises", "Portes", "Alertes en detail", "Fiches ouvertes",
+                  "Terrains", "Point de situation", "Pics par edition"];
+    var ids = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, "alertes", "fiches", "parkings",
+               "point", -1];
     for (var i = 0; i < labels.size(); i += 1) {
         var item = menu.getItem(i);
         Test.assert(item != null);
@@ -1144,13 +1147,13 @@ function testGpsEteintALaFermetureDeLApp(logger) {
 
 (:test)
 function testStartEnregistreLeWaypointSurLaPageGuidage(logger) {
-    // Sur cette page, START ne doit PAS rafraichir : il pousse le point
-    // dans les lieux enregistres. Un cablage inverse ne leve rien.
+    // Sur cette page, START ouvre un menu dont "Enregistrer" pousse le point
+    // dans les lieux. Un cablage inverse ne leve rien.
     guidagePages(GD_HOUX);
     var vue = new CockpitView();
     vue.setPage(CockpitView.PAGE_GUIDAGE);
     var guidage = vue.pageView(CockpitView.PAGE_GUIDAGE);
-    vue.onSelectPressed();
+    new GuidageDelegate(vue).onSelect(new WatchUi.MenuItem("", null, :lieu, {}));
     // Le pied de page affiche la confirmation : c'est la trace observable
     // de l'enregistrement.
     var dc = dcEnregistrement();

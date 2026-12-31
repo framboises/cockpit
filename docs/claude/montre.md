@@ -3,7 +3,7 @@
 ## Montre connectée (app Connect IQ, `garmin/cockpit-watch/`)
 
 Une app Garmin (tactix 8 Solar / fēnix 8 Solar 51 mm, sideload uniquement)
-affiche au poignet du directeur des opérations adjoint huit pages en cycle
+affiche au poignet du directeur des opérations adjoint dix pages en cycle
 (HAUT/BAS) : tableau de bord, alertes, main courante PC org, trafic, météo,
 fréquentation, guidage, timeline ; plus un menu de saut (MENU) et une page
 « Pics par édition ».
@@ -449,3 +449,31 @@ montre exclut du pic les relevés d'avant, le mur non.
 
 Un point expire après 12 h. `served_at` dit que la montre l'a reçu, pas que le
 porteur l'a lu.
+
+### Listes, droits et « Je prends » (`watch_listes.py`, 31/12/2026)
+
+`GET /liste/<quoi>` (`balises`, `portes`, `parkings`, `fiches`, `alertes`, `point`), à la demande, une seule
+forme de ligne : `[titre, détail, niveau, lat, lon, id, epoch, texte, prenable]`. Calculs des murs
+(`balises_mur`, `portes_etat`, `terrains_fill`), jamais recopiés. Côté montre : `Listes.mc`, `ListeView.mc`
+(pages Balises et Portes, menu natif), `DetailView.mc`, `Gps.mc`.
+
+⚠️ **SÉCURITÉ, NON NÉGOCIABLE** :
+- Un jeton sans droit ne lit que des agrégats. `LISTES_SENSIBLES` (balises, fiches, alertes, point) exigent
+  `droits.terrain`, prendre en charge exige en plus `droits.prendre`. Absent = refusé (`is True`), contrôle
+  AVANT le cache commun.
+- Les droits se donnent dans `/watch-admin` par un **administrateur Cockpit** (`_admin_guard(strict=True)`) : la
+  page Montre accordée à un groupe ne suffit pas, sinon ce groupe s'ouvrirait par un jeton ce qu'on lui refuse.
+  Même règle pour voir ces listes dans l'aperçu.
+- **Aucune exemption CSRF.** `GET /csrf` rend un jeton CSRF et le cookie de session signé qui le porte (session
+  neuve, rien d'autre dedans) ; la montre les renvoie avec `Referer`. Seule écriture possible :
+  `POST /alertes/<id>/prendre`, sur les slugs cochés, par `app.prendre_alerte`, commun avec le poste.
+- La position du porteur ne quitte jamais la montre : distances et tri y sont calculés. Listes en mémoire vive
+  seulement ; seule la cible choisie (`Cible`, 12 h) est en Storage. L'IMEI n'est pas envoyé.
+
+Cible au poignet et point envoyé par Cockpit : la plus récente intention gagne (`gs` mémorisé au choix). Une
+balise est redemandée toutes les 30 s sur la page Guidage ; sortie de la liste, elle est dite « muette » et sa
+dernière position reste. Le GPS passe par `Gps` (inscription par nom), l'ordre onHide / onShow n'étant pas
+garanti. Hors direct, les listes suivent l'événement courant de Cockpit, pas l'épreuve épinglée.
+
+Simulateur Garmin : l'app s'ouvre sur la **glance** ; pour un essai réseau local, retirer la glance dans une
+copie et décocher `Use Device HTTPS Requirements` (sinon code -1001).

@@ -17,10 +17,13 @@
   var C = { blanc: '#ffffff', gris: '#aaaaaa', sombre: '#7a7a7a', rouge: '#ff3b30',
             orange: '#ff8c1a', jaune: '#ffd400', vert: '#00d455' };
   var NOMS = ['Tableau de bord', 'Alertes', 'Main courante', 'Trafic', 'Meteo',
-              'Frequentation', 'Guidage', 'Timeline'];
+              'Frequentation', 'Guidage', 'Timeline', 'Balises', 'Portes'];
   var PERIODE_MS = 30000;
 
-  var sim = { data: null, page: 0, sous: 0, ecarts: {}, recuA: 0, enCours: false };
+  // Le porteur n'est nulle part ici : centre du circuit, regard au nord.
+  var ICI = [47.93827, 0.22295];
+  // `pile` : ce qui est ouvert par-dessus la page (menu, detail, confirmation).
+  var sim = { listes: null, pile: [], cible: null, data: null, page: 0, sous: 0, ecarts: {}, recuA: 0, enCours: false };
 
   function $(id) { return document.getElementById(id); }
 
@@ -203,6 +206,7 @@
     var al = d.state.al || [];
     if (!al.length) { texte(ctx, W / 2, 130, 'RAS', 'S', C.sombre); }
     al.forEach(function (a, i) { centre(ctx, 66 + 30 * i, a.m, niveau(a.l)); });
+    if (al.length) { centre(ctx, 241, 'START : detail', C.sombre); }
   }
 
   function icone(ctx, cle, x, y) {
@@ -406,21 +410,193 @@
     pied(ctx, st.st);
   }
 
+  // --- Listes (Listes.mc, ListeView.mc, DetailView.mc) --------------------
+  // Une ligne : [titre, detail, niveau, lat, lon, id, epoch, texte, prenable].
+  var LISTE_DE = { 1: 'alertes', 2: 'fiches', 5: 'parkings', 8: 'balises', 9: 'portes' };
+  var NOM_LISTE = { balises: 'Balises', portes: 'Portes', parkings: 'Terrains',
+                    fiches: 'Fiches', alertes: 'Alertes', point: 'Situation' };
+
+  function rad(x) { return x * Math.PI / 180; }
+  function distance(lat, lon) {
+    if (nul(lat)) { return null; }
+    var a = Math.pow(Math.sin(rad(lat - ICI[0]) / 2), 2) + Math.cos(rad(ICI[0])) * Math.cos(rad(lat))
+      * Math.pow(Math.sin(rad(lon - ICI[1]) / 2), 2);
+    return 2 * 6371000 * Math.asin(Math.min(1, Math.sqrt(a)));
+  }
+  function cap(lat, lon) {
+    var dl = rad(lon - ICI[1]), p1 = rad(ICI[0]), p2 = rad(lat);
+    return Math.atan2(Math.sin(dl) * Math.cos(p2),
+                      Math.cos(p1) * Math.sin(p2) - Math.sin(p1) * Math.cos(p2) * Math.cos(dl));
+  }
+  function metres(m) {
+    return nul(m) ? DASH : m < 10000 ? ent(m) + ' m' : fixe(m / 1000, 1) + ' km';
+  }
+  function lignesDe(quoi) {
+    var l = sim.listes && sim.listes[quoi];
+    if (!Array.isArray(l)) { return []; }
+    return quoi !== 'balises' ? l : l.slice().sort(function (a, b) {
+      return distance(a[3], a[4]) - distance(b[3], b[4]);
+    });
+  }
+  function motif(quoi) {
+    var l = sim.listes && sim.listes[quoi];
+    if (l === 'droit') { return 'droit absent'; }
+    if (!Array.isArray(l)) { return sim.listes ? 'serveur HS' : 'chargement...'; }
+    return l.length ? null : 'rien a signaler';
+  }
+  function ageNotable(l) {
+    return nul(l[6]) || maintenant() - l[6] < 120 ? null : age(maintenant() - l[6]);
+  }
+  function sousTitre(quoi, l) {
+    var t = (quoi === 'balises' ? metres(distance(l[3], l[4])) + ' . ' : '') + l[1];
+    var a = quoi === 'portes' ? null : ageNotable(l);
+    return a ? t + ' . ' + a : t;
+  }
+
+  function pageListe(quoi) {
+    return function (ctx) {
+      centre(ctx, 26, quoi === 'balises' ? 'BALISES' : 'PORTES', C.gris);
+      var m = motif(quoi);
+      if (m) {
+        texte(ctx, R, 123, m, 'S', C.sombre);
+        if (m === 'droit absent') { texte(ctx, R, 163, 'a cocher dans Cockpit', 'X', C.sombre); }
+        return;
+      }
+      var lignes = lignesDe(quoi);
+      lignes.slice(0, 4).forEach(function (l, i) {
+        var y = 58 + 47 * i, demi = (corde(y, 22) - 16) / 2;
+        var droite = quoi === 'balises' ? metres(distance(l[3], l[4])) : '';
+        texte(ctx, R - demi, y, couper(ctx, l[0], 'X', demi * 2 - 8 - largeur(ctx, droite, 'X')), 'X', C.blanc, 'left');
+        texte(ctx, R + demi, y, droite, 'X', C.blanc, 'right');
+        var a = quoi === 'balises' ? ageNotable(l) : null;
+        demi = (corde(y + 19, 22) - 16) / 2;
+        texte(ctx, R - demi, y + 19, couper(ctx, l[1] + (a ? ' . ' + a : ''), 'X', demi * 2),
+              'X', l[2] ? niveau(l[2]) : C.gris, 'left');
+      });
+      centre(ctx, 241, 'START : les ' + lignes.length, C.sombre);
+    };
+  }
+
+  // Menu natif Garmin, en plus simple : l'element vise au centre.
+  function dessinerMenu(ctx, m) {
+    centre(ctx, 22, m.titre, C.gris);
+    ctx.fillStyle = '#1d2733';
+    ctx.fillRect(0, 104, W, 76);
+    [-1, 0, 1].forEach(function (k) {
+      var e = m.items[m.i + k];
+      if (!e) { return; }
+      if (k === 0) {
+        centre(ctx, e[1] ? 108 : 124, e[0], C.blanc, 'S');
+        if (e[1]) { centre(ctx, 146, e[1], C.gris); }
+      } else { centre(ctx, k < 0 ? 66 : 196, e[0], C.sombre); }
+    });
+    centre(ctx, 241, (m.i + 1) + ' / ' + m.items.length, C.sombre);
+  }
+
+  function mettreEnLignes(ctx, t) {
+    var dispo = Math.min(corde(76, 22), corde(208, 22)) - 8, lignes = [], ligne = '';
+    t.split(' ').forEach(function (mot) {
+      var essai = ligne ? ligne + ' ' + mot : mot;
+      if (ligne && largeur(ctx, essai, 'X') > dispo) { lignes.push(ligne); ligne = mot; } else { ligne = essai; }
+    });
+    return ligne ? lignes.concat(ligne) : lignes;
+  }
+
+  function dessinerDetail(ctx, v) {
+    var l = v.ligne, lignes = mettreEnLignes(ctx, l[7]);
+    v.nb = lignes.length;
+    centre(ctx, 24, l[0], l[2] ? niveau(l[2]) : C.blanc);
+    centre(ctx, 47, (nul(l[6]) ? '' : age(maintenant() - l[6]) + ' . ') + l[1], C.gris);
+    lignes.slice(v.haut, v.haut + 7).forEach(function (t, i) { centre(ctx, 76 + 22 * i, t, C.blanc); });
+    var pied = v.etat || (!nul(l[3]) || l[8] ? 'START : agir' : v.haut + 7 < v.nb ? 'BAS : suite' : '');
+    if (pied) { centre(ctx, 241, pied, v.etat ? C.orange : C.sombre); }
+  }
+
+  function menuListe(quoi) {
+    var m = motif(quoi);
+    return { type: 'menu', quoi: quoi, titre: NOM_LISTE[quoi], i: 0,
+      items: m ? [[m, m === 'droit absent' ? 'a cocher dans Cockpit' : '']]
+        : lignesDe(quoi).map(function (l) {
+          return [l[0], sousTitre(quoi, l), function () {
+            if (quoi === 'balises') { viser(l, true); }
+            else { sim.pile.push({ type: 'detail', ligne: l, haut: 0 }); }
+          }];
+        }) };
+  }
+
+  function viser(l, suivre) {
+    sim.cible = { n: l[0], lat: l[3], lon: l[4], t: l[6], i: suivre ? l[5] : null,
+                  gs: sim.data && sim.data.state.gs };
+    aller(6);
+  }
+
+  function menuDetail(v) {
+    var items = [];
+    if (v.ligne[8]) {
+      items.push(['Je prends', 'vu par tout le PC', function () {
+        sim.pile.pop();
+        sim.pile.push({ type: 'menu', titre: 'Prendre en charge ?', i: 0, items: [
+          ['Oui', '', function () { sim.pile.pop(); v.etat = 'non envoye ici'; }],
+          ['Non', '', function () { sim.pile.pop(); }]] });
+      }]);
+    }
+    if (!nul(v.ligne[3])) { items.push(["M'y guider", '', function () { viser(v.ligne, false); }]); }
+    if (items.length) { sim.pile.push({ type: 'menu', titre: 'Agir', i: 0, items: items }); }
+  }
+
+  function menuSaut() {
+    var page = function (i) { return [NOMS[i], '', function () { aller(i); }]; };
+    var liste = function (nom, quoi) {
+      return [nom, '', function () { sim.pile = [menuListe(quoi)]; }];
+    };
+    sim.pile = [{ type: 'menu', titre: 'Aller a', i: 0, items: NOMS.map(function (_n, i) { return page(i); })
+      .concat([liste('Alertes en detail', 'alertes'), liste('Fiches ouvertes', 'fiches'),
+               liste('Terrains', 'parkings'), liste('Point de situation', 'point'),
+               ['Pics par edition', 'non simule ici']]) }];
+  }
+
+  // Le point vise : choisi au poignet, ou envoye ensuite depuis Cockpit.
+  function pointVise(d) {
+    var c = sim.cible;
+    if (c && d.state.gs !== null && d.state.gs !== undefined && d.state.gs !== c.gs) { c = sim.cible = null; }
+    if (!c) { return d.state.gd; }
+    var liste = sim.listes && sim.listes.balises;
+    if (c.i && Array.isArray(liste)) {
+      var l = liste.filter(function (x) { return x[5] === c.i; })[0];
+      c.muette = !l;
+      if (l) { c.lat = l[3]; c.lon = l[4]; c.t = l[6]; }
+    }
+    return c;
+  }
+
+  function menuGuidage() {
+    if (!pointVise(sim.data)) { aller(8); return; }
+    var items = [['Balises', 'changer de cible', function () { aller(8); }],
+                 ['Enregistrer', 'dans mes lieux', function () { sim.pile = []; }]];
+    if (sim.cible) { items.push(['Arreter', '', function () { sim.cible = null; sim.pile = []; }]); }
+    sim.pile = [{ type: 'menu', titre: 'Guidage', i: 0, items: items }];
+  }
+
   function pageGuidage(ctx, d) {
-    var gd = d.state.gd;
+    var gd = pointVise(d);
     centre(ctx, 26, 'GUIDAGE', C.gris);
     if (!gd) {
       texte(ctx, W / 2, 106, 'aucun point', 'S', C.sombre);
-      texte(ctx, W / 2, 146, 'envoye depuis le cockpit', 'X', C.sombre);
-      texte(ctx, W / 2, 174, 'START l\'enregistrera', 'X', C.sombre);
+      texte(ctx, W / 2, 146, 'choisir une balise', 'X', C.sombre);
+      texte(ctx, W / 2, 174, 'avec START', 'X', C.sombre);
       return;
     }
-    // La position du porteur n'existe que sur la montre.
-    ctx.beginPath(); ctx.arc(R, 112, 30, 0, 2 * Math.PI);
-    ctx.strokeStyle = C.sombre; ctx.lineWidth = 3; ctx.stroke();
-    texte(ctx, W / 2, 160, DASH, 'M', C.blanc);
-    centre(ctx, 201, gd.n || '', C.gris);
-    centre(ctx, 241, 'recherche GPS', C.sombre);
+    var angle = cap(gd.lat, gd.lon), pt = function (r, a) {
+      return [R + r * Math.sin(a), 112 - r * Math.cos(a)];
+    };
+    ctx.beginPath();
+    [pt(44, angle), pt(31.7, angle + rad(140)), pt(12.3, angle + Math.PI), pt(31.7, angle - rad(140))]
+      .forEach(function (p, i) { ctx[i ? 'lineTo' : 'moveTo'](p[0], p[1]); });
+    ctx.closePath(); ctx.fillStyle = C.vert; ctx.fill();
+    texte(ctx, W / 2, 160, metres(distance(gd.lat, gd.lon)), 'M', C.blanc);
+    var vieux = gd.i && !nul(gd.t) && maintenant() - gd.t >= 120;
+    centre(ctx, 201, (vieux ? 'il y a ' + age(maintenant() - gd.t) + ' . ' : '') + (gd.n || ''), C.gris);
+    centre(ctx, 241, gd.muette ? 'balise muette' : 'position simulee', gd.muette ? C.rouge : C.sombre);
   }
 
   function libelle(ctx, v, f, dispo) {
@@ -462,7 +638,8 @@
 
   var PAGES = [pageMain, pageAlertes, pageMainCourante,
     function (ctx, d, s, t) { pageTrafic(ctx, d, s, t); pagination(ctx, s, t); },
-    pageMeteo, pageFrequentation, pageGuidage, pageTimeline];
+    pageMeteo, pageFrequentation, pageGuidage, pageTimeline,
+    pageListe('balises'), pageListe('portes')];
 
   function nbSous(page) {
     var d = sim.data;
@@ -475,7 +652,7 @@
     return 1;
   }
 
-  function dessiner(canvas, page, sous) {
+  function dessiner(canvas, page, sous, vignette) {
     var taille = canvas.clientWidth || 280, dpr = window.devicePixelRatio || 1;
     canvas.width = canvas.height = Math.round(taille * dpr);
     var ctx = canvas.getContext('2d');
@@ -483,24 +660,94 @@
     calibrer(ctx);
     ctx.beginPath(); ctx.arc(R, R, R, 0, 2 * Math.PI); ctx.clip();
     ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, W);
-    if (sim.data) { PAGES[page](ctx, sim.data, sous, nbSous(page)); }
+    var haut = vignette ? null : sommet();
+    if (!sim.data) { return; }
+    if (haut) { (haut.type === 'menu' ? dessinerMenu : dessinerDetail)(ctx, haut); return; }
+    PAGES[page](ctx, sim.data, sous, nbSous(page));
   }
 
+  function sommet() { return sim.pile[sim.pile.length - 1]; }
+
   function rendre() {
-    var total = nbSous(sim.page);
+    var total = nbSous(sim.page), haut = sommet();
     if (sim.sous >= total) { sim.sous = total - 1; }
     dessiner($('watch-sim-ecran'), sim.page, sim.sous);
-    $('watch-sim-nom').textContent = (sim.page + 1) + '/8 — ' + NOMS[sim.page]
-      + (total > 1 ? ' (ecran ' + (sim.sous + 1) + '/' + total + ')' : '');
-    $('watch-sim-start').disabled = total < 2;
+    $('watch-sim-nom').textContent = haut
+      ? (haut.type === 'menu' ? haut.titre + ' : ' + haut.items[haut.i][0] : haut.ligne[0])
+      : (sim.page + 1) + '/' + NOMS.length + ' — ' + NOMS[sim.page]
+        + (total > 1 ? ' (ecran ' + (sim.sous + 1) + '/' + total + ')' : '');
+    $('watch-sim-aide').textContent = aide(total, haut);
     document.querySelectorAll('.watch-sim-vignette').forEach(function (b, i) {
       b.classList.toggle('is-active', i === sim.page);
       b.setAttribute('aria-pressed', i === sim.page ? 'true' : 'false');
-      dessiner(b.querySelector('canvas'), i, 0);
+      dessiner(b.querySelector('canvas'), i, 0, true);
     });
   }
 
-  function aller(page) { sim.page = (page + 8) % 8; sim.sous = 0; rendre(); }
+  // Ce que fait START ici : la question que pose un bouton nu.
+  function aide(total, haut) {
+    if (haut) { return 'UP / DOWN : parcourir. START : choisir. BACK : revenir.'; }
+    var liste = LISTE_DE[sim.page];
+    return 'START : ' + (total > 1 ? 'ecran suivant' : liste ? 'ouvrir la liste ' + NOM_LISTE[liste]
+      : sim.page === 6 ? 'choisir une cible' : 'actualiser') + '. UP long : menu.';
+  }
+
+  function aller(page) {
+    sim.page = (page + NOMS.length) % NOMS.length;
+    sim.sous = 0;
+    sim.pile = [];
+    rendre();
+  }
+
+  // Memes effets que CockpitDelegate et les delegues des menus.
+  function appuyer(touche) {
+    if (!sim.data) { return; }
+    var haut = sommet(), pas = touche === 'down' ? 1 : -1;
+    if (touche === 'light') { $('watch-sim-ecran').classList.toggle('is-eclaire'); return; }
+    if (touche === 'menu') { if (!haut) { menuSaut(); } }
+    else if (touche === 'back') {
+      if (!haut) { $('watch-sim-aide').textContent = 'BACK ici ferme l\'application sur la montre.'; return; }
+      sim.pile.pop();
+    } else if (touche === 'start') {
+      if (haut && haut.type === 'detail') { menuDetail(haut); }
+      else if (haut) { var agir = haut.items[haut.i][2]; if (agir) { agir(); } }
+      else if (nbSous(sim.page) > 1) { sim.sous = (sim.sous + 1) % nbSous(sim.page); }
+      else if (sim.page === 6) { menuGuidage(); }
+      else if (LISTE_DE[sim.page]) { sim.pile = [menuListe(LISTE_DE[sim.page])]; }
+      else { actualiser(); }
+    } else if (haut && haut.type === 'detail') {
+      haut.haut = Math.max(0, Math.min(haut.haut + 6 * pas, haut.nb - 7));
+    } else if (haut) { haut.i = (haut.i + pas + haut.items.length) % haut.items.length; }
+    else { aller(sim.page + pas); return; }
+    rendre();
+  }
+
+  function brancherBoutons() {
+    var APPUI_LONG_MS = 600;
+    document.querySelectorAll('.watch-sim-touche').forEach(function (b) {
+      var touche = b.getAttribute('data-touche'), minuterie = null, long = false;
+      b.addEventListener('pointerdown', function () {
+        long = false;
+        if (touche !== 'up') { return; }
+        minuterie = setTimeout(function () { long = true; appuyer('menu'); }, APPUI_LONG_MS);
+      });
+      ['pointerup', 'pointerleave', 'pointercancel'].forEach(function (e) {
+        b.addEventListener(e, function () { clearTimeout(minuterie); });
+      });
+      b.addEventListener('click', function () {
+        if (long) { long = false; return; }
+        appuyer(touche);
+      });
+      b.addEventListener('contextmenu', function (e) { e.preventDefault(); });
+    });
+    $('watch-sim-boitier').addEventListener('keydown', function (e) {
+      var t = { ArrowUp: 'up', ArrowDown: 'down', Enter: 'start', Escape: 'back', m: 'menu', M: 'menu' }[e.key];
+      // Entree sur un poussoir garde son propre clic.
+      if (!t || (e.key === 'Enter' && e.target !== this)) { return; }
+      e.preventDefault();
+      appuyer(t);
+    });
+  }
 
   // --- Controle face aux murs ----------------------------------------------
   function lire(url) {
@@ -658,7 +905,19 @@
     if (sim.enCours) { return; }
     sim.enCours = true;
     var choix = $('watch-guidage-token');
-    lire(API + '/apercu?montre=' + encodeURIComponent((choix && choix.value) || '')).then(function (d) {
+    var montre = encodeURIComponent((choix && choix.value) || '');
+    // A part : une liste lente ne doit pas retarder l'apercu.
+    lire(API + '/listes?montre=' + montre).then(function (r) {
+      sim.listes = r && r.ok ? r.listes : {};
+      // Liste ouverte avant l'arrivee des donnees : la remplir sans la refermer.
+      sim.pile.forEach(function (v) {
+        if (!v.quoi) { return; }
+        v.items = menuListe(v.quoi).items;
+        v.i = Math.min(v.i, v.items.length - 1);
+      });
+      rendre();
+    });
+    lire(API + '/apercu?montre=' + montre).then(function (d) {
       if (!d || !d.ok) {
         // Ne jamais laisser un ancien ecran passer pour l'etat courant.
         sim.data = null;
@@ -698,12 +957,7 @@
       b.addEventListener('click', function () { aller(i); });
       bande.appendChild(b);
     });
-    $('watch-sim-prec').addEventListener('click', function () { aller(sim.page - 1); });
-    $('watch-sim-suiv').addEventListener('click', function () { aller(sim.page + 1); });
-    $('watch-sim-start').addEventListener('click', function () {
-      sim.sous = (sim.sous + 1) % nbSous(sim.page);
-      rendre();
-    });
+    brancherBoutons();
     $('watch-sim-maj').addEventListener('click', actualiser);
     $('watch-guidage-token').addEventListener('change', actualiser);
     window.addEventListener('resize', rendre);
@@ -716,5 +970,5 @@
   });
 
   // Pour la recette en console, et pour rafraichir apres une alerte d'essai.
-  window.WatchSimulation = { actualiser: actualiser, aller: aller };
+  window.WatchSimulation = { actualiser: actualiser, aller: aller, appuyer: appuyer };
 }());

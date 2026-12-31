@@ -41,21 +41,18 @@ class GuidageView extends WatchUi.View {
     function activer() {
         if (mActive) { return; }
         mActive = true;
-        Position.enableLocationEvents(Position.LOCATION_CONTINUOUS,
-                                       method(:surPosition));
+        Gps.demarrer("guidage", method(:surPosition));
         Sensor.enableSensorEvents(method(:surCapteur));
         // Une position peut deja etre connue (une autre app a laisse un fix
         // recent) : la lire tout de suite evite d'afficher << recherche >>
         // pendant une seconde alors qu'on sait deja ou l'on est.
-        surPosition(Position.getInfo());
         surCapteur(Sensor.getInfo());
     }
 
     function desactiver() {
         if (!mActive) { return; }
         mActive = false;
-        Position.enableLocationEvents(Position.LOCATION_DISABLE,
-                                       method(:surPosition));
+        Gps.arreter("guidage");
         Sensor.enableSensorEvents(null);
         // Les mesures sont OUBLIEES en sortant. Les garder ferait afficher,
         // au retour sur la page, une fleche calculee sur une position
@@ -93,6 +90,13 @@ class GuidageView extends WatchUi.View {
             // a l'utilisateur de savoir s'il peut s'y fier.
             mPosition = [deg[0], deg[1]];
         }
+        // Une balise se deplace : sa position est redemandee toutes les 30 s,
+        // seulement tant que cette page est a l'ecran.
+        var c = Cible.lire();
+        if (c != null && c["i"] != null) {
+            Listes.charger("balises");
+            Cible.suivre();
+        }
         WatchUi.requestUpdate();
     }
 
@@ -112,7 +116,9 @@ class GuidageView extends WatchUi.View {
     // --- Lecture du point ----------------------------------------------
 
     function point() {
-        return Pages.bloc(Cache.loadPages(), "gd");
+        // Choisie au poignet, ou envoyee depuis Cockpit : cf. Cible.
+        var c = Cible.lire();
+        return c != null ? c : Pages.bloc(Cache.loadPages(), "gd");
     }
 
     // Distance en metres jusqu'au point, ou null si l'un des deux bouts
@@ -197,17 +203,11 @@ class GuidageView extends WatchUi.View {
             dc.drawText(w / 2, dc.getHeight() / 2 - hS, Graphics.FONT_SMALL,
                         "aucun point", Graphics.TEXT_JUSTIFY_CENTER);
             dc.drawText(w / 2, dc.getHeight() / 2 + 6, Graphics.FONT_XTINY,
-                        "envoye depuis le cockpit",
+                        "choisir une balise",
                         Graphics.TEXT_JUSTIFY_CENTER);
-            // L'indice sur START vit ICI, et pas dans le pied de page de
-            // l'ecran guide : la corde n'y fait que 134 px (mesuree), ou
-            // "GPS faible . START = enregistrer" sortait tronque a
-            // "GPS faible . STA". Cet ecran-la est de toute facon celui que
-            // l'on voit presque toujours -- c'est le bon endroit pour
-            // apprendre le geste.
             dc.drawText(w / 2, dc.getHeight() / 2 + 6 + hX + 6,
                         Graphics.FONT_XTINY,
-                        "START l'enregistrera",
+                        "avec START",
                         Graphics.TEXT_JUSTIFY_CENTER);
             return;
         }
@@ -234,6 +234,11 @@ class GuidageView extends WatchUi.View {
 
         var nom = gd["n"];
         if (nom == null) { nom = ""; }
+        if (gd["i"] != null && gd["t"] != null
+            && Time.now().value() - gd["t"] >= Listes.AGE_NOTABLE_S) {
+            // L'age d'abord : c'est le nom qui se coupe, jamais l'avertissement.
+            nom = "il y a " + Fmt.age(Time.now().value() - gd["t"]) + " . " + nom;
+        }
         dc.setColor(Graphics.COLOR_LT_GRAY, Graphics.COLOR_TRANSPARENT);
         dc.drawText(w / 2, 201, Graphics.FONT_XTINY,
                     ajusterTexte(dc, nom, Graphics.FONT_XTINY,
@@ -304,6 +309,9 @@ class GuidageView extends WatchUi.View {
                    && Time.now().value() - mConfirmeA < CONFIRMATION_S) {
             texte = "enregistre";                   // 78 px
             couleur = Graphics.COLOR_GREEN;
+        } else if (point()["x"] == true) {
+            texte = "balise muette";
+            couleur = Graphics.COLOR_RED;
         } else if (etat().equals("sans_cap")) {
             // Distinct de << recherche GPS >> : on SAIT ou l'on est, c'est
             // l'orientation du poignet qui manque. Les deux se corrigent

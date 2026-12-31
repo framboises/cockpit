@@ -186,6 +186,29 @@ module Mock {
         return {"h" => h, "j" => j};
     }
 
+    // Positions autour du circuit ; quatre lignes ou plus par liste.
+    function liste(quoi, now) {
+        if (quoi.equals("balises")) {
+            return [["CAP 1", "libre", 0, 47.9521, 0.2140, "b1", now - 20, "", 0],
+                    ["Fourriere camion plateau 2", "engagee, sans GPS", 0, 47.9390, 0.2241, "b2", now - 900, "", 0],
+                    ["VPSP 2", "sur place", 0, 47.9503, 0.2214, "b3", now - 10, "", 0],
+                    ["VPSP 4", "libre", 0, 47.9380, 0.2230, "b4", now - 30, "", 0],
+                    ["VRI 7", "libre", 0, 47.9001, 0.1950, "b5", now - 40, "", 0]];
+        }
+        if (quoi.equals("portes")) {
+            return [["PORTE NORD PIETONS BIS SUD", "entree 13200/h . 112 %", 3, null, null, null, null,
+                     "SATUREE. Entree 13200/h, sortie 40/h. Refus 4 %.", 0],
+                    ["PORTE EST", "entree 2100/h . 84 %", 1, null, null, null, null, "chargee.", 0],
+                    ["PANORAMA", "sortie 300/h", 0, null, null, null, null, "fluide.", 0],
+                    ["PORTE SUD", "entree 120/h . 12 %", 0, null, null, null, null, "fluide.", 0]];
+        }
+        if (quoi.equals("alertes")) {
+            return [["Patrouille 12", "SOS tablette", 3, 47.9503, 0.2214, "a1", now - 140,
+                     "SOS - Patrouille 12. Demande d assistance immediate", 1]];
+        }
+        return [["Exemple " + quoi, "detail", 0, null, null, null, now - 600, "Texte de demonstration.", 0]];
+    }
+
     function editions() {
         return [["LMC 26", 52409, 1783175368],
                 ["24HA 26", 148919, 1781359710],

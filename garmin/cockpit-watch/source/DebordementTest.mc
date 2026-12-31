@@ -903,7 +903,7 @@ function testEcranVideEnseigneStartEnEntier(logger) {
     var trouve = false;
     for (var i = 0; i < rects.size(); i += 1) {
         var label = rects[i]["label"];
-        if (label != null && label.equals("START l'enregistrera")) {
+        if (label != null && label.equals("avec START")) {
             trouve = true;
         }
     }

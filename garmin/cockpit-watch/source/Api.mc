@@ -373,7 +373,7 @@ module Api {
     function onReceiveMeteo(responseCode as Lang.Number,
                         data as Lang.Dictionary or Lang.String
                             or PersistedContent.Iterator or Null) as Void {
-        mInFlightSince = null;
+        liberer();
         if (mMeteoCallback == null) {
             return;
         }
@@ -387,7 +387,7 @@ module Api {
     function onReceiveTimeline(responseCode as Lang.Number,
                         data as Lang.Dictionary or Lang.String
                             or PersistedContent.Iterator or Null) as Void {
-        mInFlightSince = null;
+        liberer();
         if (responseCode != 200 || data == null) {
             if (mTimelineCallback != null) {
                 mTimelineCallback.invoke(false, null);
@@ -402,7 +402,7 @@ module Api {
     function onReceiveEditions(responseCode as Lang.Number,
                         data as Lang.Dictionary or Lang.String
                             or PersistedContent.Iterator or Null) as Void {
-        mInFlightSince = null;
+        liberer();
         if (responseCode != 200 || data == null) {
             if (mEditionsCallback != null) {
                 mEditionsCallback.invoke(false, null);
@@ -417,7 +417,7 @@ module Api {
     function onReceive(responseCode as Lang.Number,
                         data as Lang.Dictionary or Lang.String
                             or PersistedContent.Iterator or Null) as Void {
-        mInFlightSince = null;
+        liberer();
         if (responseCode != 200 || data == null) {
             // Conserve la CAUSE, pas seulement l'echec : c'est elle qui dit
             // quel geste faire.
@@ -435,5 +435,132 @@ module Api {
         if (mCallback != null) {
             mCallback.invoke(true, st);
         }
+    }
+
+    // --- Listes et prise en charge (application ouverte seulement) --------
+
+    var mFile = [];             // demandes en attente du lien
+    var mListe = null;          // [quoi, callback] de la liste en vol
+    var mPrise = null;          // [id, callback] de la prise en vol
+
+    // Le lien est rendu : la demande suivante part. Sans cette file, une liste
+    // ouverte pendant un releve resterait sur "chargement...".
+    function liberer() {
+        mInFlightSince = null;
+        if (mFile.size() > 0) {
+            var suivante = mFile[0];
+            mFile = mFile.slice(1, null);
+            if (suivante[0].equals("prise")) { prendre(suivante[1], suivante[2]); }
+            else { fetchListe(suivante[1], suivante[2]); }
+        }
+    }
+
+    // Prend le lien, ou met la demande en file. Une prise en charge passe devant.
+    function occuper(genre, objet, callback) {
+        var maintenant = Time.now().value();
+        if (mInFlightSince != null
+            && (maintenant - mInFlightSince) < IN_FLIGHT_TIMEOUT_S) {
+            var demande = [genre, objet, callback];
+            if (genre.equals("prise")) {
+                mFile = [demande].addAll(mFile);
+            } else if (mFile.size() < 4) {
+                mFile.add(demande);
+            }
+            return false;
+        }
+        mInFlightSince = maintenant;
+        return true;
+    }
+
+    function jetonOuNul() {
+        var host = Application.Properties.getValue("host");
+        var token = Jeton.valeur();
+        if (host == null || host.length() == 0
+            || token == null || token.length() == 0) { return null; }
+        return token;
+    }
+
+    function appeler(chemin, methode, entetes, retour) {
+        var host = Application.Properties.getValue("host");
+        entetes.put("Authorization", "Bearer " + jetonOuNul());
+        Communications.makeWebRequest(
+            "https://" + host + "/api/v1/watch/" + chemin, {},
+            {
+                :method => methode,
+                :headers => entetes,
+                :responseType => Communications.HTTP_RESPONSE_CONTENT_TYPE_JSON
+            }, retour);
+    }
+
+    function fetchListe(quoi, callback) {
+        var mock = Application.Properties.getValue("mockData");
+        if (mock != null && mock) {
+            callback.invoke(quoi, 200, Mock.liste(quoi, Time.now().value()));
+            return;
+        }
+        if (jetonOuNul() == null) {
+            callback.invoke(quoi, ERR_SANS_JETON, null);
+            return;
+        }
+        if (!occuper("liste", quoi, callback)) { return; }
+        mListe = [quoi, callback];
+        appeler("liste/" + quoi, Communications.HTTP_REQUEST_METHOD_GET, {},
+                new Lang.Method(Api, :onReceiveListe));
+    }
+
+    function onReceiveListe(responseCode as Lang.Number,
+                        data as Lang.Dictionary or Lang.String
+                            or PersistedContent.Iterator or Null) as Void {
+        var l = mListe;
+        mListe = null;
+        liberer();
+        if (l == null) { return; }
+        var lignes = (responseCode == 200 && data instanceof Lang.Dictionary)
+                     ? data["l"] : null;
+        l[1].invoke(l[0], responseCode, lignes);
+    }
+
+    // Deux temps : le jeton CSRF, puis l'ecriture qui le porte. La montre passe
+    // la meme verification qu'un navigateur, sans exemption cote serveur.
+    function prendre(id, callback) {
+        if (jetonOuNul() == null) {
+            callback.invoke(ERR_SANS_JETON, null);
+            return;
+        }
+        if (!occuper("prise", id, callback)) { return; }
+        mPrise = [id, callback];
+        appeler("csrf", Communications.HTTP_REQUEST_METHOD_GET, {},
+                new Lang.Method(Api, :onReceiveCsrf));
+    }
+
+    function onReceiveCsrf(responseCode as Lang.Number,
+                        data as Lang.Dictionary or Lang.String
+                            or PersistedContent.Iterator or Null) as Void {
+        if (responseCode != 200 || !(data instanceof Lang.Dictionary) || mPrise == null) {
+            finirPrise(responseCode == 200 ? -1 : responseCode, null);
+            return;
+        }
+        mInFlightSince = Time.now().value();
+        appeler("alertes/" + mPrise[0] + "/prendre",
+                Communications.HTTP_REQUEST_METHOD_POST, {
+                    "Content-Type" => Communications.REQUEST_CONTENT_TYPE_JSON,
+                    "X-CSRFToken" => data["x"],
+                    "Cookie" => data["c"],
+                    "Referer" => "https://" + Application.Properties.getValue("host") + "/"
+                }, new Lang.Method(Api, :onReceivePrise));
+    }
+
+    function onReceivePrise(responseCode as Lang.Number,
+                        data as Lang.Dictionary or Lang.String
+                            or PersistedContent.Iterator or Null) as Void {
+        finirPrise(responseCode, (data instanceof Lang.Dictionary)
+                                 ? data["taken_by_name"] : null);
+    }
+
+    function finirPrise(code, par) {
+        var p = mPrise;
+        mPrise = null;
+        liberer();
+        if (p != null) { p[1].invoke(code, par); }
     }
 }

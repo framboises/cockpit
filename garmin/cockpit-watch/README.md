@@ -4,7 +4,7 @@ Affiche au poignet le compteur d'entrées, la contrainte thermique (WBGT) et les
 alertes actives du PC Organisation. Vibre sur franchissement de seuil à la
 hausse, jamais en boucle.
 
-Huit pages en cycle (HAUT/BAS) : tableau de bord, liste des alertes, main
+Dix pages en cycle (HAUT/BAS) : tableau de bord, liste des alertes, main
 courante PC org, trafic, météo, fréquentation, guidage, timeline. Un menu de
 saut (MENU) permet d'atterrir directement sur n'importe laquelle, plus
 « Pics par édition ».
@@ -39,10 +39,11 @@ Trois points d'entrée (`CockpitApp.mc`) partagent un cache commun :
 | `CockpitView.mc` / `CockpitDelegate.mc` | console (device app) : tableau de bord (page 0), liste des alertes (page 1), et aiguillage inline (`pageView`) vers les quatre vues de pages annexes (2 à 5) |
 | `MainCouranteView.mc` | page « Main courante » : compteurs PC org en cours/terminées par catégorie |
 | `TimelineView.mc` | page « Timeline » : le prochain acte en délai, puis la liste feuilletée. **Deux sources** — `nx` du cache pour l'affichage immédiat, `/timeline` pour la liste |
-| `GuidageView.mc` | page « Guidage » : flèche vers le point reçu, distance, START enregistre un waypoint natif. **Seul endroit de l'app qui allume un capteur continu** |
+| `GuidageView.mc` | page « Guidage » : flèche vers le point reçu, distance, START choisit une balise ou enregistre un waypoint natif. **GPS allumé ici et sur les balises seulement** |
 | `Geo.mc` | distance haversine, cap initial, angle relatif — fonctions pures, testées en valeur |
 | `TraficView.mc` | page « Trafic » : livret feuilleté à START — bilan (verdict global, accidents/bouchons/dangers, axe le plus dégradé) puis tous les axes du mur, quatre par écran |
 | `MeteoView.mc` | page « Météo », livret START : maintenant, par heure (12 h), par jour (8 jours, `/meteo`) |
+| `ListeView.mc`, `DetailView.mc`, `Listes.mc`, `Gps.mc` | pages Balises et Portes, listes en menu natif, détail, « Je prends », cible choisie au poignet, GPS partagé |
 | `FrequentationView.mc` | page « Fréquentation » : pic de présents du jour et son heure, comparé au N-1 au même décalage à la course |
 | `EditionsView.mc` | consultation des pics par édition, atteinte par le menu de saut (MENU) |
 | `SautMenu.mc` | menu de saut : les huit pages du cycle plus « Pics par édition » |
@@ -91,13 +92,15 @@ Huit pages en cycle, dans l'ordre d'urgence opérationnelle :
 | 5 | Fréquentation | pic de présents du jour, son heure, comparaison N-1 |
 | 6 | Guidage | flèche et distance vers un point envoyé depuis le cockpit |
 | 7 | Timeline | ce qui tombe dans les 12 h à venir, en délais (« dans 42 min ») |
+| 8 | Balises | balises et tablettes en ligne, les plus proches d'abord, en mètres ; droit « Terrain » requis |
+| 9 | Portes | portes ouvertes, les plus tendues d'abord : débit et charge |
 
 | Geste | Effet |
 |-------|-------|
-| HAUT | page suivante (`nextPage`, boucle 0→7→0) |
-| BAS | page précédente (`previousPage`, boucle 0→7 en arrière) |
-| ENTER (START) | sur la page **Trafic**, feuillette le livret (bilan → axes 1-6 → 7-12 → … → bilan) ; sur la page **Guidage**, enregistre le point dans les lieux natifs ; sur la page **Timeline**, feuillette le livret ; sur les cinq autres pages, rafraîchissement immédiat |
-| **MENU** | **menu de saut** — les huit pages ci-dessus, dans le même ordre, plus « Pics par édition » ; choisir une page l'affiche directement (`setPage`), sans passer par le cycle |
+| BAS (DOWN) | page suivante (`onNextPage`) |
+| HAUT (UP) | page précédente (`onPreviousPage`) ; appui long : MENU |
+| ENTER (START) | **Trafic**, **Météo**, **Timeline** : écran suivant ; **Alertes**, **Main courante**, **Fréquentation**, **Balises**, **Portes** : ouvre la liste (alertes, fiches, terrains, balises, portes) ; **Guidage** : choisir une balise, enregistrer le lieu, arrêter ; tableau de bord : rafraîchit |
+| **MENU** | **menu de saut** — les dix pages ci-dessus, les listes, puis « Pics par édition » ; choisir une page l'affiche directement (`setPage`), sans passer par le cycle |
 
 ⚠️ Avec deux pages seulement (état du projet avant la tâche 13), avancer et
 reculer revenaient au même — `onPreviousPage` appelait `nextPage()` sans que
@@ -506,7 +509,7 @@ incident là où il n'y en a pas.
 Le cockpit envoie un point GPS à **une montre précise** (`/watch-admin`,
 section Guidage : on clique la carte, on nomme le point, on choisit la
 montre). La montre le reçoit dans son relevé normal et affiche une flèche,
-la distance et le nom. **START le pousse dans les lieux enregistrés natifs**,
+la distance et le nom. **START > Enregistrer le pousse dans les lieux natifs**,
 d'où la navigation Garmin le reprend — carte, fil d'Ariane, alerte hors
 trajet, tout ce que 280 pixels ne feront jamais.
 
