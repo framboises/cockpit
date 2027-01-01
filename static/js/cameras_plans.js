@@ -168,6 +168,14 @@
             x.addEventListener("click", fn);
             return x;
         }
+        // Plan d'etage (murs et porte) : Material Symbols n'en a pas, "floor" est un escalier
+        function icoPlan() {
+            var ns = "http://www.w3.org/2000/svg", s = document.createElementNS(ns, "svg"), p = document.createElementNS(ns, "path");
+            s.setAttribute("class", "cm-plan-ico"); s.setAttribute("viewBox", "0 0 24 24"); s.setAttribute("aria-hidden", "true");
+            p.setAttribute("d", "M9 21H3V3h18v18h-7M3 11h8M11 3v4M21 13h-6v3");
+            s.appendChild(p);
+            return s;
+        }
         // Une ligne : nom du batiment (afficher / masquer), etages, "Tout" ;
         // les messages dessous, seulement s'il y en a
         function boite() {
@@ -177,7 +185,7 @@
             box.textContent = "";
             var ligne = el("div", "cm-plan-ligne");
             var tg = bouton("cm-plan-toggle", "", T.on, T.on ? "Masquer le plan" : "Afficher le plan interieur (importe dans Looker)", function () { T.on = !T.on; changer(); });
-            tg.appendChild(el("span", "material-symbols-outlined", "floor"));
+            tg.appendChild(icoPlan());
             tg.appendChild(el("span", "", b.nom));
             ligne.appendChild(tg);
             box.appendChild(ligne);
