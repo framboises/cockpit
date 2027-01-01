@@ -396,6 +396,29 @@ ensuite", memorisee par poste) ; tout est fait : propose de revoir.
 - Filtres "Position" (placee / a placer) et "Groupe" communs a la carte et au
   tableau. Un filtre ne recadre pas la carte ; le debut d'un enchainement, si
   (cameras placees du filtre, sinon celles du meme site).
+- Plans interieurs (`cameras_plans.py` / `cameras_plans.js`, 01/01/2027) :
+  importes, cales et publies dans LOOKER (Atelier > Plans des batiments),
+  LUS SEULEMENT par Cockpit dans la meme base (`looker_batiments`,
+  `looker_batiments_objets`, emprises OSM `batiment`). Un batiment = une
+  emprise OSM : un fichier par niveau rattache a la meme emprise = un seul
+  batiment ; etages non cales ou non publies jamais montres. Boite "Plan" en
+  haut a droite (zoom >= 16, batiment le plus proche du centre visible) :
+  etage, "Tout le dessin" (sinon murs, cloisons, portes, escaliers,
+  sanitaires et noms de pieces ; familles de calques recopiees de
+  `familles.py` de Looker, a garder alignees), alerte si l'echelle du calage
+  s'ecarte de plus de 2 % de 1 (un calage a 2 points a TOUJOURS un ecart nul).
+  Visibles par toute personne ayant la page Cameras (choix de Ludo), sans le
+  droit "par personne" de Looker.
+- Etage d'une camera : champ `niveau` de `cockpit_cameras` (0 = RDC, absent =
+  exterieur ou non precise), choisi au placement quand le point est dans un
+  batiment qui a un plan (defaut : etage affiche), ecrit par `PUT /geo
+  {niveau}` ; cle absente = inchange (glisser d'un pin, page Detection).
+  Plan affiche : les cameras d'un AUTRE etage de ce batiment sont masquees,
+  celles sans etage restent visibles.
+- Batiment d'un groupe de cameras : `cameras_groupes_batiments` (`PUT
+  /api/cameras/plans/groupe`), choisi dans la liste du configurateur quand un
+  seul groupe est coche ; cocher ce groupe cadre alors la carte sur le
+  batiment et ouvre son plan (seule exception au "un filtre ne recadre pas").
 Angle de vue : carte cadree sur la camera et son
 cone a droite (`fitBounds` avec la largeur du volet en marge). Par canal :
 - capture fraiche AUTOMATIQUE (case "Capture auto", memorisee par poste) ;

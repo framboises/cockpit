@@ -423,6 +423,30 @@
 .cm-list-tag.is-place { background: #ffedd5; color: #c2410c; }
 .cm-list-tag.is-draw { background: #dbeafe; color: #1d4ed8; }
 .cm-list-tag.is-done { background: #dcfce7; color: #15803d; }
+/* Plans interieurs des batiments (cameras_plans.js) */
+.cm-plan-box {
+  position: absolute; top: 66px; right: 12px; z-index: 1000; width: 200px; box-sizing: border-box; padding: 6px; display: flex; flex-direction: column; gap: 6px;
+  border-radius: 12px; background: rgba(255, 255, 255, .96); box-shadow: 0 4px 16px rgba(15, 23, 42, .18); font-family: 'Outfit', sans-serif; color: var(--text);
+}
+.cm-plan-box[hidden] { display: none; }
+.cm-plan-toggle { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border: none; border-radius: 8px; background: none; color: inherit; font: inherit; font-size: .82rem; font-weight: 600; text-align: left; cursor: pointer; }
+.cm-plan-toggle:hover { background: var(--bg); }
+.cm-plan-toggle.is-on { background: var(--brand); color: #fff; }
+.cm-plan-toggle .material-symbols-outlined { flex: none; font-size: 20px; }
+.cm-plan-etages { display: flex; flex-direction: column; gap: 2px; max-height: 200px; overflow-y: auto; }
+.cm-plan-etages button { padding: 6px 8px; border: 1px solid var(--line); border-radius: 7px; background: var(--card); color: var(--text); font: inherit; font-size: .8rem; cursor: pointer; }
+.cm-plan-etages button.is-on { border-color: var(--brand); color: var(--brand); font-weight: 700; }
+.cm-plan-tout { display: flex; align-items: center; gap: 6px; padding: 0 4px; font-size: .8rem; cursor: pointer; }
+.cm-plan-box small { padding: 0 4px; font-size: .74rem; color: var(--muted); }
+.cm-plan-box small.is-warn { color: #b45309; font-weight: 600; }
+.cm-plan-nom { overflow: visible; }
+.cm-plan-nom span { position: absolute; transform: translate(-50%, -50%); white-space: nowrap; font: 600 11px 'Outfit', sans-serif; color: #1e3a8a; text-shadow: 0 0 3px #fff, 0 0 3px #fff, 0 0 3px #fff; }
+.cm-plan-groupe { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 10px; background: var(--bg); font-size: .84rem; font-weight: 600; }
+.cm-plan-groupe > span:nth-child(2) { flex: 1; min-width: 120px; }
+.cm-plan-groupe > .material-symbols-outlined { font-size: 20px; color: var(--brand); }
+.cm-plan-groupe .cm-ffam-chips { flex: 1 1 100%; }
+.cm-place-etages { display: flex; flex-direction: column; gap: 6px; }
+.cm-place-etages[hidden] { display: none; }
 .cm-place-tip { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 10px; background: #fff7ed; color: #9a3412; font-size: .86rem; font-weight: 600; }
 .cm-place-tip .material-symbols-outlined { flex: none; font-size: 24px; }
 

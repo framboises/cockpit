@@ -191,6 +191,8 @@
               <span id="cm-map-progress-text"></span>
             </div>
           </div>
+          {# Plan interieur du batiment au centre de la carte (cameras_plans.js) #}
+          <div class="cm-plan-box" id="cm-plan-box" role="group" aria-label="Plan du batiment" hidden></div>
           <div class="cm-cone-panel" id="cm-cone-panel" hidden></div>
         </div>
       </section>
@@ -384,6 +386,7 @@
 <script src="{{ url_for('static', filename='js/toast.js') }}"></script>
 <script src="{{ url_for('static', filename='js/csrf_refresh.js') }}"></script>
 <script src="{{ url_for('static', filename='js/sidebar.js') }}"></script>
+<script src="{{ url_for('static', filename='js/cameras_plans.js') }}"></script>
 <script src="{{ url_for('static', filename='js/cameras.js') }}"></script>
 <script src="{{ url_for('static', filename='js/ai_assistant.js') }}"></script>
 <script src="{{ url_for('static', filename='js/ai_reports.js') }}"></script>

@@ -392,6 +392,10 @@
         M.layer = L.layerGroup().addTo(M.map);
         M.editLayer = L.layerGroup().addTo(M.map);
         M.map.on("click", onMapClick);
+        // Plans interieurs des batiments (cameras_plans.js), sans bloquer la carte
+        M.plans = window.CamerasPlans.create({ map: M.map, box: $("cm-plan-box"), getJSON: getJSON,
+            pad: function () { return panelPad() - 40; }, onChange: function () { if (S.view === "map") render(); } });
+        M.plans.load().then(render).catch(function (e) { toast("warning", "Plans des batiments indisponibles : " + e.message); });
         if (window.ResizeObserver) new ResizeObserver(function () { M.map.invalidateSize(); }).observe($("cm-map"));
     }
     function loadMapData() {
@@ -596,6 +600,7 @@
         box.appendChild(el("div", "cm-tip-line", c.ip + (c.port !== 80 ? ":" + c.port : "") + " - " + (S.meta.brands[c.brand] || c.brand) + (c.model ? " " + c.model : "")));
         var where = [c.site, c.location !== c.site ? c.location : ""].filter(Boolean).join(" - ");
         if (where) box.appendChild(el("div", "cm-tip-line", where));
+        if (c.niveau != null) box.appendChild(el("div", "cm-tip-line", "Etage : " + niveauNom(c.niveau, batAt(p))));
         var chs = c.channels || [];
         var roles = camRoles(c).map(function (t) { var r = roleSpec(t); return r ? r.label : t; });
         box.appendChild(el("div", "cm-tip-line", chs.length + (chs.length > 1 ? " canaux" : " canal") + (roles.length ? " - " + roles.join(", ") : "")));
@@ -639,7 +644,11 @@
     function drawMapPins(list) {
         if (!M.map || !M.loaded) return;
         M.layer.clearLayers();
-        var pins = placed(list);
+        // Plan affiche : les cameras d'un autre etage du batiment sont masquees
+        var nList = placed(list).length, pins = placed(list).filter(function (c) {
+            return M.coneEdit && M.coneEdit.c._id === c._id || !M.plans || !M.plans.masque(M.pos[c._id].lat, M.pos[c._id].lng, c.niveau);
+        });
+        if (M.plans) M.plans.setMasquees(nList - pins.length);
         // Angles de vue enregistres, sous les pins (sauf celui en cours d'edition)
         pins.forEach(function (c) {
             var p = M.pos[c._id];
@@ -694,11 +703,11 @@
             $("cm-map-hint").textContent = "Angles de vue : " + mobDone + " / " + mob + " canaux mobiles dessines (" + all +
                 " au total). Cliquez une camera ; pointilles orange = canal mobile sans angle de vue.";
         }
-        var n = pins.filter(capturable).length;
-        var nch = pins.filter(capturable).reduce(function (a, c) { return a + activeChannels(c); }, 0);
+        var n = placed(list).filter(capturable).length;
+        var nch = placed(list).filter(capturable).reduce(function (a, c) { return a + activeChannels(c); }, 0);
         var np = S.show.planned ? (M.planned || []).length : 0;
-        $("cm-map-count").textContent = (S.show.real ? pins.length + " sur la carte" +
-            (list.length > pins.length ? ", " + (list.length - pins.length) + " sans position" : "") : "") +
+        $("cm-map-count").textContent = (S.show.real ? nList + " sur la carte" +
+            (list.length > nList ? ", " + (list.length - nList) + " sans position" : "") : "") +
             (np ? (S.show.real ? ", " : "") + np + " en projet" : "");
         if (!M.job || !M.job.running) {
             $("cm-capture-all-label").textContent = "Capturer les " + n + " camera(s)" + (nch > n ? " (" + nch + " canaux)" : "");
@@ -727,6 +736,12 @@
         if (M.addPlanned) { addPlannedAt(e.latlng); return; }
         if (M.placeEdit) setPlace(e.latlng);
     }
+    // Etage d'une camera : nom du plan s'il existe, sinon nom courant
+    function niveauNom(n, bat) {
+        var e = bat && bat.etages.filter(function (x) { return x.niveau === n; })[0];
+        return e ? e.nom : n === 0 ? "RDC" : n > 0 ? "R+" + n : n === -1 ? "Sous-sol" : "Sous-sol " + -n;
+    }
+    function batAt(p) { return p && M.plans && M.plans.loaded() ? M.plans.batimentAt(p.lat, p.lng) : null; }
     function moveCam(c, mk) {
         var p = M.pos[c._id], to = mk.getLatLng();
         var dist = Math.round(M.map.distance([p.lat, p.lng], to));
@@ -881,11 +896,13 @@
             var i = S.f.group.indexOf(k);
             chips.appendChild(chip(groupName(k), i >= 0, g[k].p + "/" + g[k].n, function () {
                 if (i >= 0) S.f.group.splice(i, 1); else S.f.group.push(k);
-                LI.scroll = 0;
+                LI.scroll = 0; LI.choix = false;
                 render();
+                voirBatiment();
             }, k + " : " + g[k].p + " placee(s) sur " + g[k].n));
         });
         box.appendChild(chips);
+        if (S.f.group.length === 1 && S.f.group[0] !== NO_GROUP && M.plans && M.plans.batiments().length) box.appendChild(groupePlan(S.f.group[0]));
 
         var tabs = el("div", "cm-list-tabs");
         LIST_TABS[LI.mode].forEach(function (t) {
@@ -918,13 +935,48 @@
         acts.appendChild(go);
         box.appendChild(acts);
     }
+    // Batiment associe au seul groupe choisi : la carte y va et ouvre son plan
+    function batDuGroupe() {
+        return S.f.group.length === 1 && M.plans ? M.plans.parCle(M.plans.liens()[S.f.group[0]]) : null;
+    }
+    function planPads() {
+        var phone = window.innerWidth <= 820, b = $("cm-cone-panel");
+        return { paddingTopLeft: [panelPad(), phone ? 10 : 40], paddingBottomRight: [40, phone && !b.hidden ? b.offsetHeight + 10 : 40], maxZoom: 21 };
+    }
+    function voirBatiment() {
+        var b = batDuGroupe();
+        if (b) M.plans.ouvrir(b.cle, planPads());
+    }
+    function groupePlan(k) {
+        var LI = M.list, b = batDuGroupe(), box = el("div", "cm-plan-groupe");
+        box.appendChild(icon("apartment"));
+        box.appendChild(el("span", "", b ? b.nom : LI.choix ? "Batiment de ce groupe :" : "Aucun batiment associe a ce groupe"));
+        if (b) box.appendChild(cfgBtn("", "Voir le plan", "", voirBatiment));
+        box.appendChild(cfgBtn("", LI.choix ? "Annuler" : b ? "Changer" : "Associer", "", function () { LI.choix = !LI.choix; buildListPanel(); }));
+        if (!LI.choix) return box;
+        var w = el("div", "cm-ffam-chips");
+        M.plans.batiments().concat(b ? [null] : []).forEach(function (x) {
+            w.appendChild(chip(x ? x.nom : "Aucun", x === b, null, function () {
+                send("PUT", "/api/cameras/plans/groupe", { groupe: k, batiment: x ? x.cle : null }).then(function () {
+                    return M.plans.load();
+                }).then(function () {
+                    LI.choix = false;
+                    toast("success", x ? groupName(k) + " : " + x.nom : "Association retiree");
+                    render();
+                    voirBatiment();
+                }).catch(function (e) { toast("error", e.message); });
+            }));
+        });
+        box.appendChild(w);
+        return box;
+    }
     function listRow(c) {
         var p = isPlaced(c), b = el("button", "cm-list-row" + (p ? " is-placed" : "") + (c.enabled ? "" : " is-off"));
         b.type = "button";
         b.appendChild(icon(p ? "location_on" : "location_off"));
         var t = el("span", "cm-list-name");
         t.appendChild(el("b", "", c.name));
-        t.appendChild(el("small", "", [c.ip, groupName(groupOf(c)), c.enabled ? "" : "desactivee"].filter(Boolean).join(" - ")));
+        t.appendChild(el("small", "", [c.ip, groupName(groupOf(c)), p && c.niveau != null ? niveauNom(c.niveau, batAt(M.pos[c._id])) : "", c.enabled ? "" : "desactivee"].filter(Boolean).join(" - ")));
         b.appendChild(t);
         if (!p) b.appendChild(el("span", "cm-list-tag is-place", "A placer"));
         else if (M.list.mode === "edit") b.appendChild(el("span", "cm-list-tag is-done", "Placee"));
@@ -955,7 +1007,7 @@
         });
         if (!items.length) return;
         M.tour = { items: items, i: -1 };
-        if (items[0].place) fitPins(true);
+        if (items[0].place) { if (batDuGroupe()) voirBatiment(); else fitPins(true); }
         tourStep(1);
     }
     function tourItemOk(it) {
@@ -998,12 +1050,13 @@
         guardCone(function () {
             var p = M.pos[c._id];
             M.coneEdit = null;
-            M.placeEdit = { c: c, no: back || liveChannels(c)[0].no, back: back, at: p ? { lat: p.lat, lng: p.lng } : null, moved: false };
+            M.placeEdit = { c: c, no: back || liveChannels(c)[0].no, back: back, at: p ? { lat: p.lat, lng: p.lng } : null, moved: false,
+                niveau: c.niveau == null ? null : c.niveau, choisi: c.niveau != null };
             $("cm-map-area").classList.add("is-cone-open");
             buildPlacePanel();
             drawPlace();
             render();
-            if (!p && !M.tour && M.map.getZoom() < 16) fitPins(true);  // trop loin pour viser
+            if (!p && !M.tour && M.map.getZoom() < 16) { if (batDuGroupe()) voirBatiment(); else fitPins(true); }  // trop loin pour viser
             if (p && !back) {
                 M.map.fitBounds([[p.lat, p.lng]], { paddingTopLeft: [panelPad(), 40], paddingBottomRight: [40, 40],
                     maxZoom: Math.max(18, M.map.getZoom()), animate: false });
@@ -1018,6 +1071,29 @@
         P.moved = true;
         P.saveBtn.disabled = false;
         drawPlace();
+        etagesPlace();
+    }
+    // Choix de l'etage, seulement si le point est dans un batiment qui a un
+    // plan. Par defaut : l'etage affiche (sauf etage deja connu ou choisi).
+    function etagesPlace() {
+        var P = M.placeEdit, b = batAt(P.at), box = P.etBox;
+        box.hidden = !b;
+        if (!b) return;
+        if (!P.choisi) P.niveau = M.plans.etageCourant(b);
+        box.textContent = "";
+        box.appendChild(el("span", "cm-help", "Etage dans " + b.nom));
+        var vals = [-1, 0, 1, 2];
+        b.etages.map(function (e) { return e.niveau; }).concat(P.niveau == null ? [] : [P.niveau]).forEach(function (n) { if (vals.indexOf(n) < 0) vals.push(n); });
+        vals.sort(function (x, y) { return x - y; });
+        var w = el("div", "cm-ffam-chips");
+        vals.concat([null]).forEach(function (n) {
+            w.appendChild(chip(n === null ? "Exterieur ou non precise" : niveauNom(n, b), P.niveau === n, null, function () {
+                P.niveau = n; P.choisi = true; P.moved = true;
+                P.saveBtn.disabled = false;
+                etagesPlace();
+            }));
+        });
+        box.appendChild(w);
     }
     function drawPlace() {
         var P = M.placeEdit;
@@ -1037,7 +1113,11 @@
         var c = P.c;
         P.saving = true;
         P.saveBtn.disabled = true;
-        send("PUT", API.list + "/" + c._id + "/geo", P.at).then(function (r) {
+        var body = { lat: P.at.lat, lng: P.at.lng };
+        // Plans non charges : etage laisse tel quel cote serveur
+        if (M.plans && M.plans.loaded()) body.niveau = batAt(P.at) ? P.niveau : null;
+        send("PUT", API.list + "/" + c._id + "/geo", body).then(function (r) {
+            c.niveau = r.niveau;
             var pos = M.pos[c._id];
             if (!pos) {
                 pos = M.pos[c._id] = { snap_at: null, snaps: {} };
@@ -1089,6 +1169,8 @@
         tip.appendChild(el("span", "", known ? "Cliquez sur la nouvelle position, ou faites glisser le pin orange."
             : "Cliquez sur la carte a l'emplacement de la camera. Recliquez ou glissez le pin orange pour ajuster, puis enregistrez."));
         box.appendChild(tip);
+        P.etBox = el("div", "cm-place-etages");
+        box.appendChild(P.etBox);
         if (chs.length > 1) box.appendChild(el("p", "cm-help", "Les " + chs.length + " canaux de cet appareil partagent la meme position."));
         if (M.cones && !P.back) box.appendChild(optionBox("Dessiner l'angle de vue ensuite", M.placeCone, function (on) {
             M.placeCone = on;
@@ -1100,6 +1182,7 @@
         if (P.back) acts.appendChild(cfgBtn("", "Annuler", "", function () { openCone(c, P.back); }));
         P.saveBtn = cfgBtn("check", T ? "Enregistrer et suivant" : "Enregistrer la position", "cm-btn-primary cm-cfg-save", savePlace, "Entree");
         P.saveBtn.disabled = true;
+        etagesPlace();
         acts.appendChild(P.saveBtn);
         box.appendChild(acts);
         var foot = el("div", "cm-cfg-foot");
