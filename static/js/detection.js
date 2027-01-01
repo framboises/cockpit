@@ -1122,13 +1122,26 @@
     // 2e avis : Qwen4 sur la VM d'Alfred (intrusion_vlm.py), en observation
     var VLM_NAME = { objet: "un objet", rien: "rien de particulier" };
     function vlmPanel(ep) {
-        var v = ep.vlm, st = ep.ai && ep.ai.status, non = v.state === "ok" && (st === "confirmed") !== !!v.reel;
+        var v = ep.vlm || {}, st = ep.ai && ep.ai.status, juge = st === "confirmed" || st === "filtered";
+        var non = v.state === "ok" && juge && (st === "confirmed") !== !!v.reel;
         var sec = el("div", "dt-motion" + (non ? " is-immobile" : ""));
         sec.appendChild(el("h4", "dt-sec", "2e avis, Qwen (en observation)"));
-        if (v.state !== "ok") { sec.appendChild(el("div", "", "Pas d'avis : " + (v.reason || "raison inconnue") + ".")); return sec; }
+        if (v.state !== "ok") {
+            sec.appendChild(el("div", "dt-help", v.state ? "Pas d'avis : " + (v.reason || "raison inconnue") + "."
+                : "Qwen regarde ce qu'il y a dans le cadre orange. Automatique pour les nouvelles alertes."));
+            var b = el("button", "dt-btn"); b.type = "button";
+            b.appendChild(icon("visibility")); b.appendChild(document.createTextNode(v.state ? "Redemander l'avis de Qwen" : "Demander l'avis de Qwen"));
+            b.addEventListener("click", function () {
+                b.disabled = true; b.lastChild.textContent = "Qwen regarde la photo...";
+                send("POST", API.episodes + "/" + ep.id + "/vlm", {}).then(function (r) { ep.vlm = r.vlm; sec.replaceWith(vlmPanel(ep)); })
+                    .catch(function (e) { toast("error", e.message); sec.replaceWith(vlmPanel(ep)); });
+            });
+            sec.appendChild(b);
+            return sec;
+        }
         sec.appendChild(el("div", "", "Dans le cadre orange : " + (VLM_NAME[v.cible] || AI_LABEL[v.cible] || v.cible) +
             (v.sur != null ? " (" + v.sur + " %)" : "") + (v.description ? ". " + v.description.replace(/\.$/, "") : "") + "."));
-        sec.appendChild(el("div", "dt-help", non ? "Pas d'accord avec l'IA locale, qui " + (st === "confirmed" ? "a confirme l'alerte." : "l'a filtree.") + " Cet avis ne change rien pour l'instant."
+        if (juge) sec.appendChild(el("div", "dt-help", non ? "Pas d'accord avec l'IA locale, qui " + (st === "confirmed" ? "a confirme l'alerte." : "l'a filtree.") + " Cet avis ne change rien pour l'instant."
             : "D'accord avec l'IA locale."));
         return sec;
     }
@@ -1761,7 +1774,7 @@
             body.appendChild(where);
             body.appendChild(facts);
             body.appendChild(fieldDispatchPanel(ep));
-            if (ep.vlm) body.appendChild(vlmPanel(ep));
+            if (ep.vlm || ep.photos.some(function (p) { return p.rect; })) body.appendChild(vlmPanel(ep));
             if (ep.motion) body.appendChild(motionPanel(ep));
             // Avis et entrainement de l'IA : replies, sauf si l'IA hesite ou si
             // l'operateur vient de la galerie d'entrainement

@@ -21,6 +21,7 @@ import base64
 import json
 import logging
 import os
+import threading
 import time
 import urllib.request
 from datetime import datetime, timedelta, timezone
@@ -46,6 +47,7 @@ PROMPT = (
     "\"sur\": 0 a 100, \"description\": \"10 mots maximum\"}")
 
 _pause_jusqua = 0.0
+_UNE_A_LA_FOIS = threading.Lock()  # thread de fond et bouton
 
 
 def images(im, rect):
@@ -89,10 +91,44 @@ def ask(im, rect):
         return parse(json.load(r).get("response") or "")
 
 
+def juger(ep, image_root):
+    """Avis sur la photo qui a decide du verdict (sinon la derniere avec un
+    cadre). Ne leve pas ; `panne` = la VM n'a pas repondu."""
+    import cv2
+    photos = [x for x in ep.get("photos") or [] if x.get("photo") and (x.get("rect") or {}).get("w") and x["rect"].get("h")]
+    decide = (ep.get("ai") or {}).get("photo")
+    p = next((x for x in photos if x["photo"] == decide), photos[-1] if photos else None)
+    if not p:
+        return {"state": "erreur", "reason": "photo sans cadre"}
+    t0 = time.monotonic()
+    im = cv2.imread(os.path.join(image_root, *p["photo"].split("/")))
+    if im is None:
+        return {"state": "erreur", "reason": "photo illisible", "photo": p["photo"]}
+    try:
+        with _UNE_A_LA_FOIS:
+            res = dict(ask(im, p["rect"]), state="ok")
+    except ValueError as e:  # reponse inexploitable : le service marche
+        res = {"state": "erreur", "reason": "reponse inexploitable (%s)" % str(e)[:80]}
+    except Exception as e:
+        res = {"state": "erreur", "reason": "Qwen indisponible (%s)" % (str(e)[:80] or e.__class__.__name__), "panne": True}
+    return dict(res, photo=p["photo"], ms=round((time.monotonic() - t0) * 1000))
+
+
+def sur_demande(db, ep, image_root, by):
+    """Bouton "Demander l'avis de Qwen" : toute intrusion, meme ancienne ou
+    hors planning, meme pendant la pause. Un avis deja rendu est garde."""
+    if (ep.get("vlm") or {}).get("state") == "ok":
+        return ep["vlm"]
+    res = juger(ep, image_root)
+    res.pop("panne", None)
+    res["by"] = by
+    _ranger(db, ep, res)
+    return res
+
+
 def scan(db, image_root):
     """UN avis au plus par passage (le thread reprend vite les 2es photos)."""
     global _pause_jusqua
-    import cv2
     if time.monotonic() < _pause_jusqua:
         return False
     if (db["cockpit_settings"].find_one({"_id": "detection_ai_filter"}, {"vlm": 1}) or {}).get("vlm") == "off":
@@ -105,26 +141,16 @@ def scan(db, image_root):
         {"$set": {"vlm": {"state": "pending", "at": now}}}, sort=[("created_at", 1)])
     if not ep:
         return False
-    photo = (ep.get("ai") or {}).get("photo")
-    p = next((x for x in ep.get("photos") or [] if photo and x.get("photo") == photo), None)
-    t0 = time.monotonic()
-    if not p or not p.get("rect"):
-        res = {"state": "erreur", "reason": "photo sans cadre"}
-    else:
-        im = cv2.imread(os.path.join(image_root, *photo.split("/")))
-        if im is None:
-            res = {"state": "erreur", "reason": "photo illisible"}
-        else:
-            try:
-                res = dict(ask(im, p["rect"]), state="ok")
-            except ValueError as e:  # reponse inexploitable : le service marche
-                res = {"state": "erreur", "reason": "reponse inexploitable (%s)" % str(e)[:80]}
-            except Exception as e:
-                _pause_jusqua = time.monotonic() + PAUSE_S
-                res = {"state": "erreur", "reason": "Qwen indisponible (%s)" % (str(e)[:80] or e.__class__.__name__)}
+    res = juger(ep, image_root)
+    if res.pop("panne", False):
+        _pause_jusqua = time.monotonic() + PAUSE_S
+    _ranger(db, ep, res)
+    return True
+
+
+def _ranger(db, ep, res):
     # La photo jugee est gardee : le verdict peut passer a une autre photo ensuite
-    res.update(at=datetime.now(timezone.utc), photo=photo, ms=round((time.monotonic() - t0) * 1000), model=OLLAMA_MODEL, mode="observe")
+    res.update(at=datetime.now(timezone.utc), model=OLLAMA_MODEL, mode="observe")
     db["hik_intrusions"].update_one({"_id": ep["_id"]}, {"$set": {"vlm": res}})
     (logger.info if res["state"] == "ok" else logger.warning)(
         "Avis Qwen %s (%s canal %s) : %s", ep["_id"], ep.get("camera_name"), ep.get("channel"), res.get("cible") or res.get("reason"))
-    return True

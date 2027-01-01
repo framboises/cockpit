@@ -1376,6 +1376,20 @@ def verify_photo(eid, idx):
     return jsonify({"ok": True, "ai": ai, "answer": _ai_answer(ai, p.get("rect"))})
 
 
+@detection_bp.route("/api/detection/episodes/<eid>/vlm", methods=["POST"])
+def ask_vlm(eid):
+    """2e avis de Qwen4 a la demande (intrusion_vlm), 3 s en general. Ne change
+    ni le verdict, ni le statut, ni les alertes."""
+    import detection_snapshot
+    import intrusion_vlm as V
+    db = _ensure_db()
+    oid = _oid(eid)
+    ep = db["hik_intrusions"].find_one({"_id": oid}) if oid else None
+    if not ep:
+        return jsonify({"error": "Intrusion introuvable"}), 404
+    return jsonify({"ok": True, "vlm": _pub_vlm(V.sur_demande(db, ep, detection_snapshot.IMAGE_ROOT, _who()))})
+
+
 LABEL_CATEGORIES = ["personne", "vehicule"]
 
 
