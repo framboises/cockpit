@@ -11,6 +11,9 @@
 # Usages d'un canal : catalogue ROLE_TYPES. L'usage "anpr" alimente la page
 # LAPI (miroir dans anpr_camera_config, lu par anpr.py et cockpit_dispatch).
 # Pilotage (capture, essuie-glace) : Hikvision seulement pour l'instant.
+import gzip
+import hashlib
+import json
 import math
 import os
 import re
@@ -29,6 +32,7 @@ from bson.objectid import ObjectId
 
 import camera_secrets
 import cameras_models
+import cameras_plans
 
 cameras_bp = Blueprint("cameras", __name__)
 logger = logging.getLogger(__name__)
@@ -361,6 +365,7 @@ def _pub_device(doc, profiles):
         "firmware": doc.get("firmware", ""),
         "site": doc.get("site", ""),
         "location": doc.get("location", ""),
+        "niveau": doc.get("niveau"),  # etage dans un batiment (plans), None = non precise
         "vms_server": doc.get("vms_server", ""),
         "group_path": doc.get("group_path", ""),
         "camera_path": doc.get("camera_path", ""),
@@ -1321,7 +1326,74 @@ def set_geo(cam_id):
         return jsonify({"error": "Position invalide"}), 400
     if not (-90 <= lat <= 90 and -180 <= lng <= 180):
         return jsonify({"error": "Position invalide"}), 400
-    return jsonify(place_device(doc, lat, lng))
+    if "niveau" not in data:
+        return jsonify(place_device(doc, lat, lng))
+    ok, niveau = cameras_plans.niveau_valide(data["niveau"])
+    if not ok:
+        return jsonify({"error": "Etage invalide"}), 400
+    return jsonify(place_device(doc, lat, lng, niveau=niveau))
+
+
+# ---------------------------------------------------------------------------
+# Plans interieurs des batiments (importes dans Looker, lus seulement)
+# ---------------------------------------------------------------------------
+def _json_compresse(obj, etag=None):
+    """JSON gzip si le navigateur l'accepte (un etage complet pese plusieurs Mo)."""
+    brut = json.dumps(obj, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+    resp = Response(brut, mimetype="application/json")
+    if "gzip" in (request.headers.get("Accept-Encoding") or ""):
+        resp.set_data(gzip.compress(brut, 5))
+        resp.headers["Content-Encoding"] = "gzip"
+    resp.headers["Vary"] = "Accept-Encoding"
+    resp.headers["Cache-Control"] = "private, no-cache"
+    if etag:
+        resp.set_etag(etag)
+    return resp
+
+
+@cameras_bp.route("/api/cameras/plans", methods=["GET"])
+def list_plans():
+    """Batiments ayant un plan publie et cale, et batiment de chaque groupe."""
+    _ensure_db()
+    return jsonify({"batiments": [cameras_plans.public(b) for b in cameras_plans.batiments(_db)],
+                    "groupes": cameras_plans.liens(_db)})
+
+
+@cameras_bp.route("/api/cameras/plans/trace", methods=["GET"])
+def plan_trace():
+    """?batiment=<cle>&niveau=<n>[&tout=1] : traits et noms de pieces d'un etage."""
+    _ensure_db()
+    bat = next((b for b in cameras_plans.batiments(_db) if b["cle"] == request.args.get("batiment")), None)
+    niveau, tout = request.args.get("niveau", type=int), request.args.get("tout") == "1"
+    if not bat or not any(e["niveau"] == niveau for e in bat["etages"]):
+        return jsonify({"error": "Plan introuvable"}), 404
+    etag = hashlib.sha1(("%s|%s|%s|%s" % (PLAN_RENDU, bat["version"], niveau, tout)).encode("utf-8")).hexdigest()
+    if request.if_none_match.contains(etag):
+        return Response(status=304, headers={"ETag": '"%s"' % etag, "Cache-Control": "private, no-cache"})
+    return _json_compresse(cameras_plans.trace(_db, bat, niveau, tout), etag)
+
+
+PLAN_RENDU = 1  # a augmenter si le tri des calques change (cache des navigateurs)
+
+
+@cameras_bp.route("/api/cameras/plans/groupe", methods=["PUT"])
+def set_plan_groupe():
+    """{groupe, batiment: cle | null} : batiment associe a un groupe de cameras."""
+    _ensure_db()
+    data = request.get_json(silent=True) or {}
+    groupe, cle = data.get("groupe"), data.get("batiment")
+    if not isinstance(groupe, str) or groupe == NO_GROUP or not any(
+            _group_label(d) == groupe for d in _col_cameras.find({}, {"group_path": 1})):
+        return jsonify({"error": "Groupe de cameras introuvable"}), 404
+    if cle is None:
+        _db[cameras_plans.LIENS].delete_one({"_id": groupe})
+    elif not isinstance(cle, str) or not any(b["cle"] == cle for b in cameras_plans.batiments(_db)):
+        return jsonify({"error": "Batiment introuvable"}), 404
+    else:
+        _db[cameras_plans.LIENS].update_one({"_id": groupe}, {"$set": {
+            "batiment": cle, "by": _who(), "at": datetime.now(timezone.utc)}}, upsert=True)
+    _audit("groupe_batiment", detail={"groupe": groupe, "batiment": cle})
+    return jsonify({"ok": True, "groupes": cameras_plans.liens(_db)})
 
 
 def _channel_of(cam_id, no):
@@ -1963,13 +2035,17 @@ def delete_datasheet(mid):
     return jsonify(cameras_models.pub(_db["cameras_models"].find_one({"_id": m["_id"]})))
 
 
-def place_device(doc, lat, lng):
+_NIVEAU_INCHANGE = object()
+
+
+def place_device(doc, lat, lng, niveau=_NIVEAU_INCHANGE):
     """Place / deplace l'appareil. Ecrit DIRECTEMENT dans la couche GPS
     `titan.cameras` : tous les points de son IP (un point par canal pour les
     multi-capteurs ; une IP = un lieu), crees s'il n'y figure pas encore ; la
     position manuelle de la page Detection est effacee (elle suit la couche).
     Utilise aussi par le bouton Placer de la page Detection. Chaque
-    deplacement est trace dans `cameras_geo_edits`."""
+    deplacement est trace dans `cameras_geo_edits`. `niveau` : etage dans le
+    batiment (None = non precise) ; absent = inchange."""
     _ensure_db()
     ip = str(doc.get("ip") or "").strip()
     layer = _db["cameras"]
@@ -2001,12 +2077,19 @@ def place_device(doc, lat, lng):
             upd["$unset"] = unset_ch
         _col_cameras.update_one({"_id": doc["_id"]}, upd)
         source = "manual"
-    _db["cameras_geo_edits"].insert_one({"camera_id": doc["_id"], "name": doc.get("name"), "ip": ip, "source": source,
-                                         "old": old or doc.get("map"), "new": [lng, lat], "by": who, "at": now})
+    edit = {"camera_id": doc["_id"], "name": doc.get("name"), "ip": ip, "source": source,
+            "old": old or doc.get("map"), "new": [lng, lat], "by": who, "at": now}
+    if niveau is _NIVEAU_INCHANGE:
+        niveau = doc.get("niveau")
+    elif niveau != doc.get("niveau"):
+        _col_cameras.update_one({"_id": doc["_id"]}, {"$unset": {"niveau": ""}} if niveau is None else {"$set": {"niveau": niveau}})
+        edit["niveau"] = [doc.get("niveau"), niveau]
+    _db["cameras_geo_edits"].insert_one(edit)
     _invalidate_geo()  # relu tout de suite par Detection et la carte
     created = sum(1 for o in old if o.get("created"))
     logger.info("Camera %s (%s) placee par %s : %d point(s) de la couche GPS (%d cree(s))", doc.get("name"), ip, who, len(old), created)
-    return {"ok": True, "lat": lat, "lng": lng, "map_source": source, "points": len(old), "created": created}
+    return {"ok": True, "lat": lat, "lng": lng, "map_source": source, "points": len(old), "created": created,
+            "niveau": niveau}
 
 
 # Une seule capture de masse a la fois, dans ses propres threads : elle ne
