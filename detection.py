@@ -404,11 +404,31 @@ def _pub_episode(ep, zones, now, full=False):
     return item
 
 
-def _episode_query(args, zones):
+# Periode "nuit" du journal : de 18 h a 8 h le lendemain (heure de Paris), une
+# seule page pour une nuit que la periode "jour" coupe a minuit
+NUIT_DEBUT_H, NUIT_FIN_H = 18, 8
+
+
+def _periode(args):
+    """Comme anpr._period, plus period=night&date=AAAA-MM-JJ (date du SOIR)."""
     from anpr import _period
+    if args.get("period") == "night":
+        try:
+            d = date.fromisoformat(args.get("date") or "")
+        except ValueError:
+            return _period("today")
+        start = datetime(d.year, d.month, d.day, NUIT_DEBUT_H, tzinfo=arming.PARIS)
+        fin = d + timedelta(days=1)
+        end = datetime(fin.year, fin.month, fin.day, NUIT_FIN_H, tzinfo=arming.PARIS)
+        start, end = start.astimezone(timezone.utc), end.astimezone(timezone.utc)
+        return "night", start, end, timedelta(hours=1), int((end - start).total_seconds() // 3600)
+    return _period(args.get("period", "today"), args.get("date"))
+
+
+def _episode_query(args, zones):
     q = {}
-    code, start, end, step, bars = _period(args.get("period", "today"), args.get("date"))
-    q["started_at"] = {"$gte": start, "$lt": end} if code == "day" else {"$gte": start}
+    code, start, end, step, bars = _periode(args)
+    q["started_at"] = {"$gte": start, "$lt": end} if code in ("day", "night") else {"$gte": start}
     t = args.get("type", "")
     if t in TARGETS:
         q["target_types"] = t
@@ -461,6 +481,28 @@ def _episode_query(args, zones):
             ors.append(cond)
         q["$or"] = ors or [{"_id": None}]
     return q, (code, start, end, step, bars)
+
+
+def _liste_query(args, zones):
+    """Requete de la LISTE : sans filtre IA, les ecartees sont masquees (pas de
+    temps perdu sur les oiseaux / grillages)."""
+    q, _p = _episode_query(args, zones)
+    return q if args.get("ai", "") else {"$and": [q, {"$nor": ECARTEE_OR}]}
+
+
+def _masquees(db, args, zones):
+    """Ce que les filtres par defaut cachent sur la periode, annonce par la
+    page : chaque nombre est celui des lignes qu'ajoute le clic "afficher"."""
+    a = {k: args.get(k) for k in args}
+    n = {"hors_planning": 0, "ecartees": 0, "cloturees": 0}
+    col = db["hik_intrusions"]
+    if not a.get("planning"):
+        n["hors_planning"] = col.count_documents(_liste_query(dict(a, planning="off"), zones))
+    if not a.get("ai"):
+        n["ecartees"] = col.count_documents(_episode_query(dict(a, ai="ecartees"), zones)[0])
+    if a.get("status") == "open":
+        n["cloturees"] = col.count_documents(_liste_query(dict(a, status="closed"), zones))
+    return n
 
 
 # ---------------------------------------------------------------------------
@@ -820,6 +862,12 @@ def overview():
     for ep in eps:
         types = ep.get("target_types") or ["other"]
         kind = "human" if "human" in types else "vehicle" if "vehicle" in types else "other"
+        # Meme perimetre que la liste : sans filtre IA, une ecartee n'est
+        # comptee que dans "ecartees" (avant : "2 pietons" pour 0 intrusion)
+        pt = portee(ep)
+        if pt == "ecartee" and not request.args.get("ai", ""):
+            totals["ecartees"] += 1
+            continue
         totals[kind] += 1
         # Hors planning : ce n'est pas une intrusion au sens propre (personne
         # n'est cense etre absent), jamais "en cours" ni "a traiter" dans les
@@ -828,7 +876,6 @@ def overview():
         status = ep.get("status", "new")
         # Ecartee par l'IA (oiseau, grillage...) : aucune alerte n'est partie,
         # ni "en cours" ni "a traiter" ; douteuse : a traiter, jamais en cours
-        pt = portee(ep)
         totals["ecartees"] += pt == "ecartee"
         totals["doutes"] += armed and pt == "doute" and status == "new"
         a_traiter = armed and status == "new" and pt != "ecartee"
@@ -857,18 +904,60 @@ def overview():
         "now": _iso(now),
         "period": {"code": code, "from": _iso(start), "to": _iso(end), "step_min": int(step.total_seconds() // 60), "bars": bars},
         "totals": totals, "flow": flow, "by_zone": by_zone, "by_channel": by_channel,
+        "masquees": _masquees(db, request.args, zones),
     })
+
+
+@detection_bp.route("/api/detection/days")
+def days():
+    """Bande des jours du journal : nombre d'intrusions par jour (ou par nuit,
+    mode=night) avec les filtres de la liste, et de hors planning masquees.
+    ?end=AAAA-MM-JJ (dernier jour), n (14, 31 max)."""
+    db = _ensure_db()
+    zones = _zones(db)
+    try:
+        end = date.fromisoformat(request.args.get("end") or "")
+    except ValueError:
+        end = datetime.now(arming.PARIS).date()
+    try:
+        n = max(1, min(31, int(request.args.get("n", 14))))
+    except ValueError:
+        n = 14
+    nuit = request.args.get("mode") == "night"
+    first = end - timedelta(days=n - 1)
+    out = {(first + timedelta(days=i)).isoformat(): {"n": 0, "hors": 0} for i in range(n)}
+    borne = {"$gte": datetime(first.year, first.month, first.day, tzinfo=arming.PARIS).astimezone(timezone.utc),
+             "$lt": (datetime(end.year, end.month, end.day, tzinfo=arming.PARIS) + timedelta(days=2 if nuit else 1)).astimezone(timezone.utc)}
+    base = {k: request.args.get(k) for k in request.args if k not in ("period", "date")}
+
+    def compte(args, champ):
+        q = _liste_query(args, zones)
+        (q["$and"][0] if "started_at" not in q else q)["started_at"] = borne
+        heures = db["hik_intrusions"].aggregate([
+            {"$match": q},
+            {"$group": {"_id": {"$dateToString": {"date": "$started_at", "format": "%Y-%m-%dT%H", "timezone": "Europe/Paris"}},
+                        "n": {"$sum": 1}}}])
+        for h in heures:
+            jour, heure = h["_id"].split("T")
+            if nuit:
+                if NUIT_FIN_H <= int(heure) < NUIT_DEBUT_H:
+                    continue
+                if int(heure) < NUIT_FIN_H:  # petit matin : nuit commencee la veille
+                    jour = (date.fromisoformat(jour) - timedelta(days=1)).isoformat()
+            if jour in out:
+                out[jour][champ] += h["n"]
+
+    compte(base, "n")
+    if not base.get("planning"):
+        compte(dict(base, planning="off"), "hors")
+    return jsonify({"days": [dict(v, date=k) for k, v in sorted(out.items())]})
 
 
 @detection_bp.route("/api/detection/episodes")
 def episodes():
     db = _ensure_db()
     zones = _zones(db)
-    q, _p = _episode_query(request.args, zones)
-    if not request.args.get("ai", ""):
-        # Par defaut, pas de temps perdu sur les oiseaux / grillages : les
-        # ecartees ne sont listees qu'avec le filtre IA (compteur de la page)
-        q = {"$and": [q, {"$nor": ECARTEE_OR}]}
+    q = _liste_query(request.args, zones)
     before = request.args.get("before", "")
     if before:
         b_dt, _, b_id = before.partition("|")

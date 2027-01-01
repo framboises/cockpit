@@ -140,7 +140,49 @@ def test_overview_sans_les_ecartees(db, monkeypatch):
     rep = A.app.test_client().get("/api/detection/overview?period=today")
     t, c = rep.get_json()["totals"], rep.get_json()["by_channel"]["%s:1" % cam]
     assert (t["active"], t["new"], t["ecartees"], t["doutes"]) == (1, 2, 1, 1)
-    assert c["new"] == 2 and c["n"] == 3
+    # Meme perimetre que la liste : l'ecartee n'est comptee que dans "ecartees"
+    assert c["new"] == 2 and c["n"] == 2 and t["human"] == 2
+    m = rep.get_json()["masquees"]
+    assert m == {"hors_planning": 0, "ecartees": 1, "cloturees": 0}
+
+
+def test_journal_jour_nuit_et_masquees(db, monkeypatch):
+    # Une nuit (18 h - 8 h) tient en une page ; les comptes de la bande et des
+    # masquees sont ceux de la liste
+    import app as A
+    monkeypatch.setattr(D, "_db", db)
+    monkeypatch.setattr(A, "CODING", True)
+    cam = _camera(db, "Porte Houx")
+    oiseau = {"ai": {"status": "filtered", "guess": [{"label": "oiseau", "p": 0.9}]}}
+    # Heures UTC (Paris = +1 h en decembre)
+    for nom, debut, extra in (("soir", (30, 22), {}), ("matin", (31, 1), {"status": "closed"}), ("bureau", (31, 9), {}),
+                              ("hors", (30, 23), {"armed": False}), ("hors_oiseau", (30, 23), dict(oiseau, armed=False)),
+                              ("oiseau", (30, 21), oiseau)):
+        dt = datetime(2026, 12, debut[0], debut[1], 30)
+        db.hik_intrusions.insert_one(dict({"camera_id": cam, "channel": 1, "camera_name": nom, "started_at": dt, "last_at": dt,
+                                           "target_types": ["human"], "status": "new"}, **extra))
+    c = A.app.test_client()
+
+    def noms(q):
+        return sorted(e["camera_name"] for e in c.get("/api/detection/episodes?" + q).get_json()["items"])
+
+    def masq(q):
+        return c.get("/api/detection/overview?" + q).get_json()["masquees"]
+
+    def bande(q):
+        return {d["date"]: (d["n"], d["hors"]) for d in c.get("/api/detection/days?end=2026-12-31&n=3" + q).get_json()["days"]}
+    nuit = "period=night&date=2026-12-30"
+    assert noms("period=day&date=2026-12-30") == ["soir"]
+    assert noms("period=day&date=2026-12-31") == ["bureau", "matin"]
+    assert noms(nuit) == ["matin", "soir"]
+    assert masq(nuit) == {"hors_planning": 1, "ecartees": 1, "cloturees": 0}
+    # Le clic "afficher" ajoute exactement le nombre annonce
+    assert noms(nuit + "&planning=all") == ["hors", "matin", "soir"]
+    assert masq(nuit + "&status=open")["cloturees"] == 1 and noms(nuit + "&status=open") == ["soir"]
+    # 23 h 30 UTC = 0 h 30 a Paris : le 31 en mode jour, la nuit du 30 en mode nuit
+    assert bande("") == {"2026-12-29": (0, 0), "2026-12-30": (1, 0), "2026-12-31": (2, 1)}
+    assert bande("&mode=night") == {"2026-12-29": (0, 0), "2026-12-30": (2, 1), "2026-12-31": (0, 0)}
+    assert bande("&type=vehicle")["2026-12-30"] == (0, 0)
 
 
 def test_liste_sans_les_ecartees_par_defaut(db, monkeypatch):
