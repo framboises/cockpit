@@ -27,6 +27,12 @@ class CockpitView extends WatchUi.View {
     hidden var mBalises;
     hidden var mPortes;
 
+    // Alertes affichees par-dessus la page, la plus grave en tete. Dessinees
+    // ICI et non dans une vue empilee : celle-ci declencherait onHide, donc
+    // l'arret des releves tant que l'alerte n'est pas fermee.
+    hidden var mPlein = [];
+    hidden var mRang = 0;
+
     function initialize() {
         View.initialize();
         mMainCourante = new MainCouranteView();
@@ -44,6 +50,7 @@ class CockpitView extends WatchUi.View {
 
     function onShow() {
         Alerting.marquerEcran(true);
+        if (mState == null) { mState = Cache.load(); }
         refresh();
         // onHide a eteint le GPS : le rallumer au retour d'un menu.
         entrerPage();
@@ -70,6 +77,47 @@ class CockpitView extends WatchUi.View {
         refresh();
     }
 
+    function montrer(alertes) {
+        if (alertes == null || alertes.size() == 0) { return; }
+        if (mPlein.size() == 0) { mRang = 0; }
+        // Les nouvelles passent devant, sans doublon.
+        var file = alertes.slice(0, null);
+        for (var i = 0; i < mPlein.size(); i += 1) {
+            var deja = false;
+            for (var j = 0; j < alertes.size(); j += 1) {
+                if (Alerting.identifiant(mPlein[i]).equals(Alerting.identifiant(alertes[j]))) { deja = true; }
+            }
+            if (!deja) { file.add(mPlein[i]); }
+        }
+        mPlein = file;
+        mRang = 0;
+        WatchUi.requestUpdate();
+    }
+
+    function alerteOuverte() {
+        return mPlein.size() > 0 ? Vives.completer(mPlein[mRang]) : null;
+    }
+
+    function fermerAlertes() {
+        mPlein = [];
+        mRang = 0;
+        WatchUi.requestUpdate();
+    }
+
+    // HAUT / BAS sur le plein ecran. Apres la derniere, on revient a la page.
+    function alerteVoisine(pas) {
+        mRang += pas;
+        if (mRang < 0) { mRang = 0; }
+        if (mRang >= mPlein.size()) { fermerAlertes(); }
+        WatchUi.requestUpdate();
+    }
+
+    function ouvrirAlerte() {
+        var detail = new DetailView(Vives.ligne(alerteOuverte()));
+        fermerAlertes();
+        WatchUi.pushView(detail, new DetailDelegate(detail, self, false), WatchUi.SLIDE_LEFT);
+    }
+
     function periodMs() {
         var peak = Application.Properties.getValue("pollPeak");
         var normal = Application.Properties.getValue("pollNormal");
@@ -89,6 +137,7 @@ class CockpitView extends WatchUi.View {
     function onFetched(ok, st) {
         if (ok && st != null) {
             Cache.save(st);
+            Vives.mListe = st["al"] != null ? st["al"] : [];
             // Les deux chemins (app et fond) ecrivent le meme cache, donc le
             // controle de transition vit dans Alerting, partage : le premier
             // qui ecrit deplace la reference, il n'y a pas de double
@@ -97,6 +146,12 @@ class CockpitView extends WatchUi.View {
             // il fallait attendre le prochain cycle de fond (jusqu'a 5 min),
             // et l'alerte etait perdue si le niveau redescendait entre-temps.
             Alerting.check(st, false);
+            montrer(Alerting.mAMontrer);
+            montrer(Alerting.enAttente(st["al"], Time.now().value()));
+        } else if (Api.derniereErreur() == 401 || Api.derniereErreur() == 403) {
+            // Jeton revoque : plus aucun detail a l'ecran.
+            Vives.mListe = [];
+            mPlein = [];
         }
         // En cas d'echec on garde le cache : l'age affiche dira lui-meme
         // depuis combien de temps la donnee n'a pas bouge.
@@ -301,6 +356,13 @@ class CockpitView extends WatchUi.View {
     }
 
     function onUpdate(dc) {
+        var a = alerteOuverte();
+        if (a != null) {
+            dc.setColor(Graphics.COLOR_WHITE, Graphics.COLOR_BLACK);
+            dc.clear();
+            EcranAlerte.dessiner(dc, a, mRang, mPlein.size());
+            return;
+        }
         if (mPage == 0) {
             dc.setColor(Graphics.COLOR_WHITE, Graphics.COLOR_BLACK);
             dc.clear();
@@ -621,35 +683,54 @@ class CockpitView extends WatchUi.View {
         return t;
     }
 
+    // Quatre alertes au plus : icone, titre et heure, premiere ligne de
+    // detail. Peu d'alertes : le bloc est centre, pas colle en haut.
+    static const ALERTES_PAR_ECRAN = 4;
+
     hidden function drawAlerts(dc) {
         var w = dc.getWidth();
-        var hX = dc.getFontHeight(Graphics.FONT_XTINY);
-        dc.setColor(Graphics.COLOR_WHITE, Graphics.COLOR_TRANSPARENT);
-        dc.drawText(w / 2, 30, Graphics.FONT_XTINY, "ALERTES",
-                    Graphics.TEXT_JUSTIFY_CENTER);
+        var f = Graphics.FONT_XTINY;
+        var hX = dc.getFontHeight(f);
+        dc.setColor(Graphics.COLOR_LT_GRAY, Graphics.COLOR_TRANSPARENT);
+        dc.drawText(w / 2, 26, f, "ALERTES", Graphics.TEXT_JUSTIFY_CENTER);
         var horsLigne = Pages.dessinerPiedHorsLigne(dc);
         var al = (mState != null && mState["al"] != null) ? mState["al"] : [];
         if (al.size() == 0) {
             dc.setColor(Graphics.COLOR_DK_GRAY, Graphics.COLOR_TRANSPARENT);
-            dc.drawText(w / 2, 130, Graphics.FONT_SMALL, "RAS",
+            dc.drawText(w / 2, 123, Graphics.FONT_SMALL, "RAS",
                         Graphics.TEXT_JUSTIFY_CENTER);
             return;
         }
+        var n = al.size() < ALERTES_PAR_ECRAN ? al.size() : ALERTES_PAR_ECRAN;
         if (!horsLigne) {
-            Pages.ecrirePied(dc, "START : detail", Graphics.COLOR_DK_GRAY);
+            Pages.ecrirePied(dc, al.size() > n ? "START : les " + al.size() : "START : detail",
+                             Graphics.COLOR_DK_GRAY);
         }
-        // Le serveur borne deja a 5 alertes (watch_state.MAX_ALERTS), qui
-        // tiennent toutes entre y=66 et y=186 (mesure au device, ecran
-        // 280x280) : rien n'est jete ici, seule la largeur de chaque ligne
-        // est defendue.
-        var y = 66;
-        for (var i = 0; i < al.size(); i += 1) {
-            var dispo = Pages.largeurUtile(dc, y, hX);
-            var texte = ajusterTexte(dc, al[i][1], Graphics.FONT_XTINY, dispo);
-            dc.setColor(levelColor(al[i][0]), Graphics.COLOR_TRANSPARENT);
-            dc.drawText(w / 2, y, Graphics.FONT_XTINY, texte,
-                        Graphics.TEXT_JUSTIFY_CENTER);
-            y += 30;
+        var haut = 54 + (ALERTES_PAR_ECRAN - n) * 47 / 2;
+        for (var i = 0; i < n; i += 1) {
+            var a = Vives.completer(al[i]);
+            var y = haut + 47 * i;
+            // Les deux lignes et l'icone partagent la corde la plus etroite.
+            var demi = (Pages.largeurUtile(dc, y, 20 + hX) - 12) / 2;
+            var x = w / 2 - demi + 34;
+            var genre = Alertes.champ(a, Alertes.GENRE);
+            dc.drawBitmap(w / 2 - demi, y + 7, EcranAlerte.bitmap(PetitesIcones.icone(genre)));
+            var t = Alertes.champ(a, Alertes.EPOCH);
+            var heure = t == null ? "" : Fmt.hour(t);
+            var place = w / 2 + demi - x;
+            dc.setColor(Graphics.COLOR_LT_GRAY, Graphics.COLOR_TRANSPARENT);
+            dc.drawText(w / 2 + demi, y, f, heure, Graphics.TEXT_JUSTIFY_RIGHT);
+            dc.setColor(genre == null ? levelColor(a[0]) : Genres.couleur(genre),
+                        Graphics.COLOR_TRANSPARENT);
+            dc.drawText(x, y, f, ajusterTexte(dc, Alertes.titre(a), f,
+                            place - 8 - dc.getTextWidthInPixels(heure, f)),
+                        Graphics.TEXT_JUSTIFY_LEFT);
+            var d = Alertes.detail(a);
+            var sous = d.size() > 0 ? d[0] : a[1];
+            if (sous == null || sous.equals(Alertes.titre(a))) { continue; }
+            dc.setColor(Graphics.COLOR_WHITE, Graphics.COLOR_TRANSPARENT);
+            dc.drawText(x, y + 20, f, ajusterTexte(dc, sous, f, place),
+                        Graphics.TEXT_JUSTIFY_LEFT);
         }
     }
 }

@@ -57,3 +57,31 @@ def test_hors_planning_et_trop_recent(db, tmp_path, monkeypatch):  # noqa: F811
     _episode(db, tmp_path, age_s=10, armed=False)
     _episode(db, tmp_path, age_s=2)                      # la 2e photo passe d'abord
     assert V.scan(db, str(tmp_path)) is False
+
+
+def test_bouton_de_la_fiche(db, tmp_path, monkeypatch):  # noqa: F811
+    import app as A
+    import detection_snapshot
+    monkeypatch.setattr(D, "_db", db)
+    monkeypatch.setattr(A, "CODING", True)
+    monkeypatch.setitem(A.app.config, "WTF_CSRF_ENABLED", False)
+    monkeypatch.setattr(detection_snapshot, "IMAGE_ROOT", str(tmp_path))
+    i = _episode(db, tmp_path, age_s=7200, armed=False)  # ancienne et hors planning
+    avant = db.hik_intrusions.find_one({"_id": i})
+    url, c, appels = "/api/detection/episodes/%s/vlm" % i, A.app.test_client(), []
+
+    def panne(im, rect):
+        raise OSError("timed out")
+    monkeypatch.setattr(V, "ask", panne)
+    assert c.post(url, json={}).get_json()["vlm"]["state"] == "erreur"
+
+    def avis(im, rect):
+        appels.append(1)
+        return V.parse('{"cible": "objet", "sur": 95, "description": "Materiaux"}')
+    monkeypatch.setattr(V, "ask", avis)
+    assert c.post(url, json={}).get_json()["vlm"]["cible"] == "objet"   # apres une panne, on peut redemander
+    assert c.post(url, json={}).get_json()["vlm"]["cible"] == "objet" and len(appels) == 1  # deja rendu : garde
+    e = db.hik_intrusions.find_one({"_id": i})
+    e.pop("vlm")
+    assert e == avant
+    assert c.post("/api/detection/episodes/000000000000000000000000/vlm", json={}).status_code == 404

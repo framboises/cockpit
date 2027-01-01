@@ -9,6 +9,7 @@ import logging
 from datetime import datetime, timedelta, timezone
 
 import presents_etat
+import watch_alertes
 import watch_saison
 import watch_timeline
 
@@ -20,9 +21,10 @@ logger = logging.getLogger(__name__)
 # travail lourd", un cran de plus ne change aucune decision au poignet.
 WBGT_DEFAULT_LEVELS = (25.0, 28.0, 30.0)
 
-# Ce qui tient la reponse sous 2 Ko.
+# Ce qui tient la reponse sous 4 Ko, detail des alertes compris.
 MAX_ALERTS = 5
 LABEL_MAX = 24
+ESSAI_DUREE_S = 720      # watch_api.TEST_DUREE
 
 
 def wbgt_level(wbgt_c, thresholds=None):
@@ -103,11 +105,13 @@ def alerte_test(config, now_utc):
         fin = fin.replace(tzinfo=timezone.utc)
     if fin <= now_utc:
         return None
-    return {"l": int(essai.get("level") or 2), "m": "Test depuis Cockpit",
-            "i": str(essai.get("id") or "test")}
+    return dict({"l": int(essai.get("level") or 2), "m": "Test depuis Cockpit",
+                 "i": str(essai.get("id") or "test"),
+                 "t": int(fin.timestamp() - ESSAI_DUREE_S)},
+                **watch_alertes.exemple(essai.get("type")))
 
 
-def select_alerts(active, config_alerts):
+def select_alerts(active, config_alerts, habiller=None):
     """Filtre, note et tronque les alertes actives pour la montre.
 
     `cockpit_active_alerts` ne porte aucun champ de severite et le `priority`
@@ -115,6 +119,9 @@ def select_alerts(active, config_alerts):
     (opening = 1, field_sos = 99). Le niveau vient donc exclusivement de la
     configuration, qui sert du meme coup de filtre : un slug absent ne part
     pas a la montre.
+
+    `habiller` (watch_alertes.habilleur) ajoute le detail aux seules alertes
+    retenues.
     """
     # Les plus recentes d'abord a niveau egal (le tri final est stable) : au-dela
     # de MAX_ALERTS, c'est une alerte ancienne qui saute, jamais la nouvelle.
@@ -139,10 +146,11 @@ def select_alerts(active, config_alerts):
         identifiant = _identifiant_alerte(doc)
         if identifiant:
             alerte["i"] = identifiant
-        sortie.append(alerte)
+        sortie.append((alerte, doc))
 
-    sortie.sort(key=lambda a: -a["l"])
-    return sortie[:MAX_ALERTS]
+    sortie.sort(key=lambda a: -a[0]["l"])
+    return [dict(alerte, **(habiller(doc) if habiller else {}))
+            for alerte, doc in sortie[:MAX_ALERTS]]
 
 
 def event_label(short, year):
@@ -498,8 +506,8 @@ def build_state(db, now, now_utc=None, peaks=None, pages=None):
 
     # La PROCHAINE vignette de la timeline, seule. La liste complete vit sur
     # /timeline, requetee paresseusement quand la page s'ouvre : la porter
-    # ici couterait 570 octets a chaque releve, sur un budget de 2 Ko dont
-    # il reste moins de 300. Ces soixante-dix octets-la, en revanche,
+    # ici couterait 570 octets a chaque releve, sur un budget de 4 Ko
+    # deja bien entame. Ces soixante-dix octets-la, en revanche,
     # permettent a la page d'afficher quelque chose des son ouverture --
     # depuis le cache, meme hors de portee du telephone.
     #
@@ -532,7 +540,8 @@ def build_state(db, now, now_utc=None, peaks=None, pages=None):
     except Exception as exc:
         logger.warning("watch_state : bloc saison indisponible (%s)", exc)
 
-    alertes = select_alerts(actives, config["alerts"])
+    alertes = select_alerts(actives, config["alerts"],
+                            watch_alertes.habilleur(db, actives))
     essai = alerte_test(config, now_utc)
     if essai:
         alertes = [essai] + alertes[:MAX_ALERTS - 1]

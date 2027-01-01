@@ -391,7 +391,8 @@ du serveur (NVIDIA L4), sans service en ligne ni cout.
   avec le cadre orange dessine + contenu agrandi -> `hik_intrusions.vlm {state ok | erreur, cible, sur,
   description, reel}`. Planning seulement, une image a la fois (3 s), pause 5 min apres un echec. Jamais de
   `num_ctx` (rechargerait le modele d'Alfred), `think: false` obligatoire. Liste `ai=desaccord`. Coupure :
-  `detection_ai_filter.vlm` = "off". Mesure sur 113 photos jugees par les operateurs (plusieurs photos d'un
+  `detection_ai_filter.vlm` = "off". Bouton "Demander l'avis de Qwen" de la fiche (`POST episodes/<id>/vlm`) :
+  toute intrusion avec un cadre, meme ancienne ou hors planning. Mesure sur 113 photos jugees par les operateurs (plusieurs photos d'un
   meme passage) : parmi celles qui alertent, 19 fausses sur 26 reconnues, 43 vraies sur 46 gardees (les 3
   autres : cadre orange vide, cible deja sortie). Parmi les filtrees, 9 fausses sur 30 redeviendraient des
   personnes (silhouettes sombres, nuit) : il peut servir a ECARTER, jamais a declencher seul. Son "sur"

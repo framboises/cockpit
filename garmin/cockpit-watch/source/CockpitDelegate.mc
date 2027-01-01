@@ -14,18 +14,37 @@ class CockpitDelegate extends WatchUi.BehaviorDelegate {
     // rafraichissement immediat. La decision vit dans la vue, pas ici :
     // c'est elle qui sait quelle page est affichee.
     function onSelect() {
+        if (mView.alerteOuverte() != null) {
+            mView.ouvrirAlerte();
+            return true;
+        }
         mView.onSelectPressed();
         return true;
     }
 
     // Page suivante : la liste complete des alertes.
     function onNextPage() {
+        if (mView.alerteOuverte() != null) {
+            mView.alerteVoisine(1);
+            return true;
+        }
         mView.nextPage();
         return true;
     }
 
     function onPreviousPage() {
+        if (mView.alerteOuverte() != null) {
+            mView.alerteVoisine(-1);
+            return true;
+        }
         mView.previousPage();
+        return true;
+    }
+
+    // BACK ferme l'alerte affichee ; sans alerte, il quitte l'app (false).
+    function onBack() {
+        if (mView.alerteOuverte() == null) { return false; }
+        mView.fermerAlertes();
         return true;
     }
 
