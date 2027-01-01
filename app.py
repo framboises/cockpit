@@ -5762,9 +5762,6 @@ def get_hik_snapshot(alert_id):
         return jsonify({"error": "ID invalide"}), 400
     doc = COL_ACTIVE_ALERTS.find_one({"_id": oid}, {"actionData": 1})
     if not doc:
-        # Tentative aussi sur l'historique au cas ou l'alerte a expire
-        doc = db['cockpit_active_alerts_archive'].find_one({"_id": oid}, {"actionData": 1})
-    if not doc:
         # Une alerte camera expire au bout de 10 min (expiresAt) : une fenetre
         # affichee plus tard (poste en veille, onglet rouvert) perdait sa photo.
         doc = COL_ALERT_HISTORY.find_one({"alert_id": alert_id}, {"actionData": 1})
@@ -5809,7 +5806,9 @@ def public_snapshot(alert_id):
         return jsonify({"error": "ID invalide"}), 400
     doc = COL_ACTIVE_ALERTS.find_one({"_id": oid}, {"actionData": 1})
     if not doc:
-        doc = db['cockpit_active_alerts_archive'].find_one({"_id": oid}, {"actionData": 1})
+        # L'alerte expire au bout de 10 min, le lien est signe pour 7 jours :
+        # l'historique (7 jours aussi) prend le relais
+        doc = COL_ALERT_HISTORY.find_one({"alert_id": alert_id}, {"actionData": 1})
     if not doc:
         return jsonify({"error": "Alerte introuvable"}), 404
     snap = (doc.get("actionData") or {}).get("snapshot_path") or ""
@@ -7466,6 +7465,7 @@ def pcorg_update(doc_id):
         # Vide plutot que supprime : la valeur reste possedee par Cockpit,
         # la synchro ne la fera pas reapparaitre
         sets[f"content_category.{k}"] = None
+    PH.marquer_urgence(sets, doc)
     n = PH.append_entry(db["pcorg"], doc_id, entries, set_fields=sets, owned=owned,
                         inc_bounce=True, extra_filter=_PCORG_OPEN_FILTER)
     if not n:
@@ -7723,7 +7723,8 @@ def pcorg_set_urgency(doc_id):
     action_text = (f"Niveau d'urgence : {_pcorg_urgency_label(cat, old_niveau)} "
                    f"→ {_pcorg_urgency_label(cat, niveau)}")
     entry = PH.make_entry(_pcorg_operator(request.user_payload), action_text, system=True)
-    n = PH.append_entry(db["pcorg"], doc_id, entry, set_fields={"niveau_urgence": niveau},
+    n = PH.append_entry(db["pcorg"], doc_id, entry,
+                        set_fields=PH.marquer_urgence({"niveau_urgence": niveau}, doc),
                         owned={"niveau_urgence"}, inc_bounce=True, extra_filter=_PCORG_OPEN_FILTER)
     if not n:
         return jsonify({"error": "fiche close ou supprimee entre-temps"}), 409
