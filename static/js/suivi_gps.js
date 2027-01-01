@@ -40,7 +40,7 @@
     groupes: null,            // null = tous les groupes visibles
     filtre: "tous", q: "", sel: null, suivre: false,
     noms: memoire("noms") !== "0", traces: memoire("traces") !== "0",
-    fond: memoire("fond") === "ortho" ? "ortho" : "plan",
+    fond: ["aco", "ortho"].indexOf(memoire("fond")) >= 0 ? memoire("fond") : "plan",
     plies: lireJson("plies", {}), anciennes: {},
     marqueurs: {}, cadre: false,
     feuille: "mi", onglet: "liste", nbAlertes: 0   // telephone : hauteur du panneau, onglet
@@ -142,7 +142,7 @@
   function majLienMur() {
     var a = $("sg-mur");
     var ids = S.groupes || (S.data && S.data.dispo || []).map(function (o) { return o.valeur; });
-    a.href = "/balises-mur?groupes=" + ids.slice(0, 3).map(encodeURIComponent).join(",") + "&fond=" + S.fond;
+    a.href = "/balises-mur?groupes=" + ids.slice(0, 3).map(encodeURIComponent).join(",") + "&fond=" + (S.fond === "plan" ? "plan" : "ortho");  // le mur n'a pas le fond ACO
   }
 
   /* ---------------- carte ---------------- */
@@ -157,9 +157,9 @@
     return couche;
   }
   function poserFond(fond) {
-    S.fond = fond === "ortho" ? "ortho" : "plan";
+    S.fond = fond;
     memoire("fond", S.fond);
-    document.body.classList.toggle("sg-ortho", S.fond === "ortho");
+    document.body.classList.toggle("sg-ortho", S.fond !== "plan");
     couchesFond.forEach(function (c) { carte.removeLayer(c); });
     if (S.fond === "ortho") {
       couchesFond = [
@@ -167,14 +167,13 @@
           { maxNativeZoom: 19, maxZoom: 20, zIndex: 1 }),
         L.tileLayer("https://data.geopf.fr/wmts?SERVICE=WMTS&VERSION=1.0.0&REQUEST=GetTile&LAYER=ORTHOIMAGERY.ORTHOPHOTOS&STYLE=normal&TILEMATRIXSET=PM&FORMAT=image/jpeg&TILEMATRIX={z}&TILEROW={y}&TILECOL={x}",
           { attribution: "IGN-F/Geoplateforme", maxNativeZoom: 19, maxZoom: 20, zIndex: 2, secoursAco: false })];
+    } else if (S.fond === "aco") {
+      couchesFond = [L.tileLayer("/tiles/{z}/{x}/{y}.png", { attribution: "ACO", tms: true, maxZoom: 20, zIndex: 1 })];
     } else {
       couchesFond = [reessayer(L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png",
         { attribution: "&copy; OpenStreetMap", maxNativeZoom: 19, maxZoom: 20, zIndex: 1 }))];
     }
     couchesFond.forEach(function (c) { c.addTo(carte); });
-    document.querySelectorAll("#sg-fond button").forEach(function (b) {
-      b.classList.toggle("active", b.getAttribute("data-fond") === S.fond);
-    });
     majLienMur();
   }
   function initCarte() {
@@ -182,6 +181,10 @@
     coucheTraces = L.layerGroup().addTo(carte);
     coucheBalises = L.layerGroup().addTo(carte);
     poserFond(S.fond);
+    window.CarteControles.poser(carte, {
+      fonds: [{ cle: "plan", nom: "Plan", titre: "OpenStreetMap" }, { cle: "aco", nom: "ACO", titre: "Vue aerienne ACO" }, { cle: "ortho", nom: "IGN", titre: "Vue aerienne IGN" }],
+      actif: function (f) { return f.cle === S.fond; }, choisir: function (f) { poserFond(f.cle); }
+    });
     carte.on("dragstart", function () { if (S.suivre) { S.suivre = false; rendreDetail(); } });
     carte.on("zoomend", function () { if (S.data && tel()) dessinerCarte(); });
     // Grille posee apres la creation de la carte (polices, barre laterale) :
@@ -749,9 +752,6 @@
   }
 
   /* ---------------- evenements ---------------- */
-  document.querySelectorAll("#sg-fond button").forEach(function (b) {
-    b.addEventListener("click", function () { poserFond(b.getAttribute("data-fond")); });
-  });
   function bascule(id, cle) {
     var b = $(id);
     b.classList.toggle("active", S[cle]);

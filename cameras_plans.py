@@ -18,6 +18,7 @@ import unicodedata
 
 NIVEAU_MIN, NIVEAU_MAX = -3, 20  # memes bornes que Looker
 OBJETS_MAX = 60000
+ECART_MAX_M, ECHELLE_TOLERANCE = 2.0, 0.02
 LIENS = "cameras_groupes_batiments"
 
 # Familles de calques : memes regles, dans le meme ordre, que
@@ -108,9 +109,22 @@ def _anneaux(geometrie):
     return [[[round(p[1], 7), round(p[0], 7)] for p in poly[0]] for poly in polys if poly]
 
 
+def alerte_calage(cal):
+    """Texte d'alerte sur un calage douteux, "" sinon. 3 points ou plus : l'ecart
+    mesure fait foi (l'echelle peut etre celle du dessin). 2 points : l'ecart est
+    TOUJOURS nul, seule l'echelle peut alerter."""
+    n, ech, ecart = len(cal.get("points") or []), cal.get("echelle"), cal.get("ecart")
+    if n >= 3:
+        if isinstance(ecart, (int, float)) and ecart > ECART_MAX_M:
+            return "Calage a verifier : ecart de %s m" % str(round(ecart, 1)).replace(".", ",")
+    elif isinstance(ech, (int, float)) and abs(ech - 1) > ECHELLE_TOLERANCE:
+        return "Calage a verifier : 2 points, echelle %s" % str(round(ech, 3)).replace(".", ",")
+    return ""
+
+
 def batiments(db):
     """Batiments ayant au moins un etage publie ET cale :
-    [{cle, nom, contour, etages: [{niveau, nom, echelle, sources: [(bid, eid)]}], version}]."""
+    [{cle, nom, contour, etages: [{niveau, nom, alerte, sources: [(bid, eid)]}], version}]."""
     docs = list(db["looker_batiments"].find({"etat": "publie"}, {"calques": 0, "coupes": 0}))
     lies = {(d.get("emprise_osm") or {}).get("id_feature") for d in docs} - {None, ""}
     geo = _emprises(db, sorted(lies))
@@ -132,12 +146,9 @@ def batiments(db):
                 o, s, est, n = box
                 b["contour"].append([[s, o], [s, est], [n, est], [n, o]])
             x = b["etages"].setdefault(niv, {"niveau": niv, "nom": e.get("nom") or "Niveau %d" % niv,
-                                             "echelle": None, "sources": []})
+                                             "alerte": "", "sources": []})
             x["sources"].append((d["_id"], e["id"]))
-            ech = cal.get("echelle")
-            # Echelle la plus eloignee de 1 : calage a verifier dans Looker
-            if isinstance(ech, (int, float)) and (x["echelle"] is None or abs(ech - 1) > abs(x["echelle"] - 1)):
-                x["echelle"] = round(ech, 4)
+            x["alerte"] = x["alerte"] or alerte_calage(cal)
             b["version"].append("%s:%s:%s" % (d["_id"], e["id"], d.get("version")))
     out = []
     for b in par.values():
@@ -151,7 +162,7 @@ def batiments(db):
 
 def public(b):
     return {"cle": b["cle"], "nom": b["nom"], "contour": b["contour"],
-            "etages": [{"niveau": e["niveau"], "nom": e["nom"], "echelle": e["echelle"]} for e in b["etages"]]}
+            "etages": [{"niveau": e["niveau"], "nom": e["nom"], "alerte": e["alerte"]} for e in b["etages"]]}
 
 
 def liens(db):

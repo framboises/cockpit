@@ -424,21 +424,34 @@
 .cm-list-tag.is-draw { background: #dbeafe; color: #1d4ed8; }
 .cm-list-tag.is-done { background: #dcfce7; color: #15803d; }
 /* Plans interieurs des batiments (cameras_plans.js) */
-.cm-plan-box {
-  position: absolute; top: 66px; right: 12px; z-index: 1000; width: 200px; box-sizing: border-box; padding: 6px; display: flex; flex-direction: column; gap: 6px;
-  border-radius: 12px; background: rgba(255, 255, 255, .96); box-shadow: 0 4px 16px rgba(15, 23, 42, .18); font-family: 'Outfit', sans-serif; color: var(--text);
-}
+.cm-plan-box { position: absolute; top: 12px; right: 12px; z-index: 1000; display: flex; flex-direction: column; align-items: flex-end; gap: 6px; max-width: calc(100% - 24px); font-family: 'Outfit', sans-serif; color: var(--text); pointer-events: none; }
 .cm-plan-box[hidden] { display: none; }
-.cm-plan-toggle { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border: none; border-radius: 8px; background: none; color: inherit; font: inherit; font-size: .82rem; font-weight: 600; text-align: left; cursor: pointer; }
-.cm-plan-toggle:hover { background: var(--bg); }
-.cm-plan-toggle.is-on { background: var(--brand); color: #fff; }
-.cm-plan-toggle .material-symbols-outlined { flex: none; font-size: 20px; }
-.cm-plan-etages { display: flex; flex-direction: column; gap: 2px; max-height: 200px; overflow-y: auto; }
-.cm-plan-etages button { padding: 6px 8px; border: 1px solid var(--line); border-radius: 7px; background: var(--card); color: var(--text); font: inherit; font-size: .8rem; cursor: pointer; }
-.cm-plan-etages button.is-on { border-color: var(--brand); color: var(--brand); font-weight: 700; }
-.cm-plan-tout { display: flex; align-items: center; gap: 6px; padding: 0 4px; font-size: .8rem; cursor: pointer; }
-.cm-plan-box small { padding: 0 4px; font-size: .74rem; color: var(--muted); }
-.cm-plan-box small.is-warn { color: #b45309; font-weight: 600; }
+.cm-plan-ligne, .cm-plan-notes { pointer-events: auto; border: 1px solid rgba(148, 163, 184, .35); background: rgba(255, 255, 255, .88); -webkit-backdrop-filter: blur(10px) saturate(1.3); backdrop-filter: blur(10px) saturate(1.3); box-shadow: 0 4px 16px rgba(15, 23, 42, .16); }
+.cm-plan-ligne { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; padding: 3px; border-radius: 17px; }
+.cm-plan-ligne button { height: 26px; padding: 0 10px; border: 0; border-radius: 999px; background: none; color: inherit; font: inherit; font-size: 13px; line-height: 1; white-space: nowrap; cursor: pointer; }
+.cm-plan-ligne button:hover { background: rgba(37, 99, 235, .08); }
+.cm-plan-ligne button[aria-pressed="true"] { background: var(--brand); color: #fff; font-weight: 600; }
+.cm-plan-ligne .cm-plan-toggle { display: inline-flex; align-items: center; gap: 5px; padding: 0 10px 0 7px; font-weight: 500; }
+.cm-plan-ligne .cm-plan-toggle[aria-pressed="true"] { background: none; color: var(--brand); }
+.cm-plan-toggle .material-symbols-outlined { font-size: 16px; }
+.cm-plan-etages { display: flex; flex-wrap: wrap; gap: 2px; padding-left: 4px; border-left: 1px solid rgba(148, 163, 184, .45); }
+.cm-plan-notes { display: flex; flex-direction: column; gap: 3px; padding: 4px 10px; border-radius: 10px; }
+.cm-plan-notes small { font-size: .72rem; color: var(--muted); }
+.cm-plan-notes small.is-warn { color: #b45309; font-weight: 600; }
+/* Pastilles du bas (carte_controles.js) a cote du volet, ou au-dessus sur telephone */
+@media (min-width: 821px) {
+  .cm-map-area.is-cone-open #cm-map .leaflet-bottom.leaflet-left { left: var(--cfg-w); }
+  /* Bandeau d'aide a gauche de la pastille du plan */
+  .cm-map-area.is-cone-open:has(.cm-plan-box:not([hidden])) .cm-map-status { left: calc(var(--cfg-w) + 12px); transform: none; max-width: calc(100% - var(--cfg-w) - 330px); }
+}
+@media (max-width: 820px) {
+  .cm-plan-box { top: 64px; right: 8px; max-width: calc(100% - 16px); }
+  .cm-map-area.is-cone-open #cm-map .leaflet-bottom { bottom: var(--cfg-h, 0px); }
+  .cm-map-area.is-cone-open #cm-map .cc-zoom { display: none; }
+}
+/* Reprendre l'ouverture et la portee de la camera precedente */
+.cm-cfg-reuse { align-self: flex-start; }
+.cm-cone-handle.is-cut { border-style: dashed; }
 .cm-plan-nom { overflow: visible; }
 .cm-plan-nom span { position: absolute; transform: translate(-50%, -50%); white-space: nowrap; font: 600 11px 'Outfit', sans-serif; color: #1e3a8a; text-shadow: 0 0 3px #fff, 0 0 3px #fff, 0 0 3px #fff; }
 .cm-plan-groupe { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 10px; background: var(--bg); font-size: .84rem; font-weight: 600; }

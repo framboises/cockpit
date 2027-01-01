@@ -213,9 +213,7 @@ if (typeof window.getCurrentEventYear !== "function") {
   function initMap() {
     if (!window.L || !$("dc-map")) return;
     state.map = L.map("dc-map", { zoomControl: false, attributionControl: false }).setView([47.95, 0.22], 14);
-    L.control.zoom({ position: "bottomleft" }).addTo(state.map);
-    L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 20, maxNativeZoom: 19 })
-      .addTo(state.map);
+    window.CarteControles.poser(state.map);
     state.layer = L.layerGroup().addTo(state.map);
     // La grille n'a pas sa taille definitive a l'init (police, barre laterale)
     setTimeout(function () { state.map.invalidateSize(); }, 300);

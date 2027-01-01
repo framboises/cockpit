@@ -51,10 +51,6 @@
       </span>
       <div class="sg-totaux" id="sg-totaux"></div>
       <div class="header-spacer"></div>
-      <div class="sg-seg" id="sg-fond" role="tablist" aria-label="Fond de carte">
-        <button type="button" data-fond="plan" class="active"><span class="material-symbols-outlined">map</span><span class="sg-txt">Carte</span></button>
-        <button type="button" data-fond="ortho"><span class="material-symbols-outlined">satellite_alt</span><span class="sg-txt">Satellite IGN</span></button>
-      </div>
       <a class="sg-icon-btn" id="sg-mur" href="/balises-mur" target="_blank" rel="noopener" title="Ouvrir le mur TV avec les 3 premiers groupes affichés">
         <span class="material-symbols-outlined">tv</span><span class="sg-btn-label">Mur TV</span>
       </a>
@@ -123,6 +119,8 @@
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
         integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
 <script src="{{ url_for('static', filename='js/tuiles_ign.js') }}"></script>
+<link rel="stylesheet" href="{{ url_for('static', filename='css/carte_controles.css') }}">
+<script src="{{ url_for('static', filename='js/carte_controles.js') }}"></script>
 <script src="{{ url_for('static', filename='js/toast.js') }}"></script>
 <script src="{{ url_for('static', filename='js/csrf_refresh.js') }}"></script>
 <script src="{{ url_for('static', filename='js/sidebar.js') }}"></script>

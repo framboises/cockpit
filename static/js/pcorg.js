@@ -4178,27 +4178,6 @@
     });
 
     // Tile switcher
-    document.getElementById("pcorg-create-tile").addEventListener("click", function () {
-      if (!createMiniMap) return;
-      if (createTileCurrent === "osm") {
-        createMiniMap.removeLayer(createTileOSM);
-        createTileSatEGIS.addTo(createMiniMap);
-        createTileCurrent = "sat-egis";
-      } else if (createTileCurrent === "sat-egis") {
-        createMiniMap.removeLayer(createTileSatEGIS);
-        createTileSatACO.addTo(createMiniMap);
-        createTileCurrent = "sat-aco";
-      } else if (createTileCurrent === "sat-aco") {
-        createMiniMap.removeLayer(createTileSatACO);
-        createTileSatIGN.addTo(createMiniMap);
-        createTileCurrent = "sat-ign";
-      } else {
-        createMiniMap.removeLayer(createTileSatIGN);
-        createTileOSM.addTo(createMiniMap);
-        createTileCurrent = "osm";
-      }
-    });
-
     // Grid toggles
     document.getElementById("pcorg-create-grid100").addEventListener("click", function () {
       toggleCreateGrid100();
@@ -4433,12 +4412,10 @@
   }
 
   var createTileOSM = null, createTileSatEGIS = null, createTileSatACO = null, createTileSatIGN = null;
-  var createTileCurrent = "osm";
 
   function initCreateMap() {
     var mapDiv = document.getElementById("pcorg-create-minimap");
     destroyCreateMap();
-    createTileCurrent = "osm";
     setTimeout(function () {
       var mainMap = getMap();
       var center = mainMap ? mainMap.getCenter() : L.latLng(47.95, 0.22);
@@ -4464,6 +4441,12 @@
       createTileSatIGN = L.tileLayer("https://data.geopf.fr/wmts?SERVICE=WMTS&VERSION=1.0.0&REQUEST=GetTile&LAYER=ORTHOIMAGERY.ORTHOPHOTOS&STYLE=normal&TILEMATRIXSET=PM&FORMAT=image/jpeg&TILEMATRIX={z}&TILEROW={y}&TILECOL={x}", {
         maxNativeZoom: 19, maxZoom: 22
       });
+      window.CarteControles.poser(createMiniMap, { fonds: [
+        { nom: "Plan", titre: "OpenStreetMap", couche: createTileOSM },
+        { nom: "ACO", titre: "Vue aerienne ACO", couche: createTileSatACO },
+        { nom: "IGN", titre: "Vue aerienne IGN", couche: createTileSatIGN },
+        { nom: "Esri", titre: "Vue satellite Esri", couche: createTileSatEGIS }
+      ] });
       createMiniMap.invalidateSize();
 
       // Click to position

@@ -252,7 +252,6 @@
         // Zoom en bas a droite : le volet de configuration (a gauche) et la
         // fiche (a droite, en haut) ne le recouvrent jamais
         map = L.map("dt-map", { center: CENTER, zoom: 15, maxZoom: 22, zoomSnap: 0.5, zoomControl: false });
-        L.control.zoom({ position: "bottomright" }).addTo(map);
         // La carte est creee avant la mise en page definitive (bandeau des
         // groupes, compteurs) : sans re-mesure, une bande grise restait a
         // droite jusqu'au premier deplacement. On re-mesure a chaque
@@ -265,7 +264,7 @@
         var osm = L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", { attribution: "OSM", maxNativeZoom: 19, maxZoom: 22 });
         var aco = L.tileLayer("/tiles/{z}/{x}/{y}.png", { attribution: "ACO", tms: true, maxZoom: 22 });
         ign.addTo(map);
-        L.control.layers({ "Vue aerienne": ign, "Plan": osm, "Plan ACO": aco }, {}, { position: "topright" }).addTo(map);
+        window.CarteControles.poser(map, { fonds: [{ nom: "Plan", titre: "OpenStreetMap", couche: osm }, { nom: "ACO", titre: "Vue aerienne ACO", couche: aco }, { nom: "IGN", titre: "Vue aerienne IGN", couche: ign }] });
         layers.zones = L.layerGroup().addTo(map);
         layers.cams = L.layerGroup().addTo(map);
         layers.draw = L.layerGroup().addTo(map);

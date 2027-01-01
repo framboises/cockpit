@@ -284,11 +284,7 @@
     var routingIGN = L.tileLayer("https://data.geopf.fr/wmts?SERVICE=WMTS&VERSION=1.0.0&REQUEST=GetTile&LAYER=ORTHOIMAGERY.ORTHOPHOTOS&STYLE=normal&TILEMATRIXSET=PM&FORMAT=image/jpeg&TILEMATRIX={z}&TILEROW={y}&TILECOL={x}", {
       maxNativeZoom: 19, maxZoom: 22, attribution: "IGN-F/Geoplateforme"
     });
-    L.control.layers(
-      { "OSM": routingOSM, "Satellite ACO": routingACO, "Satellite IGN": routingIGN },
-      null,
-      { position: "topright" }
-    ).addTo(STATE.map);
+    window.CarteControles.poser(STATE.map, { fonds: [{ nom: "Plan", titre: "OpenStreetMap", couche: routingOSM }, { nom: "ACO", titre: "Vue aerienne ACO", couche: routingACO }, { nom: "IGN", titre: "Vue aerienne IGN", couche: routingIGN }] });
     STATE.map.setView(center, 14);
     STATE.mapLayers = L.layerGroup().addTo(STATE.map);
 
