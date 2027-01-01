@@ -383,12 +383,11 @@
     function initCamMap() {
         if (M.map) { setTimeout(function () { M.map.invalidateSize(); }, 50); return; }
         M.map = L.map("cm-map", { center: MAP_CENTER, zoom: 14, maxZoom: 22, zoomControl: false, zoomSnap: 0.25 });
-        L.control.zoom({ position: "bottomright" }).addTo(M.map);
         var ign = L.tileLayer("https://data.geopf.fr/wmts?SERVICE=WMTS&VERSION=1.0.0&REQUEST=GetTile&LAYER=ORTHOIMAGERY.ORTHOPHOTOS&STYLE=normal&TILEMATRIXSET=PM&FORMAT=image/jpeg&TILEMATRIX={z}&TILEROW={y}&TILECOL={x}", { attribution: "IGN-F/Geoplateforme", maxNativeZoom: 19, maxZoom: 22 });
         var osm = L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", { attribution: "OSM", maxNativeZoom: 19, maxZoom: 22 });
         var aco = L.tileLayer("/tiles/{z}/{x}/{y}.png", { attribution: "ACO", tms: true, maxZoom: 22 });
         ign.addTo(M.map);
-        L.control.layers({ "Vue aerienne": ign, "Plan": osm, "Plan ACO": aco }, {}, { position: "topright" }).addTo(M.map);
+        window.CarteControles.poser(M.map, { fonds: [{ nom: "Plan", titre: "OpenStreetMap", couche: osm }, { nom: "ACO", titre: "Vue aerienne ACO", couche: aco }, { nom: "IGN", titre: "Vue aerienne IGN", couche: ign }] });
         M.layer = L.layerGroup().addTo(M.map);
         M.editLayer = L.layerGroup().addTo(M.map);
         M.map.on("click", onMapClick);
@@ -396,7 +395,11 @@
         M.plans = window.CamerasPlans.create({ map: M.map, box: $("cm-plan-box"), getJSON: getJSON,
             pad: function () { return panelPad() - 40; }, onChange: function () { if (S.view === "map") render(); } });
         M.plans.load().then(render).catch(function (e) { toast("warning", "Plans des batiments indisponibles : " + e.message); });
-        if (window.ResizeObserver) new ResizeObserver(function () { M.map.invalidateSize(); }).observe($("cm-map"));
+        if (window.ResizeObserver) {
+            new ResizeObserver(function () { M.map.invalidateSize(); }).observe($("cm-map"));
+            new ResizeObserver(function () { $("cm-map-area").style.setProperty("--cfg-h", $("cm-cone-panel").offsetHeight + "px"); }).observe($("cm-cone-panel"));
+        }
+        M.map.on("moveend", function () { if (M.coneEdit && !M.coneEdit.drag) placeHandles(); });
     }
     function loadMapData() {
         return Promise.all([getJSON("/api/cameras/map"), getJSON(API.planned).catch(function () { return []; }),
@@ -1352,11 +1355,53 @@
         var pts = conePoints(p.lat, p.lng, E.v).concat([[p.lat, p.lng]]);
         var phone = window.innerWidth <= 820;
         M.map.invalidateSize();
-        M.map.fitBounds(L.latLngBounds(pts), {
-            paddingTopLeft: phone ? [20, 70] : [box.offsetWidth + 50, 70],
-            paddingBottomRight: phone ? [20, box.offsetHeight + 30] : [50, 40],
-            maxZoom: 19, animate: false,
+        // Deja au plus pres (placement, parcours) : on ne dezoome jamais. La
+        // carte ne bouge que si la camera est hors de la partie visible.
+        var tl = phone ? [20, 70] : [box.offsetWidth + 50, 70], br = phone ? [20, box.offsetHeight + 30] : [50, 40];
+        var z = M.map.getZoom(), b = L.latLngBounds(pts), r = visRect(), q = M.map.latLngToContainerPoint([p.lat, p.lng]);
+        if (z >= 18 || z >= Math.min(19, M.map.getBoundsZoom(b, false, L.point(tl[0] + br[0], tl[1] + br[1])))) {
+            if (!inRect(r, q)) M.map.panBy([q.x - (r.x0 + r.x1) / 2, q.y - (r.y0 + r.y1) / 2], { animate: false });
+            return;
+        }
+        M.map.fitBounds(b, { paddingTopLeft: tl, paddingBottomRight: br, maxZoom: 19, animate: false });
+    }
+    // Partie de la carte non couverte par le volet, en pixels
+    function visRect() {
+        var s = M.map.getSize(), b = $("cm-cone-panel"), phone = window.innerWidth <= 820, on = !b.hidden;
+        return { x0: on && !phone ? b.offsetWidth + 24 : 24, y0: 56, x1: s.x - 24, y1: s.y - (on && phone ? b.offsetHeight : 0) - 24 };
+    }
+    function inRect(r, q) { return q.x >= r.x0 && q.x <= r.x1 && q.y >= r.y0 && q.y <= r.y1; }
+    // Distance (m) ou poser une poignee : la portee, ou le bord visible si le
+    // cone depasse l'ecran (zoom proche) pour que la poignee reste attrapable
+    function handleDist(p, az, range) {
+        var r = visRect(), q = M.map.latLngToContainerPoint([p.lat, p.lng]);
+        if (!inRect(r, q)) return range;
+        var a = az * Math.PI / 180, dx = Math.sin(a), dy = -Math.cos(a), t = Infinity;
+        if (dx) t = Math.min(t, ((dx > 0 ? r.x1 : r.x0) - q.x) / dx);
+        if (dy) t = Math.min(t, ((dy > 0 ? r.y1 : r.y0) - q.y) / dy);
+        t = Math.max(t, 30);
+        return Math.min(range, M.map.distance([p.lat, p.lng], M.map.containerPointToLatLng([q.x + dx * t, q.y + dy * t])));
+    }
+    function placeHandles(dragging) {
+        var E = M.coneEdit, p = M.pos[E.c._id];
+        [["tip", E.v.az], ["edge", E.v.az + E.v.fov / 2]].forEach(function (k) {
+            var mk = E[k[0]];
+            if (!mk || dragging === k[0]) return;
+            var d = handleDist(p, k[1], E.v.range);
+            mk.setLatLng(destPoint(p.lat, p.lng, k[1], d));
+            E[k[0] + "Cut"] = d < E.v.range - .5 ? d : 0;
+            var n = mk.getElement() && mk.getElement().firstChild;
+            if (n) n.classList.toggle("is-cut", !!E[k[0] + "Cut"]);
         });
+    }
+    // Portee pendant un glisser. Poignee ramenee au bord de l'ecran : tourner
+    // garde la portee, la rapprocher franchement de la camera la raccourcit.
+    function dragRange(E, k, d) {
+        if (E[k + "Cut"]) {
+            if (d > E[k + "Cut"] * .85) return;
+            E[k + "Cut"] = 0;
+        }
+        E.v.range = Math.max(1, Math.round(d));
     }
     function coneHandle(cls, title) {
         return L.divIcon({ html: '<div class="cm-cone-handle ' + cls + '" title="' + title + '"></div>', className: "", iconSize: [22, 22], iconAnchor: [11, 11] });
@@ -1368,30 +1413,31 @@
         // Verrou (M.lockFov) : ouverture et portee figees, la poignee ne fait que tourner
         E.tip = L.marker(destPoint(p.lat, p.lng, E.v.az, E.v.range), { icon: coneHandle("is-tip", M.lockFov ? "Orienter" : "Orienter et allonger"), draggable: true, zIndexOffset: 1000 }).addTo(M.editLayer);
         E.edge = M.lockFov ? null : L.marker(destPoint(p.lat, p.lng, E.v.az + E.v.fov / 2, E.v.range), { icon: coneHandle("is-edge", "Ouvrir ou fermer l'angle"), draggable: true, zIndexOffset: 1000 }).addTo(M.editLayer);
+        placeHandles();
+        [E.tip, E.edge].forEach(function (mk) { if (mk) mk.on("dragstart", function () { E.drag = true; }); });
         E.tip.on("drag", function () {
             var b = bearingDist(p.lat, p.lng, E.tip.getLatLng());
             E.v.az = Math.round(b.az);
-            if (!M.lockFov) E.v.range = Math.max(1, Math.round(b.d));
+            if (!M.lockFov) dragRange(E, "tip", b.d);
             refreshCone("tip");
         });
-        E.tip.on("dragend", function () { refreshCone(null); });
+        E.tip.on("dragend", function () { E.drag = false; refreshCone(null); });
         if (!E.edge) return;
         E.edge.on("drag", function () {
             var b = bearingDist(p.lat, p.lng, E.edge.getLatLng());
             var diff = Math.abs(((b.az - E.v.az + 540) % 360) - 180);
             E.v.fov = Math.min(359, Math.max(1, Math.round(2 * diff)));
-            E.v.range = Math.max(1, Math.round(b.d));
+            dragRange(E, "edge", b.d);
             refreshCone("edge");
         });
-        E.edge.on("dragend", function () { refreshCone(null); });
+        E.edge.on("dragend", function () { E.drag = false; refreshCone(null); });
     }
     function refreshCone(dragging) {
         var E = M.coneEdit;
         if (!E) return;
         var p = M.pos[E.c._id];
         E.poly.setLatLngs(conePoints(p.lat, p.lng, E.v));
-        if (dragging !== "tip") E.tip.setLatLng(destPoint(p.lat, p.lng, E.v.az, E.v.range));
-        if (E.edge && dragging !== "edge") E.edge.setLatLng(destPoint(p.lat, p.lng, E.v.az + E.v.fov / 2, E.v.range));
+        placeHandles(dragging);
         if (dragging) E.dirty = true;
         if (dragging === "input") return;  // ne pas reecrire le champ en cours de saisie
         E.inAz.value = Math.round(E.v.az);
@@ -1521,6 +1567,8 @@
         send("PUT", API.list + "/" + c._id + "/channels/" + ch.no + "/view", { az: E.v.az, fov: E.v.fov, range: E.v.range }).then(function (r) {
             ch.view = r.view;
             E.dirty = false;
+            M.lastLens = { id: c._id, no: ch.no, name: c.name, fov: Math.round(E.v.fov), range: Math.round(E.v.range) };
+            try { localStorage.setItem("cockpit-cameras-lastlens", JSON.stringify(M.lastLens)); } catch (e) {}
             toast("success", "Enregistre : " + c.name + (liveChannels(c).length > 1 ? ", canal " + ch.no : ""));
             if (M.tour) { tourStep(1); return; }
             // Canal suivant de l'appareil sans angle de vue (toute optique),
@@ -1919,6 +1967,19 @@
             if (l && l.optics !== ch.optics) setOptics(l.optics);
         }
     }
+    // Ouverture et portee du dernier angle enregistre ; la direction est gardee
+    function lastLens(c, ch) {
+        var l = M.lastLens;
+        return l && l.fov > 0 && l.range > 0 && !(l.id === c._id && +l.no === +ch.no) ? l : null;
+    }
+    function applyLast() {
+        var E = M.coneEdit, l = E && lastLens(E.c, E.ch);
+        if (!l) return;
+        E.v.fov = l.fov;
+        E.v.range = l.range;
+        E.dirty = true;
+        refreshCone(null);
+    }
     function setLock(on) {
         M.lockFov = on;
         try { localStorage.setItem("cockpit-cameras-lockfov", on ? "1" : "0"); } catch (e) {}
@@ -2044,6 +2105,9 @@
             "Verrouiller l'ouverture et la portee : la poignee ne fait plus que tourner le cone");
         lensRow.appendChild(E.lockBtn);
         box.appendChild(lensRow);
+        var last = lastLens(c, ch);
+        if (last) box.appendChild(cfgBtn("history", "Comme " + last.name + " : " + last.fov + " deg, " + last.range + " m", "cm-cfg-reuse", applyLast,
+            "Reprendre l'ouverture et la portee du dernier angle enregistre (R)"));
 
         // Cone
         var g = el("div", "cm-cone-fields");
@@ -2085,7 +2149,7 @@
 
         var foot = el("div", "cm-cfg-foot");
         foot.appendChild(autoShotBox());
-        foot.appendChild(el("span", "cm-cfg-keys", "Entree enregistrer - F / M optique - C capture - fleches naviguer - Echap " + (M.list ? "liste" : "fermer")));
+        foot.appendChild(el("span", "cm-cfg-keys", "Entree enregistrer - F / M optique - R reglage precedent - C capture - fleches naviguer - Echap " + (M.list ? "liste" : "fermer")));
         box.appendChild(foot);
     }
     // Raccourcis du configurateur (volet ouvert, pas de fiche ni de dialogue)
@@ -2100,6 +2164,7 @@
         if (M.placeEdit && (k === "f" || k === "m")) return false;
         if (k === "f") { setOptics("fixe"); return true; }
         if (k === "m") { setOptics("mobile"); return true; }
+        if (k === "r" && M.coneEdit) { applyLast(); return true; }
         if (k === "c") { showShot(true); return true; }
         if (e.key === "ArrowRight" && M.tour) { e.preventDefault(); tourStep(1); return true; }
         if (e.key === "ArrowLeft" && M.tour) { e.preventDefault(); tourStep(-1); return true; }
@@ -3396,6 +3461,7 @@
         });
         try { M.autoShot = localStorage.getItem("cockpit-cameras-autoshot") !== "0"; } catch (e) { M.autoShot = true; }
         try { M.lockFov = localStorage.getItem("cockpit-cameras-lockfov") !== "0"; } catch (e) { M.lockFov = true; }
+        try { M.lastLens = JSON.parse(localStorage.getItem("cockpit-cameras-lastlens")); } catch (e) { M.lastLens = null; }
         try { M.placeCone = localStorage.getItem("cockpit-cameras-placecone") !== "0"; } catch (e) { M.placeCone = true; }
         $("cm-profile-add").addEventListener("click", function () { renderProfiles(true); });
         Array.prototype.forEach.call(document.querySelectorAll("#cm-profiles-dialog [data-close]"), function (b) {

@@ -128,7 +128,7 @@
     var aco = L.tileLayer("/tiles/{z}/{x}/{y}.png", { attribution: "ACO", tms: true, maxZoom: 22 });
     var ign = L.tileLayer("https://data.geopf.fr/wmts?SERVICE=WMTS&VERSION=1.0.0&REQUEST=GetTile&LAYER=ORTHOIMAGERY.ORTHOPHOTOS&STYLE=normal&TILEMATRIXSET=PM&FORMAT=image/jpeg&TILEMATRIX={z}&TILEROW={y}&TILECOL={x}", { attribution: "IGN-F/Geoplateforme", maxNativeZoom: 19, maxZoom: 22 });
     osm.addTo(map);
-    L.control.layers({ "Plan": osm, "Plan ACO": aco, "Photo IGN": ign }, null, { position: "topright" }).addTo(map);
+    window.CarteControles.poser(map, { fonds: [{ nom: "Plan", titre: "OpenStreetMap", couche: osm }, { nom: "ACO", titre: "Vue aerienne ACO", couche: aco }, { nom: "IGN", titre: "Vue aerienne IGN", couche: ign }] });
     S.map = map;
     ["points", "scenario", "live"].forEach(function (k) { S.layers[k] = L.layerGroup().addTo(map); });
     map.on("click", onMapClick);

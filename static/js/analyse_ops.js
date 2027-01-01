@@ -1851,7 +1851,7 @@
         // Orthophoto IGN (Geoplateforme, sans cle API) : tuiles natives jusqu'au zoom 19,
         // puis agrandissement pixelise jusqu'au zoom 22.
         var carroyeIGN = L.tileLayer("https://data.geopf.fr/wmts?SERVICE=WMTS&VERSION=1.0.0&REQUEST=GetTile&LAYER=ORTHOIMAGERY.ORTHOPHOTOS&STYLE=normal&TILEMATRIXSET=PM&FORMAT=image/jpeg&TILEMATRIX={z}&TILEROW={y}&TILECOL={x}", {attribution: "IGN-F/Geoplateforme", maxNativeZoom: 19, maxZoom: 22});
-        L.control.layers({"OSM": carroyeOSM, "Satellite ACO": carroyeACO, "Satellite IGN": carroyeIGN}, null, {position: "topright"}).addTo(labMapCarroye);
+        window.CarteControles.poser(labMapCarroye, { fonds: [{ nom: "Plan", titre: "OpenStreetMap", couche: carroyeOSM }, { nom: "ACO", titre: "Vue aerienne ACO", couche: carroyeACO }, { nom: "IGN", titre: "Vue aerienne IGN", couche: carroyeIGN }] });
         // Init layer groups
         _mapLayers.carroyes = L.layerGroup().addTo(labMapCarroye);
         _mapLayers.gpsPoints = L.layerGroup().addTo(labMapCarroye);
@@ -2098,7 +2098,7 @@
         // Orthophoto IGN (Geoplateforme, sans cle API) : tuiles natives jusqu'au zoom 19,
         // puis agrandissement pixelise jusqu'au zoom 22.
         var convIGN = L.tileLayer("https://data.geopf.fr/wmts?SERVICE=WMTS&VERSION=1.0.0&REQUEST=GetTile&LAYER=ORTHOIMAGERY.ORTHOPHOTOS&STYLE=normal&TILEMATRIXSET=PM&FORMAT=image/jpeg&TILEMATRIX={z}&TILEROW={y}&TILECOL={x}", {attribution: "IGN-F/Geoplateforme", maxNativeZoom: 19, maxZoom: 22});
-        L.control.layers({"OSM": convOSM, "Satellite ACO": convACO, "Satellite IGN": convIGN}, null, {position: "topright"}).addTo(labMapConv);
+        window.CarteControles.poser(labMapConv, { fonds: [{ nom: "Plan", titre: "OpenStreetMap", couche: convOSM }, { nom: "ACO", titre: "Vue aerienne ACO", couche: convACO }, { nom: "IGN", titre: "Vue aerienne IGN", couche: convIGN }] });
         if (window._labConvergenceData) updateMapConvergence(window._labConvergenceData);
     }
 

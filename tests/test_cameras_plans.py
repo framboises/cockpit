@@ -81,7 +81,14 @@ def test_un_fichier_par_niveau_un_seul_batiment(db, musee):
     bats = P.batiments(db)
     assert [(b["cle"], b["nom"], [e["niveau"] for e in b["etages"]]) for b in bats] == [("osm1", "Musee", [0, 1])]
     assert bats[0]["contour"][0][0] == [47.95, 0.2]  # lat, lng
-    assert bats[0]["etages"][0]["echelle"] == 1.032
+    assert [e["alerte"] for e in bats[0]["etages"]] == ["Calage a verifier : 2 points, echelle 1,032", ""]
+
+
+@pytest.mark.parametrize("points,echelle,ecart,alerte", [
+    (2, 1.0, 0.0, False), (2, 1.3, 0.0, True), (3, 1.035, 0.745, False), (3, 1.0, 2.6, True), (4, None, None, False), (0, None, None, False),
+])
+def test_alerte_calage(points, echelle, ecart, alerte):
+    assert bool(P.alerte_calage({"points": [{}] * points, "echelle": echelle, "ecart": ecart})) is alerte
 
 
 def test_emprise_absente_le_fichier_fait_son_batiment(db):

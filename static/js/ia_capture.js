@@ -148,12 +148,11 @@
     function initGmap() {
         if (M.gmap || !window.L) return;
         M.gmap = L.map("ia-gmap", { center: CIRCUIT, zoom: 14, maxZoom: 22, zoomControl: false });
-        L.control.zoom({ position: "bottomright" }).addTo(M.gmap);
         var ign = L.tileLayer("https://data.geopf.fr/wmts?SERVICE=WMTS&VERSION=1.0.0&REQUEST=GetTile&LAYER=ORTHOIMAGERY.ORTHOPHOTOS&STYLE=normal&TILEMATRIXSET=PM&FORMAT=image/jpeg&TILEMATRIX={z}&TILEROW={y}&TILECOL={x}", { attribution: "IGN-F/Geoplateforme", maxNativeZoom: 19, maxZoom: 22 });
         var osm = L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", { attribution: "OSM", maxNativeZoom: 19, maxZoom: 22 });
         var aco = L.tileLayer("/tiles/{z}/{x}/{y}.png", { attribution: "ACO", tms: true, maxZoom: 22 });
         ign.addTo(M.gmap);
-        L.control.layers({ "Vue aerienne": ign, "Plan": osm, "Plan ACO": aco }, {}, { position: "topright" }).addTo(M.gmap);
+        window.CarteControles.poser(M.gmap, { fonds: [{ nom: "Plan", titre: "OpenStreetMap", couche: osm }, { nom: "ACO", titre: "Vue aerienne ACO", couche: aco }, { nom: "IGN", titre: "Vue aerienne IGN", couche: ign }] });
         M.gmapLayer = L.layerGroup().addTo(M.gmap);
         if (window.ResizeObserver) new ResizeObserver(function () { M.gmap.invalidateSize(); }).observe($("ia-gmap"));
     }

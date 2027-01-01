@@ -1,0 +1,49 @@
+/* Controles communs des cartes (carte_controles.js), meme dessin que Looker */
+.cc-verre {
+  box-sizing: border-box; border: 1px solid rgba(148, 163, 184, .35); background: rgba(255, 255, 255, .88);
+  -webkit-backdrop-filter: blur(10px) saturate(1.3); backdrop-filter: blur(10px) saturate(1.3);
+  box-shadow: 0 4px 16px rgba(15, 23, 42, .16); color: #1f2d3d; font-family: 'Outfit', sans-serif;
+}
+.cc-verre button { margin: 0; border: 0; background: none; color: inherit; font-family: inherit; cursor: pointer; }
+.cc-verre button:focus-visible { outline: 2px solid #2563eb; outline-offset: -2px; }
+
+/* Bas droite : fonds a gauche du zoom */
+.cc-carte .leaflet-bottom.leaflet-right > .cc-droite { display: flex; align-items: flex-end; gap: 10px; margin: 0 12px 10px 0; }
+.cc-fonds { display: flex; gap: 2px; height: 34px; padding: 3px; border-radius: 999px; }
+.cc-fonds button { height: 26px; padding: 0 11px; border-radius: 999px; font-size: 13px; font-weight: 500; line-height: 1; white-space: nowrap; }
+.cc-fonds button:hover { background: rgba(37, 99, 235, .08); }
+.cc-fonds button[aria-pressed="true"] { background: #2563eb; color: #fff; font-weight: 600; }
+.cc-zoom { display: flex; flex-direction: column; overflow: hidden; border-radius: 12px; }
+.cc-zoom button { width: 38px; height: 38px; padding: 0; font-size: 20px; line-height: 1; }
+.cc-zoom button + button { border-top: 1px solid rgba(148, 163, 184, .35); }
+.cc-zoom button:hover { background: rgba(37, 99, 235, .08); color: #2563eb; }
+.cc-zoom button:disabled { opacity: .35; cursor: default; }
+
+/* Bas gauche : pointeur, case, GPS, echelle, zoom */
+.cc-carte .leaflet-bottom.leaflet-left > .cc-position {
+  display: flex; align-items: center; gap: 12px; height: 34px; margin: 0 0 12px 12px; padding: 0 14px 0 8px;
+  border-radius: 999px; font-size: 13px; line-height: 1; white-space: nowrap; font-variant-numeric: tabular-nums;
+}
+.cc-source { min-width: 58px; box-sizing: border-box; padding: 4px 8px; border-radius: 999px; background: rgba(31, 45, 61, .08); font-size: 11px; font-weight: 600; text-align: center; }
+.cc-source.is-pointeur { background: rgba(37, 99, 235, .14); color: #1d4ed8; }
+.cc-case { font-family: 'JetBrains Mono', Consolas, monospace; font-weight: 700; }
+.cc-gps { min-width: 124px; }
+.cc-echelle { display: inline-flex; align-items: center; gap: 6px; color: #64748b; }
+.cc-echelle i { display: inline-block; box-sizing: border-box; height: 7px; border: 2px solid #1f2d3d; border-top: 0; }
+.cc-niveau { color: #64748b; }
+.cc-position [hidden] { display: none; }
+
+/* Carte moyenne (accueil entre ses deux colonnes) : fonds sous le zoom, sans le mot Pointeur / Centre */
+.cc-moyen .leaflet-bottom.leaflet-right > .cc-droite { flex-direction: column-reverse; gap: 8px; }
+.cc-moyen .cc-source { display: none; }
+.cc-moyen .leaflet-bottom.leaflet-left > .cc-position { padding-left: 14px; gap: 10px; }
+
+/* Carte etroite (telephone, fenetre) : fonds sous le zoom, position courte */
+.cc-etroit .leaflet-bottom.leaflet-right > .cc-droite { margin: 0 8px 6px 0; }
+.cc-etroit .leaflet-bottom.leaflet-left > .cc-position { margin: 0 0 6px 8px; padding: 0 10px; gap: 8px; font-size: 11px; height: 28px; }
+.cc-etroit .cc-echelle, .cc-etroit .cc-niveau { display: none; }
+.cc-etroit .cc-gps { min-width: 0; }
+.cc-etroit .cc-fonds button { padding: 0 9px; font-size: 12px; }
+
+/* Barre meteo de la carte d'accueil : au-dessus des pastilles du bas */
+.cc-carte .radar-barre { bottom: 58px; }

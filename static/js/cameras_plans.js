@@ -14,7 +14,7 @@
 (function () {
     "use strict";
 
-    var ZOOM_MIN = 16, ZOOM_TEXTES = 19, TEXTES_MAX = 90, TOLERANCE_M = 10, ECART_ECHELLE = 0.02;
+    var ZOOM_MIN = 16, ZOOM_TEXTES = 19, TEXTES_MAX = 90, TOLERANCE_M = 10;
     // Ordre = ordre de dessin ; epaisseurs pour les zooms 17 a 22
     var STYLES = {
         autre: ["#94a3b8", [0.5, 0.5, 0.6, 0.7, 0.8, 1]],
@@ -161,42 +161,43 @@
         }
 
         function changer() { dessiner(); boite(); o.onChange(); }
+        function bouton(cls, texte, on, titre, fn) {
+            var x = el("button", cls, texte);
+            x.type = "button"; x.title = titre;
+            x.setAttribute("aria-pressed", on ? "true" : "false");
+            x.addEventListener("click", fn);
+            return x;
+        }
+        // Une ligne : nom du batiment (afficher / masquer), etages, "Tout" ;
+        // les messages dessous, seulement s'il y en a
         function boite() {
             var b = T.actif, box = o.box;
             box.hidden = !b;
             if (!b) return;
             box.textContent = "";
-            var tg = el("button", "cm-plan-toggle" + (T.on ? " is-on" : ""));
-            tg.type = "button";
-            tg.setAttribute("aria-pressed", T.on ? "true" : "false");
-            tg.title = T.on ? "Masquer le plan" : "Afficher le plan interieur (importe dans Looker)";
+            var ligne = el("div", "cm-plan-ligne");
+            var tg = bouton("cm-plan-toggle", "", T.on, T.on ? "Masquer le plan" : "Afficher le plan interieur (importe dans Looker)", function () { T.on = !T.on; changer(); });
             tg.appendChild(el("span", "material-symbols-outlined", "floor"));
             tg.appendChild(el("span", "", b.nom));
-            tg.addEventListener("click", function () { T.on = !T.on; changer(); });
-            box.appendChild(tg);
+            ligne.appendChild(tg);
+            box.appendChild(ligne);
             if (!T.on) return;
             var n = etageDe(b), fl = el("div", "cm-plan-etages");
-            b.etages.slice().reverse().forEach(function (e) {
-                var x = el("button", e.niveau === n ? "is-on" : "", e.nom);
-                x.type = "button";
-                x.setAttribute("aria-pressed", e.niveau === n ? "true" : "false");
-                x.addEventListener("click", function () { T.niveaux[b.cle] = e.niveau; changer(); });
-                fl.appendChild(x);
+            b.etages.forEach(function (e) {
+                fl.appendChild(bouton("", e.nom, e.niveau === n, "Etage " + e.nom, function () { T.niveaux[b.cle] = e.niveau; changer(); }));
             });
-            box.appendChild(fl);
-            var lab = el("label", "cm-plan-tout"), cb = document.createElement("input");
-            cb.type = "checkbox"; cb.checked = T.tout;
-            cb.addEventListener("change", function () { T.tout = cb.checked; changer(); });
-            lab.appendChild(cb);
-            lab.appendChild(document.createTextNode("Tout le dessin"));
-            box.appendChild(lab);
-            if (T.charge) box.appendChild(el("small", "", "Chargement du plan..."));
-            if (T.erreur) box.appendChild(el("small", "is-warn", "Plan indisponible (" + T.erreur + ")"));
-            if (T.masquees) box.appendChild(el("small", "", T.masquees + (T.masquees > 1 ? " cameras masquees" : " camera masquee") + " : autre etage"));
-            var ech = b.etages.filter(function (e) { return e.niveau === n; })[0].echelle;
-            if (ech !== null && Math.abs(ech - 1) > ECART_ECHELLE) {
-                box.appendChild(el("small", "is-warn", "Calage a verifier dans Looker : echelle " + String(ech).replace(".", ",") + " au lieu de 1"));
+            ligne.appendChild(fl);
+            ligne.appendChild(bouton("cm-plan-tout", "Tout", T.tout, "Tout le dessin : mobilier, vehicules, exterieurs", function () { T.tout = !T.tout; changer(); }));
+            var notes = el("div", "cm-plan-notes"), alerte = b.etages.filter(function (e) { return e.niveau === n; })[0].alerte;
+            if (T.charge) notes.appendChild(el("small", "", "Chargement du plan..."));
+            if (T.erreur) notes.appendChild(el("small", "is-warn", "Plan indisponible (" + T.erreur + ")"));
+            if (T.masquees) notes.appendChild(el("small", "", T.masquees + (T.masquees > 1 ? " cameras masquees" : " camera masquee") + " : autre etage"));
+            if (alerte) {
+                var al = el("small", "is-warn", alerte);
+                al.title = "Recaler l'etage dans Looker, avec 3 ou 4 points eloignes";
+                notes.appendChild(al);
             }
+            if (notes.firstChild) box.appendChild(notes);
         }
 
         function cadrer(cle, options) {

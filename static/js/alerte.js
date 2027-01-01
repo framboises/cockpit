@@ -450,11 +450,7 @@ function openTrafficModal(type, startIndex = 0) {
     const trafficIGN = L.tileLayer('https://data.geopf.fr/wmts?SERVICE=WMTS&VERSION=1.0.0&REQUEST=GetTile&LAYER=ORTHOIMAGERY.ORTHOPHOTOS&STYLE=normal&TILEMATRIXSET=PM&FORMAT=image/jpeg&TILEMATRIX={z}&TILEROW={y}&TILECOL={x}', {
       maxNativeZoom: 19, maxZoom: 22, attribution: 'IGN-F/Geoplateforme'
     });
-    L.control.layers(
-      { 'OSM': trafficOSM, 'Satellite ACO': trafficACO, 'Satellite IGN': trafficIGN },
-      null,
-      { position: 'topright' }
-    ).addTo(trafficMap);
+    window.CarteControles.poser(trafficMap, { fonds: [{ nom: "Plan", titre: "OpenStreetMap", couche: trafficOSM }, { nom: "ACO", titre: "Vue aerienne ACO", couche: trafficACO }, { nom: "IGN", titre: "Vue aerienne IGN", couche: trafficIGN }] });
     trafficLayerGroup = L.layerGroup().addTo(trafficMap);
   } else {
     trafficLayerGroup.clearLayers();

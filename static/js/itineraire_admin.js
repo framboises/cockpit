@@ -227,7 +227,7 @@
     var ign = L.tileLayer("https://data.geopf.fr/wmts?SERVICE=WMTS&VERSION=1.0.0&REQUEST=GetTile&LAYER=ORTHOIMAGERY.ORTHOPHOTOS&STYLE=normal&TILEMATRIXSET=PM&FORMAT=image/jpeg&TILEMATRIX={z}&TILEROW={y}&TILECOL={x}", {
       maxNativeZoom: 19, maxZoom: 22, attribution: "IGN-F/Geoplateforme",
     });
-    L.control.layers({ "OSM": osm, "Satellite ACO": aco, "Satellite IGN": ign }, null, { position: "topright" }).addTo(map);
+    window.CarteControles.poser(map, { fonds: [{ nom: "Plan", titre: "OpenStreetMap", couche: osm }, { nom: "ACO", titre: "Vue aerienne ACO", couche: aco }, { nom: "IGN", titre: "Vue aerienne IGN", couche: ign }] });
   }
 
   // Ecriture avec verrouillage optimiste. write(version) -> Promise<res>.

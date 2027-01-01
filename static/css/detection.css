@@ -82,7 +82,8 @@
 .dt-map-area { position: relative; min-width: 0; min-height: 0; }
 #dt-map { position: absolute; inset: 0; background: #e5e7eb; }
 /* Legende = groupes de cameras (couleur du contour, etat, horaires) */
-.dt-map-legend { position: absolute; left: 10px; bottom: 14px; z-index: 500; display: flex; flex-direction: column; gap: 2px; width: 290px; max-width: calc(100% - 70px); max-height: 55%; overflow-y: auto; padding: 6px; border-radius: 10px; background: rgba(255, 255, 255, .95); box-shadow: 0 1px 4px rgba(15, 23, 42, .25); color: #334155; }
+.dt-map-legend { position: absolute; left: 12px; bottom: 56px; z-index: 500; display: flex; flex-direction: column; gap: 2px; width: 290px; max-width: calc(100% - 70px); max-height: 55%; overflow-y: auto; padding: 6px; border-radius: 10px; background: rgba(255, 255, 255, .95); box-shadow: 0 1px 4px rgba(15, 23, 42, .25); color: #334155; }
+@media (min-width: 821px) { .dt-main:has(#dt-config:not([hidden])) #dt-map .leaflet-bottom.leaflet-left { left: min(470px, calc(100% - 10px)); } }
 .dt-map-legend:empty, .dt-drawing .dt-map-legend, .dt-main:has(#dt-config:not([hidden])) .dt-map-legend { display: none; }
 .dt-lg-row { display: flex; align-items: center; border-radius: 8px; }
 .dt-lg-row:hover { background: #f1f5f9; }
@@ -770,7 +771,7 @@ body:not(.ia-mode-intrusions) .dt-tabs { display: none !important; }
 .ia-gmap-bar .dt-seg { background: rgba(255, 255, 255, .95); box-shadow: 0 1px 4px rgba(15, 23, 42, .2); }
 .ia-gmap-bar .ia-toolbar-help { background: rgba(255, 255, 255, .92); padding: 4px 10px; border-radius: 999px; color: #334155; font-weight: 600; }
 #ia-gmap { flex: 1; min-height: 0; width: 100%; }
-.ia-gmap-legend { position: absolute; left: 12px; bottom: 14px; z-index: 500; display: flex; flex-wrap: wrap; gap: 12px; padding: 5px 10px; border-radius: 8px; background: rgba(255, 255, 255, .92); box-shadow: 0 1px 4px rgba(15, 23, 42, .2); font-size: .72rem; font-weight: 600; color: #334155; }
+.ia-gmap-legend { position: absolute; left: 12px; bottom: 56px; z-index: 500; display: flex; flex-wrap: wrap; gap: 12px; padding: 5px 10px; border-radius: 8px; background: rgba(255, 255, 255, .92); box-shadow: 0 1px 4px rgba(15, 23, 42, .2); font-size: .72rem; font-weight: 600; color: #334155; }
 .ia-gmap-legend i { display: inline-block; width: 11px; height: 11px; border-radius: 50%; margin-right: 5px; vertical-align: -1px; }
 .ia-gmap-legend .lg-cam { background: #64748b; }
 .ia-gmap-legend .lg-intr { background: #d97706; }

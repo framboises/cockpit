@@ -401,12 +401,13 @@ ensuite", memorisee par poste) ; tout est fait : propose de revoir.
   LUS SEULEMENT par Cockpit dans la meme base (`looker_batiments`,
   `looker_batiments_objets`, emprises OSM `batiment`). Un batiment = une
   emprise OSM : un fichier par niveau rattache a la meme emprise = un seul
-  batiment ; etages non cales ou non publies jamais montres. Boite "Plan" en
+  batiment ; etages non cales ou non publies jamais montres. Pastille du plan en
   haut a droite (zoom >= 16, batiment le plus proche du centre visible) :
   etage, "Tout le dessin" (sinon murs, cloisons, portes, escaliers,
   sanitaires et noms de pieces ; familles de calques recopiees de
-  `familles.py` de Looker, a garder alignees), alerte si l'echelle du calage
-  s'ecarte de plus de 2 % de 1 (un calage a 2 points a TOUJOURS un ecart nul).
+  `familles.py` de Looker, a garder alignees), alerte de calage
+  (`alerte_calage`) : 3 points ou plus, ecart au-dela de 2 m ; 2 points (ecart
+  TOUJOURS nul), echelle a plus de 2 % de 1.
   Visibles par toute personne ayant la page Cameras (choix de Ludo), sans le
   droit "par personne" de Looker.
 - Etage d'une camera : champ `niveau` de `cockpit_cameras` (0 = RDC, absent =
@@ -419,6 +420,14 @@ ensuite", memorisee par poste) ; tout est fait : propose de revoir.
   /api/cameras/plans/groupe`), choisi dans la liste du configurateur quand un
   seul groupe est coche ; cocher ce groupe cadre alors la carte sur le
   batiment et ouvre son plan (seule exception au "un filtre ne recadre pas").
+- Du placement a l'angle de vue, la carte ne DEZOOME jamais (`frameCone`) :
+  a partir du zoom 18, ou si le cone tient deja, la vue reste telle quelle et
+  ne bouge que si la camera est cachee. Cone plus grand que l'ecran : ses
+  poignees sont ramenees au bord visible (`handleDist`, contour pointille) ;
+  tourner garde la portee, rapprocher la poignee la raccourcit.
+- Bouton "Comme <camera>" (touche R) : reprend l'ouverture et la portee du
+  dernier angle ENREGISTRE (`cockpit-cameras-lastlens`, par navigateur) ; la
+  direction est gardee.
 Angle de vue : carte cadree sur la camera et son
 cone a droite (`fitBounds` avec la largeur du volet en marge). Par canal :
 - capture fraiche AUTOMATIQUE (case "Capture auto", memorisee par poste) ;

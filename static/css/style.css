@@ -2095,20 +2095,6 @@ img { max-width: 100%; }
   box-shadow: 0 0 2px rgba(0,0,0,0.3);
 }
 
-/* Zoom level indicator — bottom-left, offset right to clear grid row headers */
-.cockpit-zoom-level {
-  background: var(--card);
-  color: var(--muted);
-  font-family: Outfit, sans-serif;
-  font-size: 0.75rem;
-  font-weight: 600;
-  padding: 3px 8px;
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--line);
-  pointer-events: none;
-  margin-left: 6px;
-}
-
 /* Boutons de la carte (map_view.js setupMapTools), tout en haut :
    - gauche : navigation et outils de carte ; mesures pliees ("Mesures") ;
      defile si la colonne depasse la carte ;
@@ -2124,7 +2110,7 @@ img { max-width: 100%; }
 #cockpit-map .leaflet-top.leaflet-left {
   left: 10px;
   align-items: flex-start;
-  max-height: calc(100% - 60px); /* laisse l'indicateur de zoom (bas gauche) */
+  max-height: calc(100% - 60px); /* laisse la position (bas gauche) */
   overflow-y: auto;
   scrollbar-width: none;
 }
@@ -2152,32 +2138,6 @@ img { max-width: 100%; }
 #cockpit-map .leaflet-bar {
   margin: 0 !important;
 }
-/* Style native Leaflet zoom buttons to match our controls */
-#cockpit-map .leaflet-control-zoom {
-  background: none !important;
-  border: none !important;
-  box-shadow: none !important;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-#cockpit-map .leaflet-control-zoom a {
-  width: 38px !important;
-  height: 38px !important;
-  line-height: 38px !important;
-  border: none !important;
-  border-radius: var(--radius-sm) !important;
-  background: var(--card) !important;
-  color: var(--muted) !important;
-  font-size: 18px;
-  box-shadow: 0 2px 6px rgba(0,0,0,0.2);
-  transition: all 0.15s ease;
-}
-#cockpit-map .leaflet-control-zoom a:hover {
-  color: var(--brand) !important;
-  box-shadow: 0 2px 10px rgba(0,0,0,0.3);
-}
-
 /* Grid / prefs toggle active state */
 .cockpit-tile-switcher .tile-btn.active {
   background: var(--brand);
@@ -9397,7 +9357,7 @@ input:checked + .slider .slider-button::after {
   .pcorg-map-tool-btn .material-symbols-outlined { font-size: 22px; }
   .pcorg-create-map-tools { top: 12px; right: 12px; gap: 6px; }
   .pcorg-create-map-info {
-    bottom: 16px;
+    top: 12px;
     padding: 10px 18px;
     font-size: 0.88rem;
     max-width: calc(100% - 32px);
@@ -9798,7 +9758,6 @@ input:checked + .slider .slider-button::after {
   #cockpit-map .leaflet-bottom.leaflet-right { right: 10px; bottom: 10px; }
 
   /* Boutons un peu plus compacts en mobile pour eviter le debordement vertical */
-  #cockpit-map .leaflet-control-zoom a,
   #cockpit-map .cockpit-tile-switcher .tile-btn,
   #cockpit-map .cockpit-measure-tools .tile-btn {
     width: 36px !important;
@@ -12918,7 +12877,7 @@ th span { font-size: 0.88rem; font-weight: 700; }
 .pcorg-map-tool-btn:hover { background: #f0f0f0; }
 .pcorg-map-tool-btn.active { background: #f59e0b; color: #fff; }
 .pcorg-create-map-info {
-  position: absolute; bottom: 10px; left: 50%; transform: translateX(-50%);
+  position: absolute; top: 10px; left: 50%; transform: translateX(-50%);
   z-index: 1000; background: rgba(0,0,0,0.7); color: #fff;
   padding: 6px 14px; border-radius: 20px;
   font-size: 0.72rem; display: flex; align-items: center; gap: 6px;

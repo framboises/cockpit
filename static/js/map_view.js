@@ -173,24 +173,16 @@
     };
     recenterCtrl.addTo(map);
 
-    // Tile switcher control (safe DOM construction)
-    var tileBtn = L.control({ position: "topright" });
-    tileBtn.onAdd = function () {
-      var div = L.DomUtil.create("div", "leaflet-bar cockpit-tile-switcher cockpit-tile-ctrl");
-      var btn = document.createElement("button");
-      btn.className = "tile-btn";
-      btn.title = "Changer de fond de carte";
-      var ico = document.createElement("span");
-      ico.className = "material-symbols-outlined";
-      ico.style.fontSize = "20px";
-      ico.textContent = "satellite_alt";
-      btn.appendChild(ico);
-      div.appendChild(btn);
-      L.DomEvent.disableClickPropagation(div);
-      btn.addEventListener("click", cycleTileLayer);
-      return div;
-    };
-    tileBtn.addTo(map);
+    // Zoom, choix du fond, position du pointeur, echelle (carte_controles.js)
+    window.CarteControles.poser(map, {
+      fonds: [
+        { nom: "Plan", titre: "OpenStreetMap", couche: tileLayerOSM, cle: "osm" },
+        { nom: "ACO", titre: "Vue aerienne ACO", couche: tileLayerSatACO, cle: "sat-aco" },
+        { nom: "IGN", titre: "Vue aerienne IGN", couche: tileLayerSatIGN, cle: "sat-ign" },
+        { nom: "Esri", titre: "Vue satellite Esri", couche: tileLayerSatEGIS, cle: "sat-egis" }
+      ],
+      choisir: function (f) { setTileLayer(f.cle); }
+    });
 
     // Preferences control (below satellite button)
     var prefsCtrl = L.control({ position: "topright" });
@@ -215,18 +207,7 @@
     // Build prefs panel (hidden by default)
     buildPrefsPanel();
 
-    // Zoom level indicator (bottom left)
-    var zoomCtrl = L.control({ position: "bottomleft" });
-    zoomCtrl.onAdd = function () {
-      var div = L.DomUtil.create("div", "cockpit-zoom-level");
-      div.id = "map-zoom-level";
-      div.textContent = "Z" + map.getZoom();
-      return div;
-    };
-    zoomCtrl.addTo(map);
     map.on("zoomend", function () {
-      var el = document.getElementById("map-zoom-level");
-      if (el) el.textContent = "Z" + map.getZoom();
       scheduleDeclutter();
     });
     map.on("moveend", scheduleDeclutter);
@@ -382,14 +363,14 @@
 
   // Trop de boutons (les colonnes se chevauchaient sur telephone).
   // Repartition, sur tous les ecrans :
-  // - GAUCHE (navigation / outils de carte), en haut : zoom, recentrer,
-  //   plein ecran, fond de carte, carroyage ; mesures pliees derriere un
+  // - GAUCHE (navigation / outils de carte), en haut : recentrer, plein
+  //   ecran, carroyage (zoom et fond : carte_controles.js, en bas) ; mesures pliees derriere un
   //   bouton "Mesures" ;
   // - DROITE (ce qui est affiche), pliee derriere un bouton "oeil" :
   //   preferences, portes, PMV, Momentus, personnels en poste (Bibler,
   //   bibler_carte.js), filtre et "ignorer" main courante
   //   (ces deux-la sont ajoutes plus tard par pcorg.js : observes).
-  var LEFT_TOOLS = [".cockpit-recenter-ctrl", ".cockpit-fullscreen-ctrl", ".cockpit-tile-ctrl",
+  var LEFT_TOOLS = [".cockpit-recenter-ctrl", ".cockpit-fullscreen-ctrl",
                     ".cockpit-grid-ctrl", ".cockpit-grid25-ctrl"];
   var RIGHT_DATA = [".cockpit-prefs-ctrl", ".cockpit-portes-ctrl", ".cockpit-pmv-ctrl",
                     ".cockpit-momentus-ctrl", ".cockpit-bibler-ctrl", ".pcorg-map-filter-ctrl",
@@ -2661,28 +2642,6 @@
         });
       })
       .catch(function () {});
-  }
-
-  // --- Tile layer cycling ---
-  function cycleTileLayer() {
-    if (!map) return;
-    if (currentTile === "osm") {
-      map.removeLayer(tileLayerOSM);
-      tileLayerSatEGIS.addTo(map);
-      currentTile = "sat-egis";
-    } else if (currentTile === "sat-egis") {
-      map.removeLayer(tileLayerSatEGIS);
-      tileLayerSatACO.addTo(map);
-      currentTile = "sat-aco";
-    } else if (currentTile === "sat-aco") {
-      map.removeLayer(tileLayerSatACO);
-      tileLayerSatIGN.addTo(map);
-      currentTile = "sat-ign";
-    } else {
-      map.removeLayer(tileLayerSatIGN);
-      tileLayerOSM.addTo(map);
-      currentTile = "osm";
-    }
   }
 
   // --- FitBounds on a specific item ---
