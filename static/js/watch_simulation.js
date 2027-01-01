@@ -223,12 +223,70 @@
     centre(ctx, 241, 'compteur ' + age(vieux), vieux > 660 ? C.rouge : C.sombre);
   }
 
+  // --- Alertes (EcranAlerte.mc, CockpitView.drawAlerts) -------------------
+  // Formes et couleurs : watch_icones.js, produit par le meme script que les
+  // icones de la montre.
+  function genre(k) { return (window.WatchIcones || {})[k] || (window.WatchIcones || {}).x || { c: C.blanc, s: [] }; }
+  function iconeAlerte(ctx, k, x, y, cote) {
+    var g = genre(k);
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.scale(cote / 48, cote / 48);
+    g.s.forEach(function (f) {
+      var p = new Path2D(f[0]);
+      if (f[1]) { ctx.lineWidth = f[1]; ctx.strokeStyle = f[2] || g.c; ctx.stroke(p); }
+      else { ctx.fillStyle = f[2] || g.c; ctx.fill(p); }
+    });
+    ctx.restore();
+  }
+  function titreAlerte(a) { return a.h || a.m || 'ALERTE'; }
+
   function pageAlertes(ctx, d) {
-    texte(ctx, W / 2, 30, 'ALERTES', 'X', C.blanc);
-    var al = d.state.al || [];
-    if (!al.length) { texte(ctx, W / 2, 130, 'RAS', 'S', C.sombre); }
-    al.forEach(function (a, i) { centre(ctx, 66 + 30 * i, a.m, niveau(a.l)); });
-    if (al.length) { centre(ctx, 241, 'START : detail', C.sombre); }
+    centre(ctx, 26, 'ALERTES', C.gris);
+    var al = d.state.al || [], n = Math.min(4, al.length);
+    if (!n) { texte(ctx, W / 2, 123, 'RAS', 'S', C.sombre); return; }
+    al.slice(0, n).forEach(function (a, i) {
+      var y = 54 + Math.trunc((4 - n) * 47 / 2) + 47 * i, demi = (corde(y, 42) - 12) / 2;
+      var x = R - demi + 34, h = nul(a.t) ? '' : heure(a.t), place = R + demi - x;
+      iconeAlerte(ctx, a.k, R - demi, y + 7, 26);
+      texte(ctx, R + demi, y, h, 'X', C.gris, 'right');
+      texte(ctx, x, y, couper(ctx, titreAlerte(a), 'X', place - 8 - largeur(ctx, h, 'X')), 'X',
+            a.k ? genre(a.k).c : niveau(a.l), 'left');
+      var sous = (a.d && a.d[0]) || a.m;
+      if (sous && sous !== titreAlerte(a)) {
+        texte(ctx, x, y + 20, couper(ctx, sous, 'X', place), 'X', C.blanc, 'left');
+      }
+    });
+    centre(ctx, 241, al.length > n ? 'START : les ' + al.length : 'START : detail', C.sombre);
+  }
+
+  function dessinerAlerte(ctx, v) {
+    var a = v.al[v.i], g = genre(a.k), trait = a.l >= 3 ? 16 : a.l === 2 ? 10 : 5, marge = 2 * (trait + 6);
+    var ligne = function (y, t, f, couleur) {
+      texte(ctx, R, y, couper(ctx, t, f, corde(y, HAUT[f]) - marge), f, couleur);
+    };
+    ctx.beginPath(); ctx.arc(R, R, R - trait / 2, 0, 2 * Math.PI);
+    ctx.lineWidth = trait; ctx.strokeStyle = g.c; ctx.stroke();
+    iconeAlerte(ctx, a.k, R - 24, 24, 48);
+    ligne(74, titreAlerte(a), 'S', g.c);
+    ligne(108, [nul(a.t) ? '' : heure(a.t) + ' . ' + age(maintenant() - a.t),
+                v.al.length > 1 ? (v.i + 1) + '/' + v.al.length : ''].filter(Boolean).join(' . '), 'X', C.gris);
+    var source = a.d && a.d.length ? a.d : a.m && a.m !== titreAlerte(a) ? [a.m] : [], lignes = [];
+    source.forEach(function (t) { lignes = lignes.concat(mettreEnLignes(ctx, t, corde(198, 22) - marge)); });
+    lignes = lignes.slice(0, 4);
+    lignes.forEach(function (t, i) {
+      ligne(132 + Math.trunc((88 - lignes.length * 22) / 2) + 22 * i, t, 'X', C.blanc);
+    });
+    ligne(226, a.p || a.r ? 'START : agir' : 'START : detail', 'X', C.gris);
+  }
+
+  // La montre ouvre ce plein ecran a chaque alerte nouvelle.
+  function montrerAlertes(al) {
+    if (al.length) { sim.pile = [{ type: 'alerte', titre: 'Alerte', al: al, i: 0 }]; }
+  }
+  function ligneAlerte(a) {
+    return [titreAlerte(a), a.m || '', a.l, a.p ? a.p[0] : null, a.p ? a.p[1] : null, a.o, a.t,
+            (a.d || []).join('. ') || a.m || '', a.r ? 1 : 0];
   }
 
   function icone(ctx, cle, x, y) {
@@ -515,8 +573,8 @@
     centre(ctx, 241, (m.i + 1) + ' / ' + m.items.length, C.sombre);
   }
 
-  function mettreEnLignes(ctx, t) {
-    var dispo = Math.min(corde(76, 22), corde(208, 22)) - 8, lignes = [], ligne = '';
+  function mettreEnLignes(ctx, t, dispo) {
+    var lignes = [], ligne = '';
     t.split(' ').forEach(function (mot) {
       var essai = ligne ? ligne + ' ' + mot : mot;
       if (ligne && largeur(ctx, essai, 'X') > dispo) { lignes.push(ligne); ligne = mot; } else { ligne = essai; }
@@ -525,7 +583,7 @@
   }
 
   function dessinerDetail(ctx, v) {
-    var l = v.ligne, lignes = mettreEnLignes(ctx, l[7]);
+    var l = v.ligne, lignes = mettreEnLignes(ctx, l[7], Math.min(corde(76, 22), corde(208, 22)) - 8);
     v.nb = lignes.length;
     centre(ctx, 24, l[0], l[2] ? niveau(l[2]) : C.blanc);
     centre(ctx, 47, (nul(l[6]) ? '' : age(maintenant() - l[6]) + ' . ') + l[1], C.gris);
@@ -684,7 +742,7 @@
     ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, W);
     var haut = vignette ? null : sommet();
     if (!sim.data) { return; }
-    if (haut) { (haut.type === 'menu' ? dessinerMenu : dessinerDetail)(ctx, haut); return; }
+    if (haut) { ({ menu: dessinerMenu, detail: dessinerDetail, alerte: dessinerAlerte })[haut.type](ctx, haut); return; }
     PAGES[page](ctx, sim.data, sous, nbSous(page));
   }
 
@@ -695,7 +753,8 @@
     if (sim.sous >= total) { sim.sous = total - 1; }
     dessiner($('watch-sim-ecran'), sim.page, sim.sous);
     $('watch-sim-nom').textContent = haut
-      ? (haut.type === 'menu' ? haut.titre + ' : ' + haut.items[haut.i][0] : haut.ligne[0])
+      ? (haut.type === 'menu' ? haut.titre + ' : ' + haut.items[haut.i][0]
+         : haut.type === 'alerte' ? 'Nouvelle alerte : ' + titreAlerte(haut.al[haut.i]) : haut.ligne[0])
       : (sim.page + 1) + '/' + NOMS.length + ' — ' + NOMS[sim.page]
         + (total > 1 ? ' (ecran ' + (sim.sous + 1) + '/' + total + ')' : '');
     $('watch-sim-aide').textContent = aide(total, haut);
@@ -708,6 +767,7 @@
 
   // Ce que fait START ici : la question que pose un bouton nu.
   function aide(total, haut) {
+    if (haut && haut.type === 'alerte') { return 'START : agir. DOWN : alerte suivante. BACK : fermer.'; }
     if (haut) { return 'UP / DOWN : parcourir. START : choisir. BACK : revenir.'; }
     var liste = LISTE_DE[sim.page];
     return 'START : ' + (total > 1 ? 'ecran suivant' : liste ? 'ouvrir la liste ' + NOM_LISTE[liste]
@@ -731,7 +791,9 @@
       if (!haut) { $('watch-sim-aide').textContent = 'BACK ici ferme l\'application sur la montre.'; return; }
       sim.pile.pop();
     } else if (touche === 'start') {
-      if (haut && haut.type === 'detail') { menuDetail(haut); }
+      if (haut && haut.type === 'alerte') {
+        sim.pile = [{ type: 'detail', ligne: ligneAlerte(haut.al[haut.i]), haut: 0 }];
+      } else if (haut && haut.type === 'detail') { menuDetail(haut); }
       else if (haut) { var agir = haut.items[haut.i][2]; if (agir) { agir(); } }
       else if (nbSous(sim.page) > 1) { sim.sous = (sim.sous + 1) % nbSous(sim.page); }
       else if (sim.page === 6) { menuGuidage(); }
@@ -739,6 +801,9 @@
       else { actualiser(); }
     } else if (haut && haut.type === 'detail') {
       haut.haut = Math.max(0, Math.min(haut.haut + 6 * pas, haut.nb - 7));
+    } else if (haut && haut.type === 'alerte') {
+      haut.i = Math.max(0, haut.i + pas);
+      if (haut.i >= haut.al.length) { sim.pile = []; }
     } else if (haut) { haut.i = (haut.i + pas + haut.items.length) % haut.items.length; }
     else { aller(sim.page + pas); return; }
     rendre();
@@ -958,6 +1023,12 @@
       }
       sim.data = d;
       sim.recuA = Date.now();
+      var al = d.state.al || [], vues = sim.vues;
+      // Premier releve : rien n'est nouveau, comme sur la montre.
+      sim.vues = (vues || []).concat(al.map(function (a) { return a.i; })).slice(-60);
+      if (vues && !sim.pile.length) {
+        montrerAlertes(al.filter(function (a) { return vues.indexOf(a.i) < 0; }));
+      }
       rendre();
       var q = '?event=' + encodeURIComponent(d.event || '') + '&year=' + encodeURIComponent(d.year || '');
       var direct = d.state.m !== 'past' && d.event;
@@ -990,6 +1061,12 @@
     });
     brancherBoutons();
     $('watch-sim-maj').addEventListener('click', actualiser);
+    $('watch-sim-alerte').addEventListener('click', function () {
+      var al = (sim.data && sim.data.state.al) || [];
+      montrerAlertes(al);
+      rendre();
+      if (!al.length) { $('watch-sim-aide').textContent = 'Aucune alerte en cours : envoyer un essai, plus bas.'; }
+    });
     $('watch-guidage-token').addEventListener('change', actualiser);
     window.addEventListener('resize', rendre);
     // La police est chargee en differe : calibrer avant elle fausserait les coupes.

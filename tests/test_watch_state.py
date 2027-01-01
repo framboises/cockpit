@@ -2,6 +2,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
+import watch_alertes
 import watch_state
 
 
@@ -385,7 +386,7 @@ class TestBuildState:
         assert st["e"] == 48213
         assert st["er"] == 3200
         assert st["n"] == "24HM 26"
-        assert st["al"] == [{"l": 3, "m": "SOS tablette"}]
+        assert [(a["l"], a["m"], a["k"]) for a in st["al"]] == [(3, "SOS tablette", "sos")]
         # `horodatage` est naif-UTC (comme le rend pymongo) : l'epoch publie
         # doit venir d'une interpretation UTC, jamais de .timestamp() nu qui
         # utiliserait le fuseau local du poste executant les tests.
@@ -761,8 +762,8 @@ class TestBuildStatePics:
         assert st["tr"] == pages._tr
         assert st["me"] == pages._me
 
-    def test_taille_du_payload_complet_sous_deux_ko(self):
-        # Verrouille le budget de 2 Ko sur un payload proche du pire cas
+    def test_taille_du_payload_complet_sous_quatre_ko(self):
+        # Verrouille le budget de 4 Ko (2 avant le detail des alertes) sur un payload proche du pire cas
         # plausible : cinq alertes, la liste d'axes AU PLAFOND
         # (watch_pages.MAX_AXES, avec des noms Waze longs et des drapeaux
         # d'alerte), une consigne meteo longue -- pas seulement un cas
@@ -830,10 +831,16 @@ class TestBuildStatePics:
         # (watch_timeline.ACTIVITE_MAX / LIEU_MAX). La liste complete, elle,
         # ne voyage jamais dans ce payload -- elle vit sur /timeline.
         st["nx"] = [1786871218, "O" * 30, "L" * 24, 12]
+        # Cinq fiches aux bornes de watch_alertes, pour une montre qui a tous
+        # les droits : le plus gros payload qui puisse partir.
+        st["al"] = watch_alertes.pour([dict(a, _x={
+            "o": "0" * 24, "r": 1, "s": 1, "p": [47.95031, 0.22141],
+            "d": ["D" * watch_alertes.LIGNE_MAX] * watch_alertes.LIGNES_MAX})
+            for a in st["al"]], True, True)
         # Separateurs compacts : ce que Flask envoie reellement hors debug.
         brut = json.dumps(st, ensure_ascii=False,
                           separators=(",", ":")).encode("utf-8")
-        assert len(brut) < 2048
+        assert 2048 < len(brut) < 4096
 
 
 class TestReadWeatherNow:
@@ -957,8 +964,8 @@ class TestAlerteEssai:
         return watch_state.build_state(db, NOW, now_utc=NOW.replace(tzinfo=timezone.utc))["al"]
 
     def test_essai_en_cours_part_a_la_montre(self):
-        assert self._etat(NOW.replace(tzinfo=None) + timedelta(minutes=5)) == [
-            {"l": 2, "m": "Test depuis Cockpit", "i": "abc123"}]
+        al = self._etat(NOW.replace(tzinfo=None) + timedelta(minutes=5))
+        assert [(a["l"], a["m"], a["i"], a["h"]) for a in al] == [(2, "Test depuis Cockpit", "abc123", "ESSAI")]
 
     def test_essai_expire_disparait(self):
         assert self._etat(NOW.replace(tzinfo=None) - timedelta(minutes=1)) == []

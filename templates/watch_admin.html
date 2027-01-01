@@ -202,6 +202,7 @@
           </p>
           <div class="watch-admin-form-row" style="align-items:center;">
             <span id="watch-controle-bilan" class="watch-admin-help" style="margin:0; flex:1;">Lecture en cours...</span>
+            <button type="button" id="watch-sim-alerte" class="btn btn-secondary watch-admin-btn-sm">Alertes en plein ecran</button>
             <button type="button" id="watch-sim-maj" class="btn btn-secondary watch-admin-btn-sm">Actualiser</button>
           </div>
           <div class="table-responsive">
@@ -419,12 +420,24 @@
 
           <h4 class="watch-admin-subtitle">Alerte d'essai</h4>
           <p class="watch-admin-help">
-            Envoie &laquo; Test depuis Cockpit &raquo; a toutes les montres
+            Envoie une alerte d'exemple a toutes les montres
             actives pendant douze minutes, sans toucher a la centrale d'alerte.
             Pour verifier le signal application fermee, quittez Cockpit sur la
             montre avant l'envoi et attendez cinq minutes.
           </p>
           <div class="watch-admin-form-row">
+            <label class="watch-admin-field watch-admin-field-narrow">Type
+              <select id="watch-test-type" class="form-input">
+                <option value="simple">Simple</option>
+                <option value="intrusion" selected>Intrusion</option>
+                <option value="pluie">Pluie</option>
+                <option value="vent">Vent</option>
+                <option value="trafic">Trafic</option>
+                <option value="secours">Secours</option>
+                <option value="sos">SOS</option>
+                <option value="porte">Porte</option>
+              </select>
+            </label>
             <label class="watch-admin-field watch-admin-field-narrow">Niveau
               <select id="watch-test-niveau" class="form-input">
                 <option value="1">1</option>
@@ -496,6 +509,7 @@
 <script src="/static/js/toast.js"></script>
 <script src="{{ url_for('static', filename='js/sidebar.js') }}"></script>
 <script src="{{ url_for('static', filename='js/watch_admin.js') }}"></script>
+<script src="{{ url_for('static', filename='js/watch_icones.js') }}"></script>
 <script src="{{ url_for('static', filename='js/watch_simulation.js') }}"></script>
 </body>
 </html>

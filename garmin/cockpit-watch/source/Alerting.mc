@@ -47,7 +47,46 @@ module Alerting {
         return t != null && nowSec >= t && nowSec - t < ECRAN_TTL_S;
     }
 
+    // Alertes a montrer en plein ecran apres un check() de l'app ouverte.
+    var mAMontrer = [];
+
+    // Notifiees application fermee : [[identifiant, instant]]. A l'ouverture,
+    // l'app les montre en plein ecran au lieu de les laisser chercher.
+    const KEY_ATTENTE = "lat";
+    const ATTENTE_S = 900;
+
+    function enAttente(al, nowSec) {
+        var notees = Application.Storage.getValue(KEY_ATTENTE);
+        var out = [];
+        if (notees == null || al == null) { return out; }
+        Application.Storage.deleteValue(KEY_ATTENTE);
+        for (var i = 0; i < al.size(); i += 1) {
+            for (var j = 0; j < notees.size(); j += 1) {
+                if (notees[j][0].equals(identifiant(al[i]))
+                    && nowSec - notees[j][1] < ATTENTE_S) {
+                    out.add(al[i]);
+                    break;
+                }
+            }
+        }
+        return out;
+    }
+
+    function noterAttente(neuves, nowSec) {
+        var notees = Application.Storage.getValue(KEY_ATTENTE);
+        var out = [];
+        for (var i = 0; i < neuves.size(); i += 1) {
+            out.add([identifiant(neuves[i]), nowSec]);
+        }
+        for (var i = 0; notees != null && i < notees.size() && out.size() < VUES_MAX; i += 1) {
+            out.add(notees[i]);
+        }
+        Application.Storage.setValue(KEY_ATTENTE, out);
+    }
+
     function reset() {
+        mAMontrer = [];
+        Application.Storage.deleteValue(KEY_ATTENTE);
         Application.Storage.deleteValue(KEY_WL);
         Application.Storage.deleteValue(KEY_GS);
         Application.Storage.deleteValue(KEY_VUES);
@@ -118,6 +157,7 @@ module Alerting {
 
     // Rend true si un signal est parti. `enFond` : appel du service de fond.
     function check(st, enFond) {
+        mAMontrer = [];
         // Rien n'est memorise : l'app signalera a son prochain releve.
         if (enFond && ecranVisible(Time.now().value())) {
             return false;
@@ -139,11 +179,16 @@ module Alerting {
                     niveau = neuves[i][0];
                 }
             }
-            var lignes = textes(neuves, chaleur ? st["w"] : null, guidage);
-            var parti = enFond ? notifier(lignes) : vibrer(niveau);
+            if (chaleur) { neuves = avecChaleur(neuves, wl, st["w"]); }
+            var parti = enFond ? notifier(neuves, guidage) : vibrer(niveau);
             if (!parti) {
                 // Rien n'est memorise : le prochain releve reessaiera.
                 return false;
+            }
+            if (enFond) {
+                noterAttente(neuves, Time.now().value());
+            } else {
+                mAMontrer = neuves;
             }
         }
 
@@ -153,22 +198,48 @@ module Alerting {
         return aSignaler;
     }
 
-    // Une ligne par motif, la plus grave en tete (le serveur trie `al`).
-    function textes(neuves, wbgt, guidage) {
+    // La chaleur n'est pas une alerte de la centrale : la montre la fabrique,
+    // a sa place par gravite (le serveur trie deja `al`).
+    function avecChaleur(neuves, niveau, wbgt) {
+        var c = [niveau, "Chaleur", "wbgt", "cha", "CHALEUR",
+                 ["WBGT " + Fmt.wbgt(wbgt)], Time.now().value()];
         var out = [];
+        var mise = false;
         for (var i = 0; i < neuves.size(); i += 1) {
-            out.add(neuves[i][1]);
+            if (!mise && (neuves[i][0] == null || neuves[i][0] < niveau)) {
+                out.add(c);
+                mise = true;
+            }
+            out.add(neuves[i]);
         }
-        if (wbgt != null) {
-            out.add("Chaleur WBGT " + Fmt.wbgt(wbgt));
+        if (!mise) { out.add(c); }
+        return out;
+    }
+
+    // [titre, sous-titre, corps, genre] : la plus grave en entier, les autres
+    // en une ligne chacune. Garmin met en page, on ne choisit que les textes
+    // et l'icone.
+    function notification(neuves, guidage) {
+        if (neuves.size() == 0) {
+            return ["GUIDAGE", "Nouveau point", "", "gui"];
+        }
+        var a = neuves[0];
+        var d = Alertes.detail(a);
+        var sous = d.size() > 0 ? d[0] : a[1];
+        if (sous == null || sous.equals(Alertes.titre(a))) { sous = "Cockpit"; }
+        var corps = "";
+        for (var i = 1; i < d.size(); i += 1) {
+            corps += (corps.length() > 0 ? "\n" : "") + d[i];
+        }
+        for (var i = 1; i < neuves.size(); i += 1) {
+            d = Alertes.detail(neuves[i]);
+            corps += (corps.length() > 0 ? "\n" : "") + Alertes.titre(neuves[i])
+                + (d.size() > 0 ? " : " + d[0] : "");
         }
         if (guidage) {
-            out.add("Nouveau guidage");
+            corps += (corps.length() > 0 ? "\n" : "") + "Nouveau guidage";
         }
-        if (out.size() == 0) {
-            out.add("Alerte");
-        }
-        return out;
+        return [Alertes.titre(a), sous, corps, Alertes.champ(a, Alertes.GENRE)];
     }
 
     // Couper les vibrations dans les reglages coupe tout, notifications
@@ -181,25 +252,31 @@ module Alerting {
 
     // Vibration ou non, c'est alors la montre qui decide, selon ses propres
     // reglages de notifications et son mode Ne pas deranger.
-    function notifier(lignes) {
+    function notifier(neuves, guidage) {
         if (silence()) {
             return true;
         }
         if (!(Toybox has :Notifications)) {
             return false;
         }
-        var corps = "";
-        for (var i = 1; i < lignes.size(); i += 1) {
-            corps += (i > 1 ? "\n" : "") + lignes[i];
-        }
+        var n = notification(neuves, guidage);
         try {
             // dismissPrevious vaut true par defaut : une pluie imminente
             // effacerait alors un SOS pas encore lu.
-            Notifications.showNotification(lignes[0], "Cockpit",
-                {:body => corps, :dismissPrevious => false});
+            // << Voir >> ouvre l'app, qui montre l'alerte (enAttente).
+            Notifications.showNotification(n[0], n[1],
+                {:body => n[2], :icon => Genres.icone(n[3]), :dismissPrevious => false,
+                 :actions => [{:label => "Voir", :data => "voir"}]});
             return true;
         } catch (e) {
-            return false;
+            // Icone ou bouton refuse : le texte nu vaut mieux que le silence.
+            try {
+                Notifications.showNotification(n[0], n[1],
+                    {:body => n[2], :dismissPrevious => false});
+                return true;
+            } catch (e2) {
+                return false;
+            }
         }
     }
 
@@ -240,6 +317,10 @@ module Alerting {
         if (niveau > 0 && Attention has :playTone) {
             Attention.playTone(niveau >= 3 ? Attention.TONE_ALERT_HI
                                            : Attention.TONE_ALERT_LO);
+        }
+        if (niveau > 0 && Attention has :backlight) {
+            // Leve si l'ecran est reste allume trop longtemps : sans gravite.
+            try { Attention.backlight(true); } catch (e) { }
         }
         return true;
     }

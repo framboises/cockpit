@@ -16,7 +16,12 @@ module Cache {
 
     function save(st) {
         st["v"] = SCHEMA;
+        // Le detail sensible reste en memoire : Alertes.pourStockage. `st` est
+        // rendu intact, l'appelant s'en sert encore pour notifier.
+        var al = st["al"];
+        st["al"] = Alertes.pourStockage(al);
         Application.Storage.setValue(KEY, st);
+        st["al"] = al;
     }
 
     function load() {

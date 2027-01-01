@@ -175,10 +175,18 @@ function testAncienServeurSansIdentifiant(logger) {
 
 (:test)
 function testTextesDeLaNotification(logger) {
-    var t = Alerting.textes([[3, "SOS", "a"], [1, "Pluie", "b"]], 31.2, true);
-    Test.assertEqual(t.size(), 4);
+    // Forme d'un serveur plus ancien : trois elements, aucun detail.
+    var t = Alerting.notification([[3, "SOS", "a"], [1, "Pluie", "b"]], true);
     Test.assertEqual(t[0], "SOS");
-    Test.assertEqual(t[3], "Nouveau guidage");
+    Test.assertEqual(t[1], "Cockpit");
+    Test.assertEqual(t[2], "Pluie\nNouveau guidage");
+    Test.assert(t[3] == null);
+    t = Alerting.notification([intrusion()], false);
+    Test.assertEqual(t[0], "INTRUSION");
+    Test.assertEqual(t[1], "Pieton");
+    Test.assertEqual(t[2], "Camera Nord\nZone : parking");
+    Test.assertEqual(t[3], "int");
+    Test.assertEqual(Alerting.notification([], true)[3], "gui");
     return true;
 }
 
