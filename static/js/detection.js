@@ -1145,11 +1145,16 @@
         if (m.thumb) {
             var first = ep.photos.filter(function (p) { return ep.ai && p.photo === ep.ai.photo; })[0];
             var row = el("div", "dt-motion-photos");
-            [[first, "A l'alerte"], [m, s]].forEach(function (x) {
-                if (!x[0] || !x[0].thumb) return;
-                var a = el("a"); a.href = x[0].photo; a.target = "_blank"; a.rel = "noopener"; a.title = "Ouvrir la photo entiere";
-                var im = el("img"); im.src = x[0].thumb; im.alt = x[1]; a.appendChild(im); a.appendChild(el("span", "", x[1]));
-                row.appendChild(a);
+            // Visionneuse de la fiche, sur ces deux photos : les fleches passent de
+            // l'une a l'autre, avec le meme cadre orange pour comparer
+            var duo = [];
+            if (first && first.thumb) duo.push(Object.assign({}, first, { cap: "A l'alerte" }));
+            duo.push({ photo: m.photo, thumb: m.thumb, cap: s, rect: first && first.rect, type: first && first.type });
+            duo.forEach(function (x, i) {
+                var b = el("button"); b.type = "button"; b.title = "Agrandir et comparer";
+                var im = el("img"); im.src = x.thumb; im.alt = x.cap; b.appendChild(im); b.appendChild(el("span", "", x.cap));
+                b.addEventListener("click", function () { openLightbox(duo, i, "scene"); });
+                row.appendChild(b);
             });
             sec.appendChild(row);
         }
@@ -1495,7 +1500,7 @@
         ((p.label && p.label.boxes) || []).forEach(function (b) {
             wrap.appendChild(labelBoxEl(b, { x: 0, y: 0, w: 1, h: 1 }, p.label.by));
         });
-        wrap.appendChild(el("div", "dt-photo-cap", p.snapshot
+        wrap.appendChild(el("div", "dt-photo-cap", p.cap ? p.cap : p.snapshot
             ? "Capture Cockpit, " + Math.round(p.snap_delay_s || 0) + " s apres l'alerte (camera sans photo) : la cible a pu bouger"
             : (TYPE[p.type] || TYPE.other).label + " - " + fmtTime(p.at)));
         return wrap;
@@ -1870,7 +1875,7 @@
     function lbGo(delta) {
         lb.idx = (lb.idx + delta + lb.photos.length) % lb.photos.length;
         renderLightbox();
-        if (gallery) gallery.go(lb.idx);
+        if (gallery && gallery.photos === lb.photos) gallery.go(lb.idx);
     }
 
     /* ---------------- configuration de la carte ---------------- */
