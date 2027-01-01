@@ -9,6 +9,7 @@ from test_intrusion_motion import _episode, db  # noqa: F401 (fixture)
 @pytest.fixture(autouse=True)
 def _reprise(monkeypatch):
     monkeypatch.setattr(V, "_pause_jusqua", 0.0)
+    monkeypatch.setattr(V, "_bouton_pause_jusqua", 0.0)
 
 
 def test_lecture_de_la_reponse():
@@ -79,6 +80,14 @@ def test_bouton_de_la_fiche(db, tmp_path, monkeypatch):  # noqa: F811
         appels.append(1)
         return V.parse('{"cible": "objet", "sur": 95, "description": "Materiaux"}')
     monkeypatch.setattr(V, "ask", avis)
+    assert c.post(url, json={}).status_code == 503 and not appels       # juste apres une panne : refus immediat
+    monkeypatch.setattr(V, "_bouton_pause_jusqua", 0.0)
+    monkeypatch.setattr(V, "ATTENTE_BOUTON_S", 0.05)
+    with V._UNE_A_LA_FOIS:                                               # une autre analyse en cours
+        assert c.post(url, json={}).status_code == 503 and not appels
+        _episode(db, tmp_path, age_s=10)
+        assert V.scan(db, str(tmp_path)) is False                       # le thread de fond n'attend pas
+    assert not V._UNE_A_LA_FOIS.locked()
     assert c.post(url, json={}).get_json()["vlm"]["cible"] == "objet"   # apres une panne, on peut redemander
     assert c.post(url, json={}).get_json()["vlm"]["cible"] == "objet" and len(appels) == 1  # deja rendu : garde
     e = db.hik_intrusions.find_one({"_id": i})

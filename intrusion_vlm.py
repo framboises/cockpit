@@ -48,6 +48,14 @@ PROMPT = (
 
 _pause_jusqua = 0.0
 _UNE_A_LA_FOIS = threading.Lock()  # thread de fond et bouton
+# Bouton : ne jamais empiler des requetes de Cockpit derriere une VM muette
+ATTENTE_BOUTON_S = 4     # attente max de la place
+PAUSE_BOUTON_S = 30      # apres une panne, refus immediat
+_bouton_pause_jusqua = 0.0
+
+
+class Occupe(Exception):
+    """Qwen analyse deja une image, ou vient de ne pas repondre."""
 
 
 def images(im, rect):
@@ -93,7 +101,8 @@ def ask(im, rect):
 
 def juger(ep, image_root):
     """Avis sur la photo qui a decide du verdict (sinon la derniere avec un
-    cadre). Ne leve pas ; `panne` = la VM n'a pas repondu."""
+    cadre). Ne leve pas ; `panne` = la VM n'a pas repondu. L'appelant tient
+    _UNE_A_LA_FOIS."""
     import cv2
     photos = [x for x in ep.get("photos") or [] if x.get("photo") and (x.get("rect") or {}).get("w") and x["rect"].get("h")]
     decide = (ep.get("ai") or {}).get("photo")
@@ -105,8 +114,7 @@ def juger(ep, image_root):
     if im is None:
         return {"state": "erreur", "reason": "photo illisible", "photo": p["photo"]}
     try:
-        with _UNE_A_LA_FOIS:
-            res = dict(ask(im, p["rect"]), state="ok")
+        res = dict(ask(im, p["rect"]), state="ok")
     except ValueError as e:  # reponse inexploitable : le service marche
         res = {"state": "erreur", "reason": "reponse inexploitable (%s)" % str(e)[:80]}
     except Exception as e:
@@ -116,23 +124,48 @@ def juger(ep, image_root):
 
 def sur_demande(db, ep, image_root, by):
     """Bouton "Demander l'avis de Qwen" : toute intrusion, meme ancienne ou
-    hors planning, meme pendant la pause. Un avis deja rendu est garde."""
+    hors planning. Un avis deja rendu est garde. Leve Occupe plutot que de
+    faire attendre (VM muette, plusieurs operateurs)."""
+    global _bouton_pause_jusqua
     if (ep.get("vlm") or {}).get("state") == "ok":
         return ep["vlm"]
-    res = juger(ep, image_root)
-    res.pop("panne", None)
-    res["by"] = by
-    _ranger(db, ep, res)
-    return res
+    if time.monotonic() < _bouton_pause_jusqua:
+        raise Occupe("Qwen ne repond pas, reessayez dans une minute")
+    if not _UNE_A_LA_FOIS.acquire(timeout=ATTENTE_BOUTON_S):
+        raise Occupe("Qwen analyse deja une autre image, reessayez dans quelques secondes")
+    try:
+        # Rendu entre-temps (double clic, autre operateur, thread de fond) ?
+        frais = (db["hik_intrusions"].find_one({"_id": ep["_id"]}, {"vlm": 1}) or {}).get("vlm") or {}
+        if frais.get("state") == "ok":
+            return frais
+        if time.monotonic() < _bouton_pause_jusqua:
+            raise Occupe("Qwen ne repond pas, reessayez dans une minute")
+        res = juger(ep, image_root)
+        if res.pop("panne", False):
+            _bouton_pause_jusqua = time.monotonic() + PAUSE_BOUTON_S
+        res["by"] = by
+        _ranger(db, ep, res)
+        return res
+    finally:
+        _UNE_A_LA_FOIS.release()
 
 
 def scan(db, image_root):
     """UN avis au plus par passage (le thread reprend vite les 2es photos)."""
-    global _pause_jusqua
     if time.monotonic() < _pause_jusqua:
         return False
     if (db["cockpit_settings"].find_one({"_id": "detection_ai_filter"}, {"vlm": 1}) or {}).get("vlm") == "off":
         return False
+    if not _UNE_A_LA_FOIS.acquire(blocking=False):
+        return False  # un operateur s'en sert : au prochain passage, sans bloquer les 2es photos
+    try:
+        return _scan(db, image_root)
+    finally:
+        _UNE_A_LA_FOIS.release()
+
+
+def _scan(db, image_root):
+    global _pause_jusqua
     now = datetime.now(timezone.utc)
     t = now.replace(tzinfo=None)
     ep = db["hik_intrusions"].find_one_and_update(
