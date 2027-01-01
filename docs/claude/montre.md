@@ -353,7 +353,7 @@ Rien de formaté ne voyage.
 sur `/timeline`, requêtée à l'ouverture de la page. Ce n'est pas de la
 redondance : le héros s'affiche depuis le cache dès l'ouverture, même hors
 de portée du téléphone. La liste ne pouvait de toute façon pas entrer dans
-le payload — il reste 182 octets sur le budget de 2 Ko.
+le payload — il reste 182 octets sur le budget de 2 Ko (passé à 4 Ko le 01/01/2027, avec le détail des alertes).
 
 ⚠️ **`nx` est calculé dans les DEUX modes**, contrairement à `mc` et `st`.
 Un sabotage a montré que la garde `mode == "live"` ne coûtait rien (en mode
@@ -498,3 +498,22 @@ périmé (chiffre grisé, pied rouge), `d` comptage partiel depuis, `t` relevé 
 Agrégats sans donnée personnelle : aucun droit « Terrain » requis. Contrôlé par `/watch-admin` contre
 `/api/musee/state`. Seuls le tableau de bord et la glance basculent : main courante, fréquentation et timeline gardent
 leurs règles.
+
+### Détail des alertes : plein écran, icônes, notification (`watch_alertes.py`, 01/01/2027)
+
+- Chaque alerte de `al` porte en plus `k` genre, `h` titre court, `t` epoch, `d` lignes de détail, et selon les droits
+  `s` sensible, `p` [lat, lon], `o` identifiant complet, `r` prenable. Une montre ou un serveur plus ancien s'en passe.
+- Le genre vient du `detection_type` de la définition, **jamais du slug**. Nouveau type = une ligne dans `GENRES`, sinon
+  cloche blanche et message brut.
+- ⚠️ **Le payload est commun à toutes les montres.** Le détail sensible voyage sous `_x`, que `watch_alertes.pour` ouvre
+  aux jetons « terrain » et retire aux autres (`watch_api._avec_guidage`, passage obligé de `/state` et de l'aperçu).
+  Tout type absent de `PUBLICS` est sensible par défaut.
+- ⚠️ **Jamais de détail sensible en Storage** : `Cache.save` écrit `Alertes.pourStockage`, l'app garde le reste en mémoire
+  (`Vives`). Une notification déjà affichée, elle, reste dans le centre de notifications de la montre.
+- Application ouverte : `EcranAlerte` est dessiné PAR `CockpitView`, pas empilé : une vue empilée déclencherait `onHide`,
+  donc l'arrêt des relevés. Couleur = type, épaisseur de l'anneau = niveau. START agir, HAUT / BAS, BACK fermer.
+- Application fermée : Garmin impose la mise en page, on ne choisit que titre, sous-titre, corps, icône et bouton
+  « Voir ». L'app ouverte dans les 15 min montre l'alerte en plein écran (`Alerting.enAttente`).
+- Icônes : **une seule source**, `garmin/cockpit-watch/tools/icones_alertes.py`, qui écrit les SVG, `Genres.mc` et
+  `static/js/watch_icones.js`. Les grandes sont en `scope="background"`, sinon le service de fond ne les voit pas.
+- L'essai de `/watch-admin` propose un exemple par type.

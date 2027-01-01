@@ -66,22 +66,7 @@ class DetailView extends WatchUi.View {
         var bas = Pages.largeurUtile(dc, yLigne(NB_LIGNES - 1), 22);
         if (bas < dispo) { dispo = bas; }
         dispo -= 8;
-        var lignes = [];
-        var reste = texte;
-        while (reste.length() > 0) {
-            if (dc.getTextWidthInPixels(reste, f) <= dispo) {
-                lignes.add(reste);
-                break;
-            }
-            var n = Pages.couper(dc, reste, f, dispo).length();
-            var pos = n;
-            while (pos > 0 && !reste.substring(pos, pos + 1).equals(" ")) { pos -= 1; }
-            if (pos == 0) { pos = n; }
-            lignes.add(reste.substring(0, pos));
-            while (pos < reste.length() && reste.substring(pos, pos + 1).equals(" ")) { pos += 1; }
-            reste = reste.substring(pos, reste.length());
-        }
-        return lignes;
+        return Pages.enLignes(dc, texte, f, dispo);
     }
 
     hidden function yLigne(i) { return 76 + 22 * i; }
@@ -126,9 +111,11 @@ class DetailDelegate extends WatchUi.BehaviorDelegate {
 
     hidden var mDetail;
     hidden var mVue;
+    hidden var mSousListe;      // false : ouvert depuis le plein ecran d'alerte
 
-    function initialize(detail, vue) {
+    function initialize(detail, vue, sousListe) {
         BehaviorDelegate.initialize();
+        mSousListe = sousListe;
         mDetail = detail;
         mVue = vue;
     }
@@ -145,7 +132,7 @@ class DetailDelegate extends WatchUi.BehaviorDelegate {
         if (mDetail.situee()) {
             menu.addItem(new WatchUi.MenuItem("M'y guider", null, :guider, {}));
         }
-        WatchUi.pushView(menu, new AgirDelegate(mDetail, mVue), WatchUi.SLIDE_UP);
+        WatchUi.pushView(menu, new AgirDelegate(mDetail, mVue, mSousListe), WatchUi.SLIDE_UP);
         return true;
     }
 
@@ -156,9 +143,11 @@ class AgirDelegate extends WatchUi.Menu2InputDelegate {
 
     hidden var mDetail;
     hidden var mVue;
+    hidden var mSousListe;
 
-    function initialize(detail, vue) {
+    function initialize(detail, vue, sousListe) {
         Menu2InputDelegate.initialize();
+        mSousListe = sousListe;
         mDetail = detail;
         mVue = vue;
     }
@@ -173,7 +162,8 @@ class AgirDelegate extends WatchUi.Menu2InputDelegate {
         }
         Cible.definir(mDetail.ligne(), false);
         WatchUi.popView(WatchUi.SLIDE_IMMEDIATE);   // le detail
-        WatchUi.popView(WatchUi.SLIDE_IMMEDIATE);   // la liste
+        // Sans liste dessous, ce second retour fermerait l'application.
+        if (mSousListe) { WatchUi.popView(WatchUi.SLIDE_IMMEDIATE); }
         mVue.setPage(CockpitView.PAGE_GUIDAGE);
     }
 

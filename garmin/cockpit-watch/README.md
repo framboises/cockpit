@@ -36,6 +36,7 @@ Trois points d'entrée (`CockpitApp.mc`) partagent un cache commun :
 | `Alerting.mc` | une alerte = un signal : vibration application ouverte, notification système application fermée |
 | `Mock.mc` | cinq scénarios simulés pour travailler sans backend, plus une liste d'éditions |
 | `Pages.mc` | accesseurs de lecture des blocs de pages (`mc`/`tr`/`me`/`st`/`gd`) dans le cache Storage dédié, plus `verdictMot`, `vigilanceMot` et `largeurUtile` (corde du cadran rond) |
+| `Alertes.mc` / `EcranAlerte.mc` / `Genres.mc` | une alerte en mémoire, son plein écran, ses icônes (`Genres.mc` est généré par `tools/icones_alertes.py`) |
 | `CockpitView.mc` / `CockpitDelegate.mc` | console (device app) : tableau de bord (page 0), liste des alertes (page 1), et aiguillage inline (`pageView`) vers les quatre vues de pages annexes (2 à 5) |
 | `MainCouranteView.mc` | page « Main courante » : compteurs PC org en cours/terminées par catégorie |
 | `TimelineView.mc` | page « Timeline » : le prochain acte en délai, puis la liste feuilletée. **Deux sources** — `nx` du cache pour l'affichage immédiat, `/timeline` pour la liste |
@@ -85,7 +86,7 @@ Huit pages en cycle, dans l'ordre d'urgence opérationnelle :
 | # | Page | Contenu |
 |---|------|---------|
 | 0 | Tableau de bord | présents/pic (en SAISON : visiteurs libres et entrées du musée), WBGT, voyants, alertes (deux premières lignes) |
-| 1 | Alertes | liste complète des alertes actives |
+| 1 | Alertes | quatre alertes : icône et couleur du type, heure, première ligne de détail |
 | 2 | Main courante | compteurs PC org en cours/terminées par catégorie |
 | 3 | Trafic | **livret** : bilan, puis tous les axes du mur quatre par écran (START feuillette) |
 | 4 | Météo | maintenant et consigne ; START : heures à venir, puis jours à venir |

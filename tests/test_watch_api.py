@@ -803,3 +803,37 @@ class _FakeDb:
         if name not in self._cols:
             self._cols[name] = _FakeCollection([])
         return self._cols[name]
+
+
+class TestDetailDesAlertes:
+    """Le payload est commun, le droit est par montre : c'est au moment de
+    servir que tout se joue."""
+
+    SECRET_A, SECRET_B = TestGuidage.SECRET_A, TestGuidage.SECRET_B
+    _etat = TestGuidage._etat
+
+    def _monde(self, monkeypatch):
+        from datetime import datetime, timedelta, timezone
+        import watch_api
+        db = TestGuidage._monde(self, monkeypatch)
+        monkeypatch.setattr(watch_api.watch_state, "build_state", lambda d, n, n_utc, **kw: {"al": [
+            {"l": 3, "m": "Campus", "i": "a", "_x": {"d": ["Pieton", "EXT 21"], "s": 1, "o": "x", "r": 1}}]})
+        watch_api.reset_cache()
+        return db
+
+    def test_seule_la_montre_qui_a_le_droit_lit_le_detail(self, client, monkeypatch):
+        db = self._monde(monkeypatch)
+        db["watch_tokens"].docs[0]["droits"] = {"terrain": True}
+        # Dans les deux ordres : le cache partage ne doit rien laisser passer.
+        for _ in range(2):
+            a = self._etat(client, self.SECRET_A)["al"][0]
+            b = self._etat(client, self.SECRET_B)["al"][0]
+            assert a["d"] == ["Pieton", "EXT 21"] and "r" not in a
+            assert b == {"l": 3, "m": "Campus", "i": "a"}
+
+    def test_essai_par_type(self, client, monkeypatch):
+        db = self._monde(monkeypatch)
+        url = "/api/v1/watch/admin/test"
+        assert client.post(url, json={"level": 3, "type": "intrusion"}).status_code == 200
+        assert db["watch_config"].docs[0]["test"]["type"] == "intrusion"
+        assert client.post(url, json={"level": 3, "type": "autre"}).status_code == 400

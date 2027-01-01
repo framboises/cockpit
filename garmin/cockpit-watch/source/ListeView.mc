@@ -199,7 +199,7 @@ class ListeMenuDelegate extends WatchUi.Menu2InputDelegate {
             return;
         }
         var detail = new DetailView(l);
-        WatchUi.pushView(detail, new DetailDelegate(detail, mVue), WatchUi.SLIDE_LEFT);
+        WatchUi.pushView(detail, new DetailDelegate(detail, mVue, true), WatchUi.SLIDE_LEFT);
     }
 
     function onBack() { WatchUi.popView(WatchUi.SLIDE_DOWN); }
