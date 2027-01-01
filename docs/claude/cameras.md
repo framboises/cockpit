@@ -772,7 +772,11 @@ journal `logs/cameras_health-AAAAMMJJ.log`, `--dry-run`.
 regroupe par IP ; numero de canal = ordre dans l'export (verifie sur
 10.34.1.171 : capture du canal 4 = vue des intrusions /portehoux). Un profil
 par couple utilisateur / mot de passe (reconnu par dechiffrement aux imports
-suivants), fusion par IP en conservant `_id`, chemin, usages. Import initial
+suivants), fusion par IP en conservant `_id`, chemin, et tout reglage de canal
+saisi dans Cockpit (`fusionner_canaux` : usages, angle de vue, optique ; canal
+reconnu par son nom, sinon par son numero ; canal absent de l'export garde).
+SeeTec reste maitre de : nom, activation du canal, site, `group_path`, modele,
+firmware, profil d'identifiants. Import initial
 du 09/10/2026 : 329 appareils / 546 sources, 12 profils, 8 appareils hors
 export conserves. L'export contient les mots de passe en clair : ne pas le
 laisser trainer.

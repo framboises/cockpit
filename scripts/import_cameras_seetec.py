@@ -10,8 +10,9 @@
   chiffre (cam_credential_profiles, camera_secrets.py). Aucun mot de passe
   n'est affiche ni journalise.
 - Fusion par IP avec l'existant : _id conserve (captures de la main courante),
-  chemin d'envoi, usages, emplacement et etiquettes conserves ; l'ancien champ
-  "password" en clair est supprime.
+  chemin d'envoi, usages, emplacement et etiquettes conserves, ainsi que les
+  reglages de canal (angle de vue, fixe / PTZ, cf. fusionner_canaux) ; l'ancien
+  champ "password" en clair est supprime.
 - Usages repris : LAPI depuis anpr_camera_config (via l'IP des passages), et
   chemin d'envoi des autres cameras depuis les evenements deja recus.
 
@@ -69,6 +70,43 @@ def read_export(path):
         dev = devices.setdefault(ip, {"ip": ip, "sources": []})
         dev["sources"].append(d)
     return devices
+
+
+def fusionner_canaux(importes, anciens):
+    """Canaux de l'export completes par ceux deja en base.
+
+    SeeTec ne fait foi que pour le nom et l'activation : tout autre champ saisi
+    dans Cockpit (usages, angle de vue, optique...) est conserve. Un canal est
+    reconnu par son nom (il garde alors son numero, meme si l'ordre de l'export
+    a change), sinon par son numero. Un canal absent de l'export est conserve.
+    """
+    anciens = [dict(c) for c in anciens or []]
+    restants, paires = list(anciens), [None] * len(importes)
+
+    def unique(liste, nom):
+        return sum(1 for c in liste if c.get("name") == nom) == 1
+
+    for i, ch in enumerate(importes):
+        if unique(importes, ch["name"]) and unique(anciens, ch["name"]):
+            paires[i] = next(c for c in restants if c.get("name") == ch["name"])
+            restants.remove(paires[i])
+    for i, ch in enumerate(importes):
+        if paires[i] is None:
+            paires[i] = next((c for c in restants if c.get("no") == ch["no"]), None)
+            if paires[i] is not None:
+                restants.remove(paires[i])
+    pris = {c.get("no") for c in anciens}
+    sortie = list(restants)
+    for ch, vieux in zip(importes, paires):
+        if vieux is not None:
+            sortie.append(dict(vieux, name=ch["name"], enabled=ch["enabled"], roles=vieux.get("roles") or []))
+            continue
+        no = ch["no"]
+        while no in pris:
+            no += 1
+        pris.add(no)
+        sortie.append(dict(ch, no=no))
+    return sorted(sortie, key=lambda c: c.get("no") or 0)
 
 
 def main():
@@ -164,11 +202,11 @@ def main():
         paths = sorted(path_by_ip.get(ip, []))
         if cur:
             stats["mis a jour"] += 1
-            # Conserver usages et noms de canaux deja saisis dans Cockpit
-            old = {c.get("no"): c for c in (cur.get("channels") or [])}
-            for ch in channels:
-                if ch["no"] in old:
-                    ch["roles"] = old[ch["no"]].get("roles") or []
+            # Conserver les reglages de canal deja saisis dans Cockpit
+            channels = fusionner_canaux(channels, cur.get("channels"))
+            stats["angles de vue conserves"] += sum(1 for ch in channels if ch.get("view"))
+            if len(channels) > len(srcs):
+                print("  ! %s : %d canal(aux) absent(s) de l'export, conserve(s)" % (ip, len(channels) - len(srcs)))
             if not cur.get("camera_path") and len(paths) == 1:
                 fields["camera_path"] = paths[0]
         else:
