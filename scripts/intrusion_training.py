@@ -62,7 +62,11 @@ MISS_COST = 5                   # une intrusion ratee = 5 fausses alertes
 SIG_REAL, SIG_YOLO_MIN = 0.6, 0.1
 REAL = {"personne", "vehicule", "velo"}
 # Reponse de l'operateur -> categorie de l'avis
-TO_CLASS = {"velo": "personne", "rien": "sol"}
+TO_CLASS = {"velo": "personne", "rien": "sol", "vehicule_arret": "vehicule"}
+# Vehicule gare : l'image montre bien un vehicule (bon exemple pour l'avis),
+# mais l'alerte est fausse parce qu'il ne bouge pas. Aucun seuil ne peut le
+# corriger : hors du calcul des fausses alertes et du niveau 1.
+IMMOBILE = "vehicule_arret"
 
 log = logging.getLogger("intrusion_training")
 
@@ -229,7 +233,7 @@ def level2(samples, F, keys, T, scale, min_conf, current, force):
             per[lab][0] += z_ok
             per[lab][1] += h_ok
             per[lab][2] += 1
-            if s["yolo"] is not None:
+            if s["yolo"] is not None and s["truth"] != IMMOBILE:
                 rz, rh = real_conf(s["yolo"], pz[n], keys), real_conf(s["yolo"], ph[n], keys)
                 if s["real"]:
                     miss_zero += rz < min_conf
@@ -286,6 +290,8 @@ def level1(samples, F, keys, T, scale, W, b, min_conf, current, force):
     pr = probs(F, W if W is not None else T, b, scale) if F is not None else None
     rows = []
     for i, s in enumerate(samples):
+        if s["truth"] == IMMOBILE:
+            continue
         if s["yolo"] is not None and pr is not None:
             rc = real_conf(s["yolo"], pr[i], keys)
         elif s["real_conf"] is not None:

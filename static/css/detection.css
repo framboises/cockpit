@@ -264,6 +264,11 @@ button.dt-lg-main { cursor: pointer; }
 /* Volet de configuration a gauche (les boutons de zoom sont en bas a droite) */
 .dt-config { top: 10px; left: 10px; bottom: 10px; width: min(460px, calc(100% - 20px)); border-radius: 12px; box-shadow: 0 10px 30px rgba(15, 23, 42, .25); }
 .dt-detail[hidden], .dt-config[hidden] { display: none; }
+.dt-motion { padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; font-size: .84rem; }
+.dt-motion.is-immobile { background: #fffbeb; border-color: #fcd34d; }
+.dt-motion-photos { display: flex; gap: 8px; margin-top: 8px; }
+.dt-motion-photos a { flex: 1 1 0; min-width: 0; color: var(--muted); font-size: .74rem; text-decoration: none; }
+.dt-motion-photos img { display: block; width: 100%; aspect-ratio: 4 / 3; object-fit: cover; border-radius: 8px; margin-bottom: 3px; }
 .dt-fold { border: 1px solid var(--line); border-radius: 10px; padding: 0 12px; }
 .dt-fold > summary { padding: 9px 0; font-size: .82rem; font-weight: 700; color: var(--text); cursor: pointer; }
 .dt-fold[open] { padding-bottom: 10px; }

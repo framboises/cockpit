@@ -12,6 +12,9 @@ Tourne DANS Cockpit (thread de fond) : seul son compte lit les mots de passe
 chiffres des cameras (COCKPIT_CAMERA_KEY). Une capture par episode, reservee
 dans Mongo (`snap`) : deux instances ne capturent pas deux fois. Jamais de
 camera de piste (cameras.make_hik_camera refuse).
+
+Le meme thread reprend une 2e photo des alertes vehicule pour savoir si le
+vehicule bouge (intrusion_motion.py).
 """
 import io
 import logging
@@ -44,7 +47,7 @@ def _first_rect(db, ep):
     return None
 
 
-def _store(jpeg, ep, rect):
+def _store(jpeg, ep, rect, tag="snap"):
     """Meme rangement que le recepteur (store_photo) : dossier du jour de
     l'episode, photo recompressee + vignette centree sur la cible."""
     from PIL import Image
@@ -53,7 +56,7 @@ def _store(jpeg, ep, rect):
     sub = _safe_dir(ep.get("camera_path"))
     folder = os.path.join(IMAGE_ROOT, "intrusions", day, sub)
     os.makedirs(os.path.join(folder, "_t"), exist_ok=True)
-    name = "ch%d_%s_snap_%s.jpg" % (ep.get("channel") or 1, start.strftime("%H%M%S"), os.urandom(3).hex())
+    name = "ch%d_%s_%s_%s.jpg" % (ep.get("channel") or 1, start.strftime("%H%M%S"), tag, os.urandom(3).hex())
     with Image.open(io.BytesIO(jpeg)) as im:
         im = im.convert("RGB")
         if rect:
@@ -74,27 +77,50 @@ def _store(jpeg, ep, rect):
     return base + name, base + "_t/" + name
 
 
-def capture_episode(db, ep):
-    """Capture du canal de l'episode et rangement. -> message (journal)."""
+def _refus(doc):
+    """Raison de ne pas contacter cette camera, ou None."""
     import cameras
-    doc = db["cockpit_cameras"].find_one({"_id": ep.get("camera_id")})
     if not doc:
         return "camera inconnue de Cockpit"
     if cameras.is_piste_device(doc):
         return "camera de piste : jamais de capture"
     if doc.get("brand") not in cameras.CONTROLLABLE_BRANDS or not doc.get("credential_profile_id"):
         return "camera non pilotable (marque ou profil d'identifiants)"
-    cam = cameras.make_hik_camera(doc, ep.get("channel"))
+    return None
+
+
+def _grab(doc, channel):
+    """Image JPEG du canal, lecture seule."""
+    import cameras
+    cam = cameras.make_hik_camera(doc, channel)
     tmp = os.path.join(IMAGE_ROOT, "intrusions", "_snap_%s.jpg" % os.urandom(4).hex())
     try:
         cameras.call_camera(doc, lambda: cam.capture_image(tmp))
         with open(tmp, "rb") as f:
-            jpeg = f.read()
+            return f.read()
     finally:
         try:
             os.remove(tmp)
         except OSError:
             pass
+
+
+def second_photo(db, ep, rect):
+    """2e photo d'une alerte vehicule (intrusion_motion). -> (photo, thumb)."""
+    doc = db["cockpit_cameras"].find_one({"_id": ep.get("camera_id")})
+    refus = _refus(doc)
+    if refus:
+        raise RuntimeError(refus)
+    return _store(_grab(doc, ep.get("channel")), ep, rect, tag="apres")
+
+
+def capture_episode(db, ep):
+    """Capture du canal de l'episode et rangement. -> message (journal)."""
+    doc = db["cockpit_cameras"].find_one({"_id": ep.get("camera_id")})
+    refus = _refus(doc)
+    if refus:
+        return refus
+    jpeg = _grab(doc, ep.get("channel"))
     now = datetime.now(timezone.utc)
     rect = _first_rect(db, ep)
     photo, thumb = _store(jpeg, ep, rect)
@@ -143,6 +169,11 @@ def start_worker(db_getter):
                 scan(db)
             except Exception as e:
                 logger.warning("Capture des intrusions sans photo : %s", e)
+            try:
+                import intrusion_motion
+                intrusion_motion.scan(db, lambda ep, rect: second_photo(db, ep, rect), IMAGE_ROOT)
+            except Exception as e:
+                logger.warning("Controle du mouvement : %s", e)
             time.sleep(POLL_S)
 
     threading.Thread(target=_loop, name="intrusion-snapshots", daemon=True).start()

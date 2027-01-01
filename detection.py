@@ -360,6 +360,16 @@ def _pub_label(lb):
     return {"boxes": lb.get("boxes") or [], "by": lb.get("by", ""), "at": _iso(lb.get("at"))}
 
 
+def _pub_motion(m):
+    """2e photo d'une alerte vehicule (intrusion_motion, en observation)."""
+    if not m or m.get("state") == "pending":
+        return None
+    return {"state": m.get("state"), "reason": m.get("reason"), "delay_s": m.get("delay_s"),
+            "gray": m.get("gray"), "edge": m.get("edge"),
+            "photo": _img(m.get("photo")) if m.get("photo") else None,
+            "thumb": _img(m.get("thumb")) if m.get("thumb") else None}
+
+
 def _pub_episode(ep, zones, now, full=False):
     zs = _zones_of(ep, zones)
     last, start = _utc(ep.get("last_at")), _utc(ep.get("started_at"))
@@ -387,6 +397,7 @@ def _pub_episode(ep, zones, now, full=False):
         "armed": ep.get("armed") is not False,
         # Envoi aux tablettes (intrusion_dispatch) : sent | grouped | pc_org
         "sent": (ep.get("field_dispatch") or {}).get("state"),
+        "motion": _pub_motion(ep.get("motion")),
     }
     if full:
         item["photos"] = [{"photo": _img(p.get("photo")), "thumb": _img(p.get("thumb")), "at": _iso(p.get("at")),
@@ -452,6 +463,8 @@ def _episode_query(args, zones):
         q["ai.status"] = {"$ne": "filtered"}
     elif ai == "voted":
         q["ai_vote.vote"] = {"$in": AI_VOTES}
+    elif ai == "immobile":
+        q["motion.state"] = "immobile"
     elif ai == "ecartees":
         q.setdefault("$and", []).append({"$or": ECARTEE_OR})
     # "" : la LISTE masque les ecartees (episodes()) ; "all" : toutes
@@ -1024,8 +1037,10 @@ def set_status():
 
 AI_VOTES = ["up", "down"]
 # Ce qu'est vraiment la cible signalee par la camera (pilules de l'IA
-# cliquables) ; les trois premieres sont de vraies intrusions
-AI_TRUTHS = ["personne", "vehicule", "velo", "animal", "oiseau", "panneau", "branche", "reflet", "sol",
+# cliquables) ; les trois premieres sont de vraies intrusions. Un vehicule A
+# L'ARRET est une fausse alerte, mais l'IA a raison d'y voir un vehicule :
+# jamais "reflet" ou "rien", qui lui apprendraient une erreur
+AI_TRUTHS = ["personne", "vehicule", "velo", "vehicule_arret", "animal", "oiseau", "panneau", "branche", "reflet", "sol",
              "grillage", "rien"]
 AI_TRUTH_REAL = {"personne", "vehicule", "velo"}
 
@@ -1216,7 +1231,7 @@ def set_photo_truth(eid, idx):
         if not cur or cur.get("auto"):
             if truth:
                 d = dets[k]
-                cls = "personne" if truth == "velo" else truth
+                cls = {"velo": "personne", "vehicule_arret": "vehicule"}.get(truth, truth)
                 verdict = "juste" if cls == d.get("category") else cls if cls in _REAL_CATS else "faux"
                 upd.setdefault("$set", {})[key] = {
                     "verdict": verdict, "ai_category": d.get("category"), "ai_class": d.get("class"),
@@ -1425,7 +1440,7 @@ def _mur_episode(ep, zones, now):
 
 
 # Nature de la cible pour le mur : mot affiche (pastille)
-NATURE_MOT = {"personne": "Piéton", "vehicule": "Véhicule", "velo": "Vélo", "animal": "Animal",
+NATURE_MOT = {"personne": "Piéton", "vehicule": "Véhicule", "velo": "Vélo", "vehicule_arret": "Véhicule à l'arrêt", "animal": "Animal",
               "oiseau": "Oiseau", "panneau": "Panneau", "branche": "Branche", "reflet": "Reflet",
               "sol": "Sol / ombre", "grillage": "Grillage", "rien": "Rien"}
 _CAMERA_NATURE = {"human": "personne", "vehicle": "vehicule"}

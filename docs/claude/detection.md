@@ -368,6 +368,24 @@ du serveur (NVIDIA L4), sans service en ligne ni cout.
 - Teste le 10/10/2026 sur 13 photos : personnes 0,82-0,88, voiture 0,74 ;
   oiseaux, panneau, reflet, branche -> rien ou oiseau. La corneille posee sur
   un panneau sort en "frisbee" 0,47 (label "objet") : filtree.
+- LE VEHICULE BOUGE-T-IL ? (`intrusion_motion.py`, 01/01/2027, EN OBSERVATION) : l'IA juge une seule
+  photo, donc un vehicule GARE devant un reflet / la buee / la bascule jour-nuit etait "confirme"
+  (Campus ACO, 45 jours : 23 alertes vehicule sur 95). Alerte vehicule confirmee, dans le planning,
+  canal non orientable (`optics` != "mobile") -> le thread de `detection_snapshot.py` reprend une photo
+  du canal 2 a 5 s apres le verdict et compare le vehicule ET le cadre orange (gris >= 0,90 et contours
+  >= 0,80). `hik_intrusions.motion {state immobile | bouge | inconnu, gray, edge, delay_s, photo, thumb,
+  reason, mode}` ; personne visible = "bouge", panne = "inconnu". AUCUNE alerte retenue aujourd'hui :
+  seulement note et montre dans la fiche (liste `ai=immobile`). Coupure : `detection_ai_filter.motion`
+  = "off". Mesure (450 paires reelles a 1-8 s) : 22 cibles dites immobiles ; 875 vehicules du decor
+  reconnus sur 1071. A surveiller : voiture qui s'arrete devant un portail. Filtrer pour de bon demandera
+  d'attendre ce resultat dans le recepteur (`intrusions.verify_photo`), qui envoie l'alerte aussitot.
+  ECARTE : comparer aux anciennes photos du canal (rate les engins gares quand la lumiere change,
+  masque des passages au meme endroit).
+- Reponse `vehicule_arret` (01/01/2027) : fausse alerte pour `portee`, mais "vehicule" pour l'avis appris
+  et pour le cadre du detecteur ; hors du calcul du seuil (niveau 1). Avant, un fourgon gare etait
+  repondu "reflet", ce qui apprenait une erreur.
+- PAS de regle "voiture de patrouille" : rien ne retient une alerte quand une tablette Field est pres de
+  la camera (verifie le 01/01/2027 dans `cockpit_dispatch.py` et `intrusion_dispatch.py`).
 - Complement cote camera : taille minimale de cible par zone,
   `/ISAPI/Smart/channels/<canal>/calibrations/fielddetection` (FilterSize
   MinTargetSize / MaxTargetSize, normalise 0-1000), dessinable dans

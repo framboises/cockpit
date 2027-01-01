@@ -753,7 +753,7 @@
 
     /* ---------------- flux ---------------- */
     /* ---------------- verification IA locale ---------------- */
-    var AI_LABEL = { personne: "une personne", vehicule: "un vehicule", velo: "un velo", oiseau: "un oiseau",
+    var AI_LABEL = { personne: "une personne", vehicule: "un vehicule", vehicule_arret: "un vehicule gare : l'IA voit juste, mais il ne bouge pas", velo: "un velo", oiseau: "un oiseau",
                      animal: "un animal", objet: "un objet", rien: "rien", panneau: "un panneau",
                      branche: "des branches", reflet: "un reflet", sol: "un sol vide", grillage: "un grillage" };
     var AI_NAME = { personne: "Personne", vehicule: "Vehicule", velo: "Velo", oiseau: "Oiseau", animal: "Animal",
@@ -1111,6 +1111,29 @@
         return box;
     }
 
+    // 2e photo d'une alerte vehicule (intrusion_motion.py), en observation :
+    // elle ne retient encore aucune alerte
+    function motionPanel(ep) {
+        var m = ep.motion, sec = el("div", "dt-motion is-" + m.state);
+        sec.appendChild(el("h4", "dt-sec", "Le vehicule bouge-t-il ? (en observation)"));
+        var s = m.delay_s != null ? String(m.delay_s).replace(".", ",") + " s apres" : "";
+        sec.appendChild(el("div", "", m.state === "immobile" ? "A l'arret : rien n'a bouge " + s + ". L'alerte est partie quand meme (observation)."
+            : m.state === "bouge" ? (m.reason ? m.reason.charAt(0).toUpperCase() + m.reason.slice(1) + " " : "L'image a change ") + s + " : l'alerte reste."
+            : "Non verifie : " + (m.reason || "raison inconnue") + ". L'alerte reste."));
+        if (m.thumb) {
+            var first = ep.photos.filter(function (p) { return ep.ai && p.photo === ep.ai.photo; })[0];
+            var row = el("div", "dt-motion-photos");
+            [[first, "A l'alerte"], [m, s]].forEach(function (x) {
+                if (!x[0] || !x[0].thumb) return;
+                var a = el("a"); a.href = x[0].photo; a.target = "_blank"; a.rel = "noopener"; a.title = "Ouvrir la photo entiere";
+                var im = el("img"); im.src = x[0].thumb; im.alt = x[1]; a.appendChild(im); a.appendChild(el("span", "", x[1]));
+                row.appendChild(a);
+            });
+            sec.appendChild(row);
+        }
+        return sec;
+    }
+
     // Envoi aux tablettes (intrusion_dispatch) : etat de la fiche et des
     // propositions, ou bouton "Envoyer a une patrouille"
     var FD_LABELS = { sent: "Envoyee aux tablettes", grouped: "Ajoutee a la fiche en cours de cette camera",
@@ -1150,8 +1173,8 @@
     // signalee par la camera. Les propositions de l'IA d'abord (avec leur
     // pourcentage), puis les autres categories ; second clic = retire l'avis.
     // Le pouce (l'IA a eu raison ou non) est deduit cote serveur.
-    var TRUTHS = ["personne", "vehicule", "velo", "animal", "oiseau", "panneau", "branche", "reflet", "sol", "grillage", "rien"];
-    var TRUTH_NAME = { sol: "Sol / ombre", rien: "Rien" };
+    var TRUTHS = ["personne", "vehicule", "vehicule_arret", "velo", "animal", "oiseau", "panneau", "branche", "reflet", "sol", "grillage", "rien"];
+    var TRUTH_NAME = { vehicule_arret: "Vehicule a l'arret", sol: "Sol / ombre", rien: "Rien" };
     // " (photo N / M)" : la photo qui a decide (ai.photo), comme le compteur de la galerie
     function decisionPhotoNo(ep) {
         var dp = ep.ai && ep.ai.photo;
@@ -1198,6 +1221,8 @@
     function truthRow(ai, ans, current, retireTitle, onPick) {
         var pcts = {};
         ((ai && ai.guess) || []).forEach(function (g) { pcts[g.label] = g.p; });
+        // Juste apres "Vehicule" : meme objet, seul le mouvement change
+        pcts.vehicule_arret = ans && ans.label === "vehicule" ? 2 : (pcts.vehicule || 0) - 1e-6;
         var ranked = TRUTHS.slice().sort(function (a, b) {
             if (ans && a === ans.label) return -1;
             if (ans && b === ans.label) return 1;
@@ -1329,6 +1354,7 @@
         if (ep.armed === false) top.appendChild(badge("dt-b-offplan", "schedule", "Hors planning"));
         var ab = aiBadge(ep.ai);
         if (ab) top.appendChild(ab);
+        if (ep.motion && ep.motion.state === "immobile") top.appendChild(badge("dt-b-offplan", "local_parking", "A l'arret ?"));
         // Envoyee aux tablettes (intrusion_dispatch)
         if (ep.sent) top.appendChild(badge("dt-b-confirmed", "directions_run", ep.sent === "pc_org" ? "PC Org" : "Patrouille"));
         top.appendChild(el("span", "dt-card-time", fmtTime(ep.started_at)));
@@ -1706,6 +1732,7 @@
             where.appendChild(el("div", "dt-help", ep.armed === false ? "Hors planning : aucune alerte envoyee"
                 : ep.ai && ep.ai.status === "filtered" ? "Filtree par l'IA : aucune alerte envoyee" : "Dans le planning : alerte envoyee"));
             body.appendChild(where);
+            if (ep.motion) body.appendChild(motionPanel(ep));
             body.appendChild(facts);
             body.appendChild(fieldDispatchPanel(ep));
             // Avis et entrainement de l'IA : replies, sauf si l'IA hesite ou si
