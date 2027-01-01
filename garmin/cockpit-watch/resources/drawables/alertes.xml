@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Genere par tools/icones_alertes.py -->
+<drawables>
+    <bitmap id="AlSos" filename="al_sos.svg" dithering="none" scope="background" />
+    <bitmap id="AlSosP" filename="al_sos_p.svg" dithering="none" />
+    <bitmap id="AlInt" filename="al_int.svg" dithering="none" scope="background" />
+    <bitmap id="AlIntP" filename="al_int_p.svg" dithering="none" />
+    <bitmap id="AlSec" filename="al_sec.svg" dithering="none" scope="background" />
+    <bitmap id="AlSecP" filename="al_sec_p.svg" dithering="none" />
+    <bitmap id="AlMed" filename="al_med.svg" dithering="none" scope="background" />
+    <bitmap id="AlMedP" filename="al_med_p.svg" dithering="none" />
+    <bitmap id="AlTec" filename="al_tec.svg" dithering="none" scope="background" />
+    <bitmap id="AlTecP" filename="al_tec_p.svg" dithering="none" />
+    <bitmap id="AlFlx" filename="al_flx.svg" dithering="none" scope="background" />
+    <bitmap id="AlFlxP" filename="al_flx_p.svg" dithering="none" />
+    <bitmap id="AlPlu" filename="al_plu.svg" dithering="none" scope="background" />
+    <bitmap id="AlPluP" filename="al_plu_p.svg" dithering="none" />
+    <bitmap id="AlVen" filename="al_ven.svg" dithering="none" scope="background" />
+    <bitmap id="AlVenP" filename="al_ven_p.svg" dithering="none" />
+    <bitmap id="AlTrf" filename="al_trf.svg" dithering="none" scope="background" />
+    <bitmap id="AlTrfP" filename="al_trf_p.svg" dithering="none" />
+    <bitmap id="AlPrt" filename="al_prt.svg" dithering="none" scope="background" />
+    <bitmap id="AlPrtP" filename="al_prt_p.svg" dithering="none" />
+    <bitmap id="AlPat" filename="al_pat.svg" dithering="none" scope="background" />
+    <bitmap id="AlPatP" filename="al_pat_p.svg" dithering="none" />
+    <bitmap id="AlFou" filename="al_fou.svg" dithering="none" scope="background" />
+    <bitmap id="AlFouP" filename="al_fou_p.svg" dithering="none" />
+    <bitmap id="AlBal" filename="al_bal.svg" dithering="none" scope="background" />
+    <bitmap id="AlBalP" filename="al_bal_p.svg" dithering="none" />
+    <bitmap id="AlEqp" filename="al_eqp.svg" dithering="none" scope="background" />
+    <bitmap id="AlEqpP" filename="al_eqp_p.svg" dithering="none" />
+    <bitmap id="AlCha" filename="al_cha.svg" dithering="none" scope="background" />
+    <bitmap id="AlChaP" filename="al_cha_p.svg" dithering="none" />
+    <bitmap id="AlGui" filename="al_gui.svg" dithering="none" scope="background" />
+    <bitmap id="AlGuiP" filename="al_gui_p.svg" dithering="none" />
+    <bitmap id="AlDefaut" filename="al_x.svg" dithering="none" scope="background" />
+    <bitmap id="AlDefautP" filename="al_x_p.svg" dithering="none" />
+</drawables>

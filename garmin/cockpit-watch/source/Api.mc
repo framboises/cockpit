@@ -100,7 +100,7 @@ module Api {
             for (var i = 0; i < brut.size(); i += 1) {
                 // Le troisieme element, l'identifiant, est ce qui permet de
                 // signaler chaque alerte une fois et une seule (Alerting).
-                al.add([brut[i]["l"], brut[i]["m"], brut[i]["i"]]);
+                al.add(Alertes.depuis(brut[i]));
             }
         }
         return {

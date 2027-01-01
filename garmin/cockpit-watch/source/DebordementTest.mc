@@ -137,6 +137,9 @@ class RecordingDc {
 
     function drawCircle(x, y, r) {
         var rr = r + mPenWidth / 2.0;
+        // L'anneau d'alerte epouse le verre : son carre englobant en sort
+        // toujours, lui non.
+        if (x == getWidth() / 2 && rr <= getWidth() / 2.0) { return; }
         mRects.add({"x0" => (x - rr).toFloat(), "y0" => (y - rr).toFloat(),
                     "x1" => (x + rr).toFloat(), "y1" => (y + rr).toFloat(),
                     "label" => "<cercle>"});

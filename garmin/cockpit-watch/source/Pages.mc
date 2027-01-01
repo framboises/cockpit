@@ -152,6 +152,26 @@ module Pages {
         return t;
     }
 
+    // Coupe entre les mots ; un mot plus large que `dispo` est tranche.
+    function enLignes(dc, texte, f, dispo) {
+        var lignes = [];
+        var reste = texte;
+        while (reste.length() > 0) {
+            if (dc.getTextWidthInPixels(reste, f) <= dispo) {
+                lignes.add(reste);
+                break;
+            }
+            var n = couper(dc, reste, f, dispo).length();
+            var pos = n;
+            while (pos > 0 && !reste.substring(pos, pos + 1).equals(" ")) { pos -= 1; }
+            if (pos == 0) { pos = n; }
+            lignes.add(reste.substring(0, pos));
+            while (pos < reste.length() && reste.substring(pos, pos + 1).equals(" ")) { pos += 1; }
+            reste = reste.substring(pos, reste.length());
+        }
+        return lignes;
+    }
+
     function ecrirePied(dc, texte, couleur) {
         var h = dc.getFontHeight(Graphics.FONT_XTINY);
         var y = dc.getHeight() - h - 17;

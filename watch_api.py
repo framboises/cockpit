@@ -17,6 +17,7 @@ from bson.errors import InvalidId
 from bson.objectid import ObjectId
 from flask import Blueprint, jsonify, request
 
+import watch_alertes
 import watch_guidage
 import watch_listes
 import watch_meteo
@@ -533,6 +534,11 @@ def _avec_guidage(payload, jeton):
         bloc = watch_guidage.read_point(_db(), (jeton or {}).get("_id"))
     except Exception:
         logger.exception("Guidage illisible, payload servi sans")
+    # Le payload est commun : le detail sensible n'en sort que pour un jeton qui
+    # a le droit terrain. Passage OBLIGE, c'est lui qui retire la cle privee.
+    if "al" in sortie:
+        sortie["al"] = watch_alertes.pour(
+            sortie["al"], _a_droit(jeton, "terrain"), _peut_prendre(jeton))
     sortie["gd"] = bloc
     sortie["gs"] = bloc["s"] if bloc else None
     return sortie
@@ -860,9 +866,13 @@ def admin_apercu():
     now_utc = datetime.now(timezone.utc)
     jeton = None
     try:
-        jeton = {"_id": ObjectId(str(request.args.get("montre")))}
+        montre = ObjectId(str(request.args.get("montre")))
+        jeton = db["watch_tokens"].find_one({"_id": montre}) or {"_id": montre}
     except (InvalidId, TypeError):
         pass        # pas de montre choisie : page Guidage vide
+    if jeton and _admin_guard(strict=True) is not None:
+        # Jamais plus que ce que la personne qui regarde a le droit de lire.
+        jeton = {"_id": jeton["_id"]}
 
     etat = _avec_guidage(_payload_commun(frais=True), jeton)
     event, year = _evenement_rapporte(db, now_utc)
@@ -897,11 +907,14 @@ def admin_alerte_test():
         return jsonify({"ok": False, "error": "level_invalide"}), 400
     if niveau < 1 or niveau > 3:
         return jsonify({"ok": False, "error": "level_invalide"}), 400
+    genre = corps.get("type") or "simple"
+    if genre not in watch_alertes.EXEMPLES:
+        return jsonify({"ok": False, "error": "type_invalide"}), 400
     fin = _maintenant() + TEST_DUREE
     # Identifiant neuf a chaque essai : deux essais de suite vibrent tous deux.
     _db()["watch_config"].update_one(
         {"_id": "watch"},
-        {"$set": {"test": {"id": secrets.token_hex(3), "level": niveau,
+        {"$set": {"test": {"id": secrets.token_hex(3), "level": niveau, "type": genre,
                            "until": fin, "by": _admin_identity()}}},
         upsert=True)
     reset_cache()

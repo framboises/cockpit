@@ -361,7 +361,8 @@
       var bouton = ev.currentTarget;
       bouton.disabled = true;
       request('POST', API + '/test', {
-        level: Number(document.getElementById('watch-test-niveau').value)
+        level: Number(document.getElementById('watch-test-niveau').value),
+        type: document.getElementById('watch-test-type').value
       }).then(function (j) {
         showToast('success', 'Essai en cours pendant ' + j.minutes + ' minutes.');
         window.WatchSimulation.actualiser();
