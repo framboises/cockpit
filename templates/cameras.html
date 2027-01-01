@@ -57,7 +57,7 @@
         <button class="cm-btn is-on" id="cm-mode-view" type="button" title="Consulter : survol = derniere capture, clic = fiche de la camera">
           <span class="material-symbols-outlined">visibility</span><span class="cm-btn-label">Consulter</span>
         </button>
-        <button class="cm-btn" id="cm-map-edit" type="button" aria-pressed="false" title="Positions : faire glisser un pin ou placer une camera sans position (ecrit dans la couche GPS)">
+        <button class="cm-btn" id="cm-map-edit" type="button" aria-pressed="false" title="Positions : liste des cameras placees et a placer, pins deplacables (ecrit dans la couche GPS)">
           <span class="material-symbols-outlined">open_with</span><span class="cm-btn-label">Positions</span>
         </button>
         <button class="cm-btn" id="cm-map-cones" type="button" aria-pressed="false" title="Angles de vue : dessiner le cone de chaque canal (enregistre dans Cockpit, rien n'est envoye aux cameras)">
@@ -71,7 +71,7 @@
         <button class="cm-btn cm-btn-primary" type="button" data-menu="cm-add-menu" aria-haspopup="true" aria-expanded="false">
           <span class="material-symbols-outlined">add</span><span class="cm-btn-label">Ajouter</span><span class="material-symbols-outlined cm-caret">expand_more</span>
         </button>
-        <div class="cm-menu-pop" id="cm-add-menu" role="menu" hidden>
+        <div class="cm-menu-pop cm-menu-right" id="cm-add-menu" role="menu" hidden>
           <button class="cm-menu-item" id="cm-add-btn" type="button" role="menuitem">
             <span class="material-symbols-outlined">videocam</span><span><b>Camera</b><small>Appareil installe : adresse, identifiants, canaux</small></span>
           </button>
@@ -90,7 +90,7 @@
             <span class="material-symbols-outlined">photo_camera</span><span><b id="cm-capture-all-label">Capturer les cameras</b><small>Chaque canal actif, sans bouger la camera</small></span>
           </button>
           <button class="cm-menu-item" id="cm-map-tour" type="button" role="menuitem">
-            <span class="material-symbols-outlined">play_circle</span><span><b>Configurateur</b><small>Canal par canal : capture, optique, angle de vue</small></span>
+            <span class="material-symbols-outlined">play_circle</span><span><b>Configurateur</b><small>Par groupe : placer sur la carte, optique, angle de vue</small></span>
           </button>
           <div class="cm-menu-sec">Dossiers PDF</div>
           <button class="cm-menu-item" id="cm-map-dossier" type="button" role="menuitem">
@@ -186,7 +186,6 @@
           {# Bandeau du mode en cours (Positions, Angles de vue, camera en projet) et progression de la capture #}
           <div class="cm-map-status" id="cm-map-status">
             <span class="cm-map-hint" id="cm-map-hint" hidden></span>
-            <select class="cm-select" id="cm-map-place" hidden aria-label="Placer une camera sans position"></select>
             <div class="cm-map-progress" id="cm-map-progress" hidden>
               <div class="cm-map-progress-bar"><i id="cm-map-progress-fill"></i></div>
               <span id="cm-map-progress-text"></span>

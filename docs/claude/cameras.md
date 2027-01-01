@@ -318,7 +318,7 @@ boutons). Disposition :
   capture et le configurateur. La carte ne se recadre qu'a son ouverture et
   quand la recherche change, JAMAIS quand on coche / decoche une pastille.
 - Sur la carte, seul un bandeau en haut au centre apparait quand il a quelque
-  chose a dire (mode Positions + "Placer une camera sans position", mode
+  chose a dire (mode Positions, camera en cours de placement, mode
   Angles de vue, camera en projet a poser, progression de la capture).
 - Telephone : filtres en volet plein ecran ("Filtres" de la barre du bas),
   Liste / Carte par la barre du bas.
@@ -341,8 +341,8 @@ par le bouton "Placer" de la page Detection.
 
 Couche `titan.cameras` tenue a jour par Cockpit (conventions de la couche,
 partagee avec d'autres outils) :
-- Appareil absent de la couche place sur la carte (liste "Placer une camera
-  sans position" du mode Deplacer, ou page Detection) : UN POINT PAR CANAL
+- Appareil absent de la couche place sur la carte (liste du configurateur ou
+  du mode Positions, ou page Detection) : UN POINT PAR CANAL
   cree au meme endroit (`SEETEC NAME` = nom du canal, `NEW ID` / `NEW NAME`
   = numero et reste du nom, `TYPE` FIXE / DOME / DOME 4G / INTERPHONE devine
   : 4G = IP publique, "[F]" = fixe, modele PTZ sur le 1er canal = DOME,
@@ -376,10 +376,27 @@ gris = optique inconnue), pin entoure en pointilles = canal mobile actif sans
 cone, compteur "x / y canaux mobiles dessines" dans la barre. Clic sur un pin
 : volet du configurateur pour cette camera.
 
-Configurateur (menu "Outils" de l'en-tete) : parcours de tous les
-canaux actifs SANS angle de vue des cameras affichees (filtres de la liste,
-cameras actives et placees), tries par nom ; s'il n'en reste aucun, propose de
-tout revoir. Volet en colonne a gauche, carte cadree sur la camera et son
+Configurateur (menu "Outils" de l'en-tete, refonte du 01/01/2027, demande de
+Ludo : les cameras sans position etaient invisibles) : le volet de gauche
+s'ouvre sur une LISTE (`M.list`, `buildListPanel`) de toutes les cameras des
+filtres, placees ou non, avec les pastilles de groupe (placees / total, groupe
+SeeTec `group_path`) et les onglets Toutes / A placer / Angle a dessiner /
+Terminees. Clic sur une ligne = cette camera ; bouton du bas = a la suite
+(`startChain`, cameras actives seulement, triees par nom) : etape "placer" si
+la position manque, puis ses canaux sans angle (case "Dessiner l'angle de vue
+ensuite", memorisee par poste) ; tout est fait : propose de revoir.
+- Placement (`M.placeEdit`, `openPlace`) : photo du canal a gauche, clic sur la
+  carte = pin orange PROVISOIRE (reclic ou glisser), ecrit seulement par
+  "Enregistrer" (`PUT /geo`, sans confirmation). Pendant un placement, un clic
+  sur un autre pin pose le pin provisoire la (cameras cote a cote).
+- Le bouton "Positions" ouvre la meme liste (mode `edit`, onglets Toutes / A
+  placer / Placees, jamais d'angle) ; les pins restent deplacables a la souris.
+- Echap ou "Liste" : retour a la liste, puis fermeture. Le volet d'un angle a
+  un bouton "Corriger la position" qui revient ensuite a l'angle.
+- Filtres "Position" (placee / a placer) et "Groupe" communs a la carte et au
+  tableau. Un filtre ne recadre pas la carte ; le debut d'un enchainement, si
+  (cameras placees du filtre, sinon celles du meme site).
+Angle de vue : carte cadree sur la camera et son
 cone a droite (`fitBounds` avec la largeur du volet en marge). Par canal :
 - capture fraiche AUTOMATIQUE (case "Capture auto", memorisee par poste) ;
   la derniere image connue s'affiche grisee en attendant ; cache navigateur

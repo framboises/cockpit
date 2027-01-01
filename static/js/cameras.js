@@ -33,7 +33,7 @@
         // une famille, famille vide = pas de filtre. show : couches affichees.
         // A l'ouverture : aucun filtre, cameras installees et angles de vue ;
         // les cameras en projet s'ajoutent a la demande.
-        f: { q: "", state: [], optics: [], link: [], site: [], brand: [], usage: [], view: [] },
+        f: { q: "", state: [], pos: [], optics: [], link: [], site: [], group: [], brand: [], usage: [], view: [] },
         show: { real: true, planned: false, cones: true },
         view: "map", openId: null, draft: null,
     };
@@ -151,14 +151,24 @@
     // passent toutes les AUTRES familles (on voit ce qu'ajoute chaque case).
     var FAMILIES = [
         { k: "state", label: "Etat", fixed: [["online", "En ligne"], ["offline", "Hors ligne"], ["sleep", "4G en veille"], ["disabled", "Desactivee"], ["noprofile", "Sans identifiants"]] },
+        { k: "pos", label: "Position", fixed: [["placed", "Placee"], ["unplaced", "A placer"]] },
         { k: "optics", label: "Type de vue", fixed: [["mobile", "PTZ"], ["fixe", "Fixe"], ["unknown", "Optique ?"]] },
         { k: "link", label: "Liaison", fixed: [["wired", "Filaire"], ["4g", "4G"]] },
         { k: "view", label: "Angle de vue", fixed: [["drawn", "Dessine"], ["todo", "A dessiner"]] },
         { k: "usage", label: "Usage" },
         { k: "site", label: "Site" },
+        { k: "group", label: "Groupe" },
         { k: "brand", label: "Marque" },
     ];
-    var NO_SITE = "(sans site)";
+    var NO_SITE = "(sans site)", NO_GROUP = "(sans groupe)";
+    // Groupe SeeTec de l'appareil (meme regle que cameras._group_label) :
+    // valeur = chemin complet, affichage = dernier niveau
+    function groupOf(c) {
+        var p = (c.group_path || "").split("-->").map(function (x) { return x.trim(); }).filter(Boolean);
+        if (p.length > 1 && p[0].toUpperCase() === "ACO") p.shift();
+        return p.join(" > ") || NO_GROUP;
+    }
+    function groupName(k) { return k.split(" > ").pop(); }
     function camFacets(c) {
         var st = reachOf(c), chs = liveChannels(c);
         var state = [];
@@ -175,7 +185,8 @@
         return {
             state: state, optics: optics.length ? optics : ["unknown"], link: [c.cellular ? "4g" : "wired"],
             view: chs.some(function (ch) { return !ch.view; }) ? ["todo"] : ["drawn"],
-            usage: roles.length ? roles : ["none"], site: [c.site || NO_SITE], brand: [c.brand || ""],
+            usage: roles.length ? roles : ["none"], site: [c.site || NO_SITE], group: [groupOf(c)],
+            pos: M.loaded ? [M.pos[c._id] ? "placed" : "unplaced"] : [], brand: [c.brand || ""],
         };
     }
     function camMatches(c, skip) {
@@ -206,7 +217,7 @@
         if (fam.fixed) return fam.fixed;
         if (fam.k === "usage") return S.meta.roles.map(function (r) { return [r.type, r.label]; }).concat([["none", "Aucun usage"]]);
         var vals = Object.keys(counts).sort(function (a, b) { return counts[b] - counts[a] || a.localeCompare(b, "fr"); });
-        return vals.map(function (v) { return [v, fam.k === "brand" ? (S.meta.brands[v] || v || "Inconnue") : v]; });
+        return vals.map(function (v) { return [v, fam.k === "brand" ? (S.meta.brands[v] || v || "Inconnue") : fam.k === "group" ? groupName(v) : v]; });
     }
     function chip(label, on, n, click, title) {
         var b = el("button", "cm-fchip" + (on ? " is-on" : "") + (n === 0 && !on ? " is-zero" : ""));
@@ -360,6 +371,7 @@
             if (M.edit) setMapEdit(false);
             if (M.addPlanned) setAddPlanned(false);
             render();
+            if (!M.loaded) loadMapData().then(render);  // filtre Position
             return;
         }
         initCamMap();
@@ -502,7 +514,7 @@
             var mk = L.marker([p.lat, p.lng], { icon: L.divIcon({ html: dot, className: "", iconSize: [28, 28], iconAnchor: [14, 14] }),
                 draggable: editing, autoPan: true, zIndexOffset: 500 });
             mk.bindTooltip(plannedTip(pc), { direction: "top", offset: [0, -14], className: "cm-tip-wrap", opacity: 1 });
-            mk.on("click", function () { if (!M.edit) openPlanned(pc); });
+            mk.on("click", function (e) { if (M.placeEdit) setPlace(e.latlng); else if (!M.edit) openPlanned(pc); });
             mk.on("dragstart", function () { mk.closeTooltip(); });
             mk.on("dragend", function () { movePlanned(pc, mk.getLatLng()); });
             mk.addTo(M.layer);
@@ -556,13 +568,23 @@
     function activeChannels(c) {
         return (c.channels || []).filter(function (ch) { return ch.enabled !== false; }).length || 1;
     }
-    function fitPins() {
+    // Largeur couverte a gauche par le volet (marge de cadrage)
+    function panelPad() {
+        var b = $("cm-cone-panel");
+        return b.hidden || window.innerWidth <= 820 ? 40 : b.offsetWidth + 40;
+    }
+    // near : aucune camera filtree placee -> cadrer sur celles des memes sites
+    function fitPins(near0) {
         var pts = (!S.show.real ? (S.show.planned ? M.plannedCams || [] : []) : placed(filtered())).map(function (c) { return [M.pos[c._id].lat, M.pos[c._id].lng]; });
+        if (near0 && !pts.length) {
+            var sites = filtered().map(function (c) { return c.site; });
+            pts = placed(S.cams).filter(function (c) { return c.site && sites.indexOf(c.site) >= 0; }).map(function (c) { return [M.pos[c._id].lat, M.pos[c._id].lng]; });
+        }
         // Cadrage sur le site : les cameras lointaines (boutique de Paris)
         // n'ecrasent pas la vue, sauf si elles sont seules dans le filtre
         var near = pts.filter(function (p) { return M.map.distance(p, MAP_CENTER) < 30000; });
         if (near.length) pts = near;
-        if (pts.length) M.map.fitBounds(pts, { padding: [40, 40], maxZoom: 18 });
+        if (pts.length) M.map.fitBounds(pts, { paddingTopLeft: [panelPad(), 40], paddingBottomRight: [40, 40], maxZoom: 18 });
     }
     function camTip(c) {
         var p = M.pos[c._id], st = reachOf(c);
@@ -629,19 +651,22 @@
             });
         });
         pins.forEach(function (c) {
+            if (M.placeEdit && M.placeEdit.c._id === c._id) return;  // pin orange du placement
             var p = M.pos[c._id], st = reachOf(c);
             var dot = el("div", "cm-pin is-" + (st === "ko" && c.cellular ? "sleep" : st || "na"));
             dot.appendChild(icon(c.piste ? "lock" : "videocam"));
-            if (M.edit) dot.classList.add("is-draggable");
+            var drag = !!M.edit && !M.placeEdit;
+            if (drag) dot.classList.add("is-draggable");
             if (M.cones && coneTodo(c).length) dot.classList.add("is-todo");
             if (M.coneEdit && M.coneEdit.c._id === c._id) dot.classList.add("is-cone-edit");
             var mk = L.marker([p.lat, p.lng], { icon: L.divIcon({ html: dot, className: "", iconSize: [28, 28], iconAnchor: [14, 14] }),
-                draggable: !!M.edit, autoPan: true });
+                draggable: drag, autoPan: true });
             var tip = camTip(c);
             mk.bindTooltip(tip, { direction: "top", offset: [0, -14], className: "cm-tip-wrap", opacity: 1 });
             mk.on("tooltipopen", function () { tip._loadShot(); });
-            mk.on("click", function () {
-                if (M.cones) openCone(c);
+            mk.on("click", function (e) {
+                if (M.placeEdit) { setPlace(e.latlng); return; }  // cameras cote a cote
+                if (M.cones) { M.tour = M.coneEdit ? M.tour : null; openCone(c); }
                 else if (!M.edit) openDrawer(c);
             });
             mk.on("dragstart", function () { mk.closeTooltip(); });
@@ -649,12 +674,15 @@
             mk.addTo(M.layer);
         });
         drawPlanned();
-        fillPlaceSelect(list);
+        $("cm-map").classList.toggle("is-placing", !!M.placeEdit || !!M.addPlanned);
+        if (M.list && !M.coneEdit && !M.placeEdit) buildListPanel();
         // Recadrage seulement a l'ouverture de la carte et quand la RECHERCHE
         // change : cocher une pastille de filtre, placer, deplacer une camera
         // ou un test reseau ne bougent pas la vue
         if (M.lastKey !== S.f.q) { M.lastKey = S.f.q; fitPins(); }
-        if (M.cones && !M.addPlanned) {
+        if (M.placeEdit) $("cm-map-hint").textContent = "Cliquez sur la carte a l'emplacement de " + M.placeEdit.c.name;
+        else if (M.edit) $("cm-map-hint").textContent = HINT_EDIT;
+        else if (M.cones && !M.addPlanned) {
             var mob = 0, mobDone = 0, all = 0;
             pins.forEach(function (c) {
                 (c.channels || []).forEach(function (ch) {
@@ -681,54 +709,23 @@
 
     // Correction de position : ecrit dans la couche GPS titan.cameras (tous les
     // points de l'IP), relue par la page Detection (PUT /api/cameras/<id>/geo)
-    var HINT_EDIT = "Faites glisser un pin : la position est enregistree dans la couche GPS des cameras.";
+    var HINT_EDIT = "Choisissez une camera dans la liste, ou faites glisser un pin : la position est enregistree dans la couche GPS des cameras.";
     function setMapEdit(on) {
         if (on && S.view !== "map") setView("map");
         if (on && M.cones) { if (!setConeMode(false)) return; }
         if (on && M.addPlanned) setAddPlanned(false);
         M.edit = on;
-        M.placing = null;
+        M.list = null;
         $("cm-map-edit").classList.toggle("is-on", on);
         $("cm-map-edit").setAttribute("aria-pressed", on ? "true" : "false");
         $("cm-map-hint").hidden = !on;
-        $("cm-map-hint").textContent = HINT_EDIT;
-        $("cm-map-place").hidden = !on;
-        $("cm-map").classList.remove("is-placing");
         syncModes();
-        render();
-    }
-    // Cameras sans position (filtres du tableau appliques) : a placer d'un clic
-    function fillPlaceSelect(list) {
-        var sel = $("cm-map-place");
-        if (sel.hidden) return;
-        var todo = list.filter(function (c) { return !M.pos[c._id]; });
-        sel.textContent = "";
-        sel.appendChild(new Option(todo.length ? "Placer une camera sans position (" + todo.length + ")..." : "Toutes les cameras filtrees sont placees", ""));
-        todo.forEach(function (c) { sel.appendChild(new Option(c.name + " - " + c.ip, c._id)); });
-        sel.value = M.placing || "";
-    }
-    function onPlaceSelect() {
-        M.placing = this.value || null;
-        var c = M.placing && S.cams.filter(function (x) { return x._id === M.placing; })[0];
-        $("cm-map-hint").textContent = c ? "Cliquez sur la carte a l'emplacement de " + c.name + " (point cree dans la couche GPS)." : HINT_EDIT;
-        $("cm-map").classList.toggle("is-placing", !!c);
+        closeCone(true);
+        if (on) openList("edit");
     }
     function onMapClick(e) {
         if (M.addPlanned) { addPlannedAt(e.latlng); return; }
-        if (!M.edit || !M.placing) return;
-        var c = S.cams.filter(function (x) { return x._id === M.placing; })[0];
-        if (!c) return;
-        var n = (c.channels || []).length || 1;
-        confirmToast("Placer " + c.name + " ici ? " + n + " point(s) seront crees dans la couche GPS des cameras.", "Placer").then(function (ok) {
-            if (!ok) return;
-            send("PUT", API.list + "/" + c._id + "/geo", { lat: e.latlng.lat, lng: e.latlng.lng }).then(function (r) {
-                toast("success", c.name + " placee" + (r.created ? " : " + r.created + " point(s) cree(s) dans la couche GPS" : ""));
-                M.placing = null;
-                $("cm-map").classList.remove("is-placing");
-                $("cm-map-hint").textContent = HINT_EDIT;
-                return loadMapData().then(render);
-            }).catch(function (err) { toast("error", err.message); });
-        });
+        if (M.placeEdit) setPlace(e.latlng);
     }
     function moveCam(c, mk) {
         var p = M.pos[c._id], to = mk.getLatLng();
@@ -800,45 +797,186 @@
         $("cm-map-cones").classList.toggle("is-on", on);
         $("cm-map-cones").setAttribute("aria-pressed", on ? "true" : "false");
         $("cm-map-hint").hidden = !on;
-        if (!on) { M.tour = null; closeCone(true); }
+        M.tour = null;
+        if (!on) { M.list = null; closeCone(true); }
         syncModes();
         render();
         return true;
     }
 
-    /* Configurateur : parcours camera par camera, canal par canal. Pour chaque
+    /* Configurateur : liste des cameras filtrees (placees ou non), puis parcours
+       camera par camera : position si elle manque, puis canal par canal. Pour chaque
        canal : capture fraiche automatique (la suivante est preparee pendant
        qu'on dessine), optique Fixe / Mobile enregistree d'un clic, cone a
        regler, "Enregistrer et suivant". Raccourcis : Entree, F, M, fleches, C. */
     function camById(id) { return S.cams.filter(function (x) { return x._id === id; })[0]; }
     function chOf(c, no) { return (c.channels || []).filter(function (x) { return +x.no === +no; })[0]; }
+    function isPlaced(c) { return !!M.pos[c._id]; }
+    function anglesTodo(c) { return liveChannels(c).filter(function (ch) { return !ch.view; }).length; }
+    function guardCone(fn) {
+        if (!M.coneEdit || !M.coneEdit.dirty) { fn(); return; }
+        confirmToast("Abandonner l'angle de vue en cours de dessin ?", "Abandonner").then(function (ok) {
+            if (ok) { if (M.coneEdit) M.coneEdit.dirty = false; fn(); }
+        });
+    }
+
+    /* Liste du configurateur (M.list) : toutes les cameras des filtres, placees
+       ou non. mode "config" (menu Outils) : placer PUIS dessiner les angles ;
+       mode "edit" (bouton Positions) : placer et corriger les positions. */
+    var LIST_TABS = {
+        config: [["all", "Toutes"], ["place", "A placer"], ["draw", "Angle a dessiner"], ["done", "Terminees"]],
+        edit: [["all", "Toutes"], ["place", "A placer"], ["placed", "Placees"]],
+    };
+    function inTab(tab, c) {
+        var p = isPlaced(c);
+        return tab === "all" || (tab === "place" ? !p : tab === "placed" ? p : tab === "draw" ? p && anglesTodo(c) > 0 : p && !anglesTodo(c));
+    }
+    function byName(a, b) { return a.name.localeCompare(b.name, "fr", { numeric: true }); }
     function startTour() {
-        var cams = placed(filtered()).filter(function (c) { return c.enabled; }).sort(function (a, b) {
-            return a.name.localeCompare(b.name, "fr", { numeric: true });
-        });
-        function build(all) {
-            var items = [];
-            cams.forEach(function (c) {
-                liveChannels(c).forEach(function (ch) { if (all || !ch.view) items.push({ id: c._id, no: ch.no }); });
-            });
-            return items;
-        }
-        var items = build(false);
-        var go = function (list, label) {
-            if (!list.length) { toast("info", "Aucun canal a parcourir (filtres de la liste appliques)"); return; }
+        guardCone(function () {
             if (!M.cones && !setConeMode(true)) return;
-            M.tour = { items: list, i: 0, label: label };
-            openCone(camById(list[0].id), list[0].no);
-        };
-        if (items.length) { go(items, "a dessiner"); return; }
-        confirmToast("Tous les canaux affiches ont deja un angle de vue. Les revoir tous ?", "Revoir").then(function (ok) {
-            if (ok) go(build(true), "revue");
+            openList("config");
         });
+    }
+    function openList(mode) {
+        S.show.real = true;
+        var cams = filtered();
+        M.list = { mode: mode, scroll: 0, tab: M.loaded && !cams.some(function (c) { return !isPlaced(c); })
+            ? (mode === "config" && cams.some(function (c) { return inTab("draw", c); }) ? "draw" : "all") : "place" };
+        M.coneEdit = M.placeEdit = M.tour = null;
+        if (M.editLayer) M.editLayer.clearLayers();
+        render();
+    }
+    function buildListPanel() {
+        var LI = M.list, box = $("cm-cone-panel"), cams = filtered().sort(byName);
+        var old = box.querySelector(".cm-list-rows");
+        if (old) LI.scroll = old.scrollTop;
+        $("cm-map-area").classList.add("is-cone-open");
+        box.textContent = "";
+        box.hidden = false;
+        var head = el("div", "cm-cfg-head"), ttl = el("div", "cm-cfg-title");
+        ttl.appendChild(el("b", "", LI.mode === "edit" ? "Positions des cameras" : "Configurateur"));
+        ttl.appendChild(el("span", "cm-list-sub", cams.filter(isPlaced).length + " placees sur " + cams.length +
+            (S.f.q ? " - recherche : " + S.f.q : "")));
+        head.appendChild(ttl);
+        var nf = activeFilters();
+        head.appendChild(cfgBtn("tune", "Filtres" + (nf ? " (" + nf + ")" : ""), "cm-list-filters", function () {
+            setFold(!document.querySelector(".cm-app").classList.contains("is-fpanel-folded"));
+        }, "Afficher ou replier tous les filtres"));
+        head.appendChild(cfgBtn("close", "", "cm-cfg-close", panelBack, "Fermer (Echap)"));
+        box.appendChild(head);
+
+        // Groupes : placees / total, les groupes a completer d'abord
+        var g = {};
+        S.cams.forEach(function (c) {
+            if (!camMatches(c, "group")) return;
+            var k = groupOf(c), x = g[k] = g[k] || { n: 0, p: 0 };
+            x.n++;
+            if (isPlaced(c)) x.p++;
+        });
+        S.f.group.forEach(function (k) { g[k] = g[k] || { n: 0, p: 0 }; });
+        var chips = el("div", "cm-ffam-chips");
+        chips.appendChild(chip("Tous les groupes", !S.f.group.length, null, function () { S.f.group = []; LI.scroll = 0; render(); }));
+        Object.keys(g).sort(function (a, b) { return (g[b].n - g[b].p) - (g[a].n - g[a].p) || a.localeCompare(b, "fr"); }).forEach(function (k) {
+            var i = S.f.group.indexOf(k);
+            chips.appendChild(chip(groupName(k), i >= 0, g[k].p + "/" + g[k].n, function () {
+                if (i >= 0) S.f.group.splice(i, 1); else S.f.group.push(k);
+                LI.scroll = 0;
+                render();
+            }, k + " : " + g[k].p + " placee(s) sur " + g[k].n));
+        });
+        box.appendChild(chips);
+
+        var tabs = el("div", "cm-list-tabs");
+        LIST_TABS[LI.mode].forEach(function (t) {
+            var b = el("button", t[0] === LI.tab ? "is-on" : ""); b.type = "button";
+            b.setAttribute("aria-pressed", t[0] === LI.tab ? "true" : "false");
+            b.appendChild(el("span", "", t[1]));
+            b.appendChild(el("small", "", String(cams.filter(function (c) { return inTab(t[0], c); }).length)));
+            b.addEventListener("click", function () { LI.tab = t[0]; LI.scroll = 0; var r = box.querySelector(".cm-list-rows"); if (r) r.scrollTop = 0; buildListPanel(); });
+            tabs.appendChild(b);
+        });
+        box.appendChild(tabs);
+
+        var shown = cams.filter(function (c) { return inTab(LI.tab, c); });
+        var rows = el("div", "cm-list-rows");
+        shown.forEach(function (c) { rows.appendChild(listRow(c)); });
+        if (!shown.length) rows.appendChild(el("div", "cm-empty", LI.tab === "place" && cams.length ? "Toutes les cameras de ce filtre sont placees." : "Aucune camera dans cette liste."));
+        box.appendChild(rows);
+        rows.scrollTop = LI.scroll;
+
+        var on = shown.filter(function (c) { return c.enabled; });
+        var np = on.filter(function (c) { return !isPlaced(c); }).length;
+        var nd = LI.mode === "edit" ? 0 : on.filter(function (c) { return inTab("draw", c); }).length;
+        var review = LI.mode === "config" && !np && !nd;
+        var acts = el("div", "cm-cfg-actions");
+        var go = cfgBtn("play_arrow", np && nd ? "Commencer : " + np + " a placer, " + nd + " a dessiner"
+            : np ? "Placer les " + np + " a la suite" : nd ? "Dessiner les angles de " + nd + " camera(s)"
+            : review && on.length ? "Revoir les angles de " + on.length + " camera(s)" : "Rien a placer",
+            "cm-btn-primary cm-cfg-save", function () { startChain(on, review); });
+        go.disabled = !np && !nd && !(review && on.length);
+        acts.appendChild(go);
+        box.appendChild(acts);
+    }
+    function listRow(c) {
+        var p = isPlaced(c), b = el("button", "cm-list-row" + (p ? " is-placed" : "") + (c.enabled ? "" : " is-off"));
+        b.type = "button";
+        b.appendChild(icon(p ? "location_on" : "location_off"));
+        var t = el("span", "cm-list-name");
+        t.appendChild(el("b", "", c.name));
+        t.appendChild(el("small", "", [c.ip, groupName(groupOf(c)), c.enabled ? "" : "desactivee"].filter(Boolean).join(" - ")));
+        b.appendChild(t);
+        if (!p) b.appendChild(el("span", "cm-list-tag is-place", "A placer"));
+        else if (M.list.mode === "edit") b.appendChild(el("span", "cm-list-tag is-done", "Placee"));
+        else {
+            var n = liveChannels(c).length, todo = anglesTodo(c);
+            b.appendChild(el("span", "cm-list-tag " + (todo ? "is-draw" : "is-done"), todo ? "Angle " + (n - todo) + "/" + n : "Terminee"));
+        }
+        b.addEventListener("click", function () {
+            M.tour = null;
+            if (!p || M.list.mode === "edit") openPlace(c); else openCone(c);
+        });
+        return b;
+    }
+    function panelBack() {
+        if (M.coneEdit || M.placeEdit) { closeCone(false); return; }
+        M.list = null;
+        closeCone(true);
+    }
+
+    // Enchainement : une etape "placer" par camera sans position, puis ses
+    // canaux sans angle de vue (case "Dessiner l'angle ensuite").
+    function startChain(cams, review) {
+        var items = [], edit = M.list.mode === "edit";
+        cams.forEach(function (c) {
+            var un = !isPlaced(c);
+            if (un) items.push({ id: c._id, place: true });
+            if (!edit) liveChannels(c).forEach(function (ch) { if (review || !ch.view) items.push({ id: c._id, no: ch.no, fresh: un }); });
+        });
+        if (!items.length) return;
+        M.tour = { items: items, i: -1 };
+        if (items[0].place) fitPins(true);
+        tourStep(1);
+    }
+    function tourItemOk(it) {
+        var c = camById(it.id);
+        if (!c) return false;
+        return it.place ? !isPlaced(c) : isPlaced(c) && (!it.fresh || M.placeCone);
+    }
+    function tourNext(from, delta) {
+        var T = M.tour, i = from + delta;
+        while (i >= 0 && i < T.items.length && !tourItemOk(T.items[i])) i += delta;
+        return i;
+    }
+    function tourPos() {
+        var T = M.tour, ids = [];
+        T.items.forEach(function (it) { if (ids.indexOf(it.id) < 0) ids.push(it.id); });
+        return { i: ids.indexOf(T.items[Math.max(0, T.i)].id), n: ids.length };
     }
     function tourStep(delta) {
         var T = M.tour;
         if (!T) return;
-        var i = T.i + delta;
+        var i = tourNext(T.i, delta);
         if (i >= T.items.length) {
             M.tour = null;
             closeCone(true);
@@ -848,7 +986,169 @@
         if (i < 0) return;
         T.i = i;
         if (M.coneEdit) M.coneEdit.dirty = false;  // "Passer" abandonne le dessin en cours
-        openCone(camById(T.items[i].id), T.items[i].no);
+        var it = T.items[i], c = camById(it.id);
+        if (it.place) openPlace(c); else openCone(c, it.no);
+    }
+
+    /* Placement d'une camera (volet du configurateur) : photo a gauche, clic
+       sur la carte a droite. Le pin est PROVISOIRE (reclic ou glisser) jusqu'a
+       "Enregistrer". back : canal dont on corrigeait l'angle (retour apres). */
+    function openPlace(c, back) {
+        if (!c) return;
+        guardCone(function () {
+            var p = M.pos[c._id];
+            M.coneEdit = null;
+            M.placeEdit = { c: c, no: back || liveChannels(c)[0].no, back: back, at: p ? { lat: p.lat, lng: p.lng } : null, moved: false };
+            $("cm-map-area").classList.add("is-cone-open");
+            buildPlacePanel();
+            drawPlace();
+            render();
+            if (!p && !M.tour && M.map.getZoom() < 16) fitPins(true);  // trop loin pour viser
+            if (p && !back) {
+                M.map.fitBounds([[p.lat, p.lng]], { paddingTopLeft: [panelPad(), 40], paddingBottomRight: [40, 40],
+                    maxZoom: Math.max(18, M.map.getZoom()), animate: false });
+            }
+            showShot();
+        });
+    }
+    function setPlace(ll) {
+        var P = M.placeEdit;
+        if (!P || P.saving) return;
+        P.at = { lat: ll.lat, lng: ll.lng };
+        P.moved = true;
+        P.saveBtn.disabled = false;
+        drawPlace();
+    }
+    function drawPlace() {
+        var P = M.placeEdit;
+        M.editLayer.clearLayers();
+        if (!P.at) return;
+        var dot = el("div", "cm-pin is-new");
+        dot.appendChild(icon("videocam"));
+        var mk = L.marker([P.at.lat, P.at.lng], { icon: L.divIcon({ html: dot, className: "", iconSize: [34, 34], iconAnchor: [17, 17] }),
+            draggable: true, autoPan: true, zIndexOffset: 2000 }).addTo(M.editLayer);
+        mk.bindTooltip(P.c.name, { permanent: true, direction: "top", offset: [0, -18] });
+        mk.on("dragend", function () { setPlace(mk.getLatLng()); });
+    }
+    function savePlace() {
+        var P = M.placeEdit;
+        if (!P || P.saving) return;
+        if (!P.at || !P.moved) { toast("info", "Cliquez d'abord sur la carte a l'emplacement de la camera"); return; }
+        var c = P.c;
+        P.saving = true;
+        P.saveBtn.disabled = true;
+        send("PUT", API.list + "/" + c._id + "/geo", P.at).then(function (r) {
+            var pos = M.pos[c._id];
+            if (!pos) {
+                pos = M.pos[c._id] = { snap_at: null, snaps: {} };
+                Object.keys(c).forEach(function (k) { pos[k] = c[k]; });
+                M.posStale = true;  // captures de la bulle relues au retour a la liste
+            }
+            pos.lat = r.lat; pos.lng = r.lng; pos.map_source = r.map_source;
+            toast("success", c.name + " placee");
+            if (M.placeEdit !== P) { render(); return; }
+            if (P.back) { openCone(c, P.back); return; }
+            if (M.tour) { tourStep(1); return; }
+            if (M.cones && M.placeCone) openCone(c); else closeCone(true);
+        }).catch(function (e) {
+            toast("error", e.message);
+            P.saving = false;
+            P.saveBtn.disabled = false;
+        });
+    }
+    function buildPlacePanel() {
+        var P = M.placeEdit, c = P.c, T = M.tour && !P.back ? M.tour : null, box = $("cm-cone-panel"), known = isPlaced(c);
+        box.textContent = "";
+        box.hidden = false;
+        box.appendChild(panelHead(c));
+        if (T) box.appendChild(tourBar());
+        var chs = liveChannels(c), chips = el("div", "cm-cfg-chips");
+        var nameBox = el("div", "cm-cfg-chname");
+        function label() {
+            var ch = chOf(c, P.no);
+            nameBox.textContent = [(chs.length > 1 ? "Canal " + P.no + " : " : "") + ((ch && ch.name) || c.name), c.ip, groupName(groupOf(c))].filter(Boolean).join(" - ");
+        }
+        if (chs.length > 1) {
+            chs.forEach(function (k) {
+                var b = el("button", "cm-cfg-chip" + (+k.no === +P.no ? " is-current" : ""), String(k.no));
+                b.type = "button"; b.title = "Voir la photo du canal " + k.no;
+                b.addEventListener("click", function () {
+                    P.no = k.no;
+                    Array.prototype.forEach.call(chips.children, function (x) { x.classList.toggle("is-current", x === b); });
+                    label(); showShot();
+                });
+                chips.appendChild(b);
+            });
+            box.appendChild(chips);
+        }
+        label();
+        box.appendChild(nameBox);
+        box.appendChild(shotBox(P, c));
+        var tip = el("div", "cm-place-tip");
+        tip.appendChild(icon("ads_click"));
+        tip.appendChild(el("span", "", known ? "Cliquez sur la nouvelle position, ou faites glisser le pin orange."
+            : "Cliquez sur la carte a l'emplacement de la camera. Recliquez ou glissez le pin orange pour ajuster, puis enregistrez."));
+        box.appendChild(tip);
+        if (chs.length > 1) box.appendChild(el("p", "cm-help", "Les " + chs.length + " canaux de cet appareil partagent la meme position."));
+        if (M.cones && !P.back) box.appendChild(optionBox("Dessiner l'angle de vue ensuite", M.placeCone, function (on) {
+            M.placeCone = on;
+            try { localStorage.setItem("cockpit-cameras-placecone", on ? "1" : "0"); } catch (e) {}
+        }));
+        var acts = el("div", "cm-cfg-actions");
+        if (T) acts.appendChild(cfgBtn("arrow_back", "", "", function () { tourStep(-1); }, "Precedent (fleche gauche)"));
+        if (T) acts.appendChild(cfgBtn("skip_next", "Passer", "", function () { tourStep(1); }, "Passer sans placer (fleche droite)"));
+        if (P.back) acts.appendChild(cfgBtn("", "Annuler", "", function () { openCone(c, P.back); }));
+        P.saveBtn = cfgBtn("check", T ? "Enregistrer et suivant" : "Enregistrer la position", "cm-btn-primary cm-cfg-save", savePlace, "Entree");
+        P.saveBtn.disabled = true;
+        acts.appendChild(P.saveBtn);
+        box.appendChild(acts);
+        var foot = el("div", "cm-cfg-foot");
+        foot.appendChild(autoShotBox());
+        foot.appendChild(el("span", "cm-cfg-keys", "Entree enregistrer - C capture" + (T ? " - fleches naviguer" : "") + " - Echap " + (M.list ? "liste" : "fermer")));
+        box.appendChild(foot);
+    }
+    // Morceaux communs aux volets "placer" et "angle de vue"
+    function panelHead(c) {
+        var head = el("div", "cm-cfg-head"), ttl = el("div", "cm-cfg-title");
+        if (M.tour) { var q = tourPos(); ttl.appendChild(el("span", "cm-cfg-step", "Camera " + (q.i + 1) + " / " + q.n + (M.placeEdit ? " - position" : " - angle de vue"))); }
+        ttl.appendChild(el("b", "", c.name));
+        head.appendChild(ttl);
+        head.appendChild(M.list ? cfgBtn("list", "Liste", "", panelBack, "Revenir a la liste (Echap)")
+            : cfgBtn("close", "", "cm-cfg-close", panelBack, "Fermer (Echap)"));
+        return head;
+    }
+    function tourBar() {
+        var q = tourPos(), bar = el("div", "cm-cfg-progress"), fill = el("i");
+        fill.style.width = Math.round(100 * q.i / q.n) + "%";
+        bar.appendChild(fill);
+        return bar;
+    }
+    function shotBox(E, c) {
+        var shot = el("div", "cm-cfg-shot");
+        E.shotImg = document.createElement("img");
+        E.shotImg.alt = "Capture du canal";
+        E.shotImg.addEventListener("error", function () { E.shotImg.removeAttribute("src"); E.shotImg.classList.remove("is-stale"); });
+        E.shotImg.addEventListener("click", function () { if (E.shotImg.src) openLightbox(E.shotImg.src); });
+        shot.appendChild(E.shotImg);
+        E.shotState = el("span", "cm-cfg-shot-state", "");
+        shot.appendChild(E.shotState);
+        if (canShoot(c)) shot.appendChild(cfgBtn("refresh", "", "cm-cfg-shot-btn", function () { showShot(true); }, "Nouvelle capture (C)"));
+        return shot;
+    }
+    function optionBox(text, on, fn) {
+        var l = el("label", "cm-cfg-auto"), cb = document.createElement("input");
+        cb.type = "checkbox"; cb.checked = !!on;
+        cb.addEventListener("change", function () { fn(cb.checked); });
+        l.appendChild(cb);
+        l.appendChild(document.createTextNode(text));
+        return l;
+    }
+    function autoShotBox() {
+        return optionBox("Capture auto", M.autoShot, function (on) {
+            M.autoShot = on;
+            try { localStorage.setItem("cockpit-cameras-autoshot", on ? "1" : "0"); } catch (e) {}
+            if (on) showShot();
+        });
     }
 
     function openCone(c, no) {
@@ -868,6 +1168,7 @@
             M.tour.items.forEach(function (it, j) { if (it.id === c._id && +it.no === +ch.no) k = j; });
             if (k >= 0) M.tour.i = k;
         }
+        M.placeEdit = null;
         M.coneEdit = { c: c, no: ch.no, ch: ch, v: defaultView(c, ch), dirty: false };
         $("cm-map-area").classList.add("is-cone-open");
         buildConePanel();
@@ -952,8 +1253,11 @@
             return;
         }
         M.coneEdit = null;
+        M.placeEdit = null;
         M.tour = null;
         if (M.editLayer) M.editLayer.clearLayers();
+        if (M.posStale) { M.posStale = false; loadMapData().then(render); }
+        if (M.list) { render(); return; }  // retour a la liste
         $("cm-cone-panel").hidden = true;
         $("cm-cone-panel").textContent = "";
         $("cm-map-area").classList.remove("is-cone-open");
@@ -1042,15 +1346,16 @@
         return pr;
     }
     function canShoot(c) { return capturable(c) && S.meta.key_ok; }
+    function shotEdit() { return M.coneEdit || M.placeEdit; }
     function showShot(force) {
-        var E = M.coneEdit;
+        var E = shotEdit();
         if (!E || E.c.planned) return;
         var c = E.c, no = E.no, token = E;
         var im = E.shotImg, st = E.shotState;
         if (force) delete M.shots[shotKey(c, no)];
         var hit = M.shots[shotKey(c, no)];
         if (hit && hit.url && Date.now() - hit.at < SHOT_FRESH_MS) {
-            im.src = hit.url; im.classList.remove("is-stale");
+            im.src = hit.url; im.classList.remove("is-stale"); st.classList.remove("is-busy");
             st.textContent = "Capture de " + new Date(hit.at).toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
             prefetchNext();
             return;
@@ -1058,6 +1363,7 @@
         // Derniere capture connue en attendant (grisee)
         im.src = API.list + "/" + c._id + "/snapshot" + (+no !== 1 ? "?channel=" + no + "&" : "?") + "t=" + Date.now();
         im.classList.add("is-stale");
+        st.classList.remove("is-busy");
         if (!canShoot(c) || !M.autoShot && !force) {
             im.classList.remove("is-stale");
             st.textContent = !canShoot(c) ? (c.piste ? "Camera de piste : pas de capture" : "Capture impossible (marque ou identifiants)") + ", derniere image connue"
@@ -1067,13 +1373,13 @@
         st.textContent = c.cellular ? "Camera 4G : reveil et capture..." : "Capture en cours...";
         st.classList.add("is-busy");
         grabShot(c, no).then(function (r) {
-            if (M.coneEdit !== token) return;
+            if (shotEdit() !== token || E.no !== no) return;
             im.src = r.url; im.classList.remove("is-stale");
             st.classList.remove("is-busy");
             st.textContent = "Capture de " + new Date(r.at).toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
             prefetchNext();
         }).catch(function (e) {
-            if (M.coneEdit !== token) return;
+            if (shotEdit() !== token || E.no !== no) return;
             st.classList.remove("is-busy");
             im.classList.remove("is-stale");
             var msg = e.message || "Camera injoignable";
@@ -1085,9 +1391,10 @@
     function prefetchNext() {
         var T = M.tour;
         if (!T || !M.autoShot) return;
-        var it = T.items[T.i + 1], c = it && camById(it.id);
-        if (!c || !canShoot(c) || M.shots[shotKey(c, it.no)]) return;
-        grabShot(c, it.no).catch(function () {});
+        var it = T.items[tourNext(T.i, 1)], c = it && camById(it.id);
+        if (!c || !canShoot(c)) return;
+        var no = it.place ? liveChannels(c)[0].no : it.no;
+        if (!M.shots[shotKey(c, no)]) grabShot(c, no).catch(function () {});
     }
 
     function setOptics(optics) {
@@ -1577,22 +1884,9 @@
         box.hidden = false;
         box.classList.toggle("is-tour", !!T);
 
-        // En-tete : progression du parcours, camera, fermeture
-        var head = el("div", "cm-cfg-head");
-        var ttl = el("div", "cm-cfg-title");
-        if (T) {
-            ttl.appendChild(el("span", "cm-cfg-step", (T.i + 1) + " / " + T.items.length + " " + T.label));
-        }
-        ttl.appendChild(el("b", "", c.name));
-        head.appendChild(ttl);
-        head.appendChild(cfgBtn("close", "", "cm-cfg-close", function () { closeCone(false); }, "Fermer (Echap)"));
-        box.appendChild(head);
-        if (T) {
-            var bar = el("div", "cm-cfg-progress"), fill = el("i");
-            fill.style.width = Math.round(100 * T.i / T.items.length) + "%";
-            bar.appendChild(fill);
-            box.appendChild(bar);
-        }
+        // En-tete : progression du parcours, camera, retour a la liste ou fermeture
+        box.appendChild(panelHead(c));
+        if (T) box.appendChild(tourBar());
 
         // Canaux de l'appareil : pastilles (fait / optique)
         var chs = liveChannels(c);
@@ -1636,19 +1930,7 @@
             box.appendChild(el("div", "cm-cfg-chname", (chs.length > 1 ? "Canal " + ch.no + " : " : "") + (ch.name || c.name)));
 
             // Photo du canal
-            var shot = el("div", "cm-cfg-shot");
-            E.shotImg = document.createElement("img");
-            E.shotImg.alt = "Capture du canal";
-            E.shotImg.addEventListener("error", function () { E.shotImg.removeAttribute("src"); E.shotImg.classList.remove("is-stale"); });
-            E.shotImg.addEventListener("click", function () { if (E.shotImg.src) openLightbox(E.shotImg.src); });
-            shot.appendChild(E.shotImg);
-            E.shotState = el("span", "cm-cfg-shot-state", "");
-            shot.appendChild(E.shotState);
-            if (canShoot(c)) {
-                var rb = cfgBtn("refresh", "", "cm-cfg-shot-btn", function () { showShot(true); }, "Nouvelle capture (C)");
-                shot.appendChild(rb);
-            }
-            box.appendChild(shot);
+            box.appendChild(shotBox(E, c));
         }
 
         // Optique : un clic = enregistre
@@ -1711,6 +1993,7 @@
         if (T) acts.appendChild(cfgBtn("skip_next", "Passer", "", function () { tourStep(1); }, "Passer sans enregistrer l'angle (fleche droite)"));
         if (c.planned) acts.appendChild(cfgBtn("delete", "", "cm-btn-danger", function () { deletePlanned(c); }, "Supprimer la camera en projet"));
         else if (ch.view) acts.appendChild(cfgBtn("delete", "", "cm-btn-danger", clearCone, "Effacer l'angle de vue"));
+        if (!c.planned) acts.appendChild(cfgBtn("edit_location_alt", "", "", function () { openPlace(c, ch.no); }, "Corriger la position de la camera sur la carte"));
         if (!c.planned) acts.appendChild(cfgBtn("move_location", "", "", function () { planMove(c); },
             "Planifier le deplacement de cette camera (camera en projet a sa position actuelle, a glisser a la nouvelle place)"));
         E.saveBtn = cfgBtn("check", T ? "Enregistrer et suivant" : "Enregistrer", "cm-btn-primary cm-cfg-save", saveCone, "Entree");
@@ -1718,28 +2001,20 @@
         box.appendChild(acts);
 
         var foot = el("div", "cm-cfg-foot");
-        var auto = el("label", "cm-cfg-auto"), cb = document.createElement("input");
-        cb.type = "checkbox"; cb.checked = !!M.autoShot;
-        cb.addEventListener("change", function () {
-            M.autoShot = cb.checked;
-            try { localStorage.setItem("cockpit-cameras-autoshot", cb.checked ? "1" : "0"); } catch (e) {}
-            if (cb.checked) showShot();
-        });
-        auto.appendChild(cb);
-        auto.appendChild(document.createTextNode("Capture auto"));
-        foot.appendChild(auto);
-        foot.appendChild(el("span", "cm-cfg-keys", "Entree enregistrer - F / M optique - C capture - fleches naviguer - Echap fermer"));
+        foot.appendChild(autoShotBox());
+        foot.appendChild(el("span", "cm-cfg-keys", "Entree enregistrer - F / M optique - C capture - fleches naviguer - Echap " + (M.list ? "liste" : "fermer")));
         box.appendChild(foot);
     }
     // Raccourcis du configurateur (volet ouvert, pas de fiche ni de dialogue)
     function coneKeys(e) {
-        if ($("cm-cone-panel").hidden || !M.coneEdit || !$("cm-drawer").hidden || document.querySelector("dialog[open]")) return false;
+        if ($("cm-cone-panel").hidden || !shotEdit() || !$("cm-drawer").hidden || document.querySelector("dialog[open]")) return false;
         if (!$("cm-lightbox").hidden) return false;
         var tag = (e.target && e.target.tagName) || "";
         if (e.ctrlKey || e.metaKey || e.altKey) return false;
-        if (e.key === "Enter" && tag !== "BUTTON" && tag !== "SELECT" && tag !== "TEXTAREA") { e.preventDefault(); saveCone(); return true; }
+        if (e.key === "Enter" && tag !== "BUTTON" && tag !== "SELECT" && tag !== "TEXTAREA") { e.preventDefault(); if (M.placeEdit) savePlace(); else saveCone(); return true; }
         if (tag === "INPUT" || tag === "SELECT" || tag === "TEXTAREA") return false;
         var k = e.key.toLowerCase();
+        if (M.placeEdit && (k === "f" || k === "m")) return false;
         if (k === "f") { setOptics("fixe"); return true; }
         if (k === "m") { setOptics("mobile"); return true; }
         if (k === "c") { showShot(true); return true; }
@@ -3038,7 +3313,7 @@
         });
         try { M.autoShot = localStorage.getItem("cockpit-cameras-autoshot") !== "0"; } catch (e) { M.autoShot = true; }
         try { M.lockFov = localStorage.getItem("cockpit-cameras-lockfov") !== "0"; } catch (e) { M.lockFov = true; }
-        $("cm-map-place").addEventListener("change", onPlaceSelect);
+        try { M.placeCone = localStorage.getItem("cockpit-cameras-placecone") !== "0"; } catch (e) { M.placeCone = true; }
         $("cm-profile-add").addEventListener("click", function () { renderProfiles(true); });
         Array.prototype.forEach.call(document.querySelectorAll("#cm-profiles-dialog [data-close]"), function (b) {
             b.addEventListener("click", function () { $("cm-profiles-dialog").close(); });
@@ -3050,7 +3325,7 @@
             if (document.querySelector(".cm-menu-pop:not([hidden])")) closeMenus();
             else if (M.addPlanned) setAddPlanned(false);
             else if (!$("cm-lightbox").hidden) closeLightbox();
-            else if (!$("cm-cone-panel").hidden) closeCone(false);
+            else if (!$("cm-cone-panel").hidden) panelBack();
             else if (!$("cm-drawer").hidden && !document.querySelector("dialog[open]")) closeDrawer();
         });
         document.addEventListener("visibilitychange", function () { if (!document.hidden) loadReach(); });
