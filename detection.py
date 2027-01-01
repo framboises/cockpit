@@ -1387,7 +1387,11 @@ def ask_vlm(eid):
     ep = db["hik_intrusions"].find_one({"_id": oid}) if oid else None
     if not ep:
         return jsonify({"error": "Intrusion introuvable"}), 404
-    return jsonify({"ok": True, "vlm": _pub_vlm(V.sur_demande(db, ep, detection_snapshot.IMAGE_ROOT, _who()))})
+    try:
+        vlm = V.sur_demande(db, ep, detection_snapshot.IMAGE_ROOT, _who())
+    except V.Occupe as e:
+        return jsonify({"error": str(e)}), 503
+    return jsonify({"ok": True, "vlm": _pub_vlm(vlm)})
 
 
 LABEL_CATEGORIES = ["personne", "vehicule"]
