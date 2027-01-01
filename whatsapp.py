@@ -282,6 +282,7 @@ class WhatsAppService:
         self.db = db
         self._config_cache = None
         self._config_ts = None
+        self._last_error = None   # motif du dernier refus WAHA (historique admin)
 
     # Compat : ces deux attributs etaient portes par l'instance. Ils lisent
     # desormais l'etat partage du module (get_stats les expose a l'admin).
@@ -433,10 +434,12 @@ class WhatsAppService:
                 breaker_on_success(self.db)
                 data = r.json()
                 return data.get("id") or data.get("key", {}).get("id")
+            self._last_error = "HTTP %s %s" % (r.status_code, r.text[:150])
             log.warning("WAHA sendText status=%d body=%s", r.status_code, r.text[:200])
             self._on_send_error()
             return None
         except Exception as e:
+            self._last_error = "%s: %s" % (type(e).__name__, e)
             log.warning("WAHA sendText erreur: %s", e)
             self._on_send_error()
             return None
@@ -485,10 +488,12 @@ class WhatsAppService:
                 breaker_on_success(self.db)
                 data = r.json() if r.content else {}
                 return data.get("id") or data.get("key", {}).get("id") or "sent"
+            self._last_error = "HTTP %s %s" % (r.status_code, r.text[:150])
             log.warning("WAHA sendImage status=%d body=%s", r.status_code, r.text[:200])
             self._on_send_error()
             return None
         except Exception as e:
+            self._last_error = "%s: %s" % (type(e).__name__, e)
             log.warning("WAHA sendImage erreur: %s", e)
             self._on_send_error()
             return None
@@ -787,7 +792,7 @@ class WhatsAppService:
                 message_text=text,
                 status="sent" if msg_id else "error",
                 waha_msg_id=msg_id,
-                error=None if msg_id else "Echec envoi WAHA",
+                error=None if msg_id else "Echec envoi WAHA : %s" % (self._last_error or "pas d'identifiant rendu"),
                 source="direct",
             )
         except Exception as e:
@@ -978,7 +983,7 @@ class WhatsAppService:
                 message_text=text,
                 status="sent" if msg_id else "error",
                 waha_msg_id=msg_id,
-                error=None if msg_id else "Echec envoi WAHA",
+                error=None if msg_id else "Echec envoi WAHA : %s" % (self._last_error or "pas d'identifiant rendu"),
             )
 
             if msg_id:

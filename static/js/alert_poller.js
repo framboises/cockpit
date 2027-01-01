@@ -78,6 +78,11 @@
     var _alertQueue = [];
     var _alertOverlay = null;
     var _currentItem = null;
+    // Vrai entre la fermeture d'une alerte et l'affichage de la suivante
+    // (450 ms). Une alerte arrivee dans cet intervalle s'affichait aussitot,
+    // puis la minuterie en ouvrait une seconde par-dessus : la premiere (un
+    // SOS, souvent) restait dessous avec des boutons morts.
+    var _transition = false;
 
     // --- Replis (alertes sans definition, anciennes alertes) ---
     var ICON_MAP = {
@@ -314,7 +319,7 @@
         }
 
         if (!_alertOverlay) {
-            _showNextAlert();
+            if (!_transition) _showNextAlert();
         } else {
             _updateCounter();
         }
@@ -465,11 +470,13 @@
             var ov = _alertOverlay;
             _alertOverlay = null;
             _currentItem = null;
+            _transition = true;
             setTimeout(function() {
                 if (ov.parentNode) ov.parentNode.removeChild(ov);
+                // Afficher la suivante apres un court delai, programme AVANT
+                // le callback : une erreur de celui-ci bloquerait la file
+                setTimeout(function() { _transition = false; _showNextAlert(); }, 150);
                 if (callback) callback();
-                // Afficher la suivante apres un court delai
-                setTimeout(function() { _showNextAlert(); }, 150);
             }, 300);
         }
     }
@@ -669,7 +676,7 @@
     }
 
     function _showNextAlert() {
-        if (_alertQueue.length === 0) return;
+        if (_alertOverlay || _alertQueue.length === 0) return;
 
         var item = _alertQueue.shift();
         _currentItem = item;
@@ -860,7 +867,7 @@
             };
         }
         // Alerte camera : detection via actionData.event_type (slug est user-defined)
-        if (ad && ad.event_type && ad.camera_path) {
+        if (ad && ad.event_type && ad.camera_path && !(slug === "anpr-watchlist" && ad.plate)) {
             fn = function() {
                 window.open("/cameras?focus=" + encodeURIComponent(ad.camera_path), "_blank");
             };
@@ -1115,7 +1122,10 @@
                         var alreadyHandled = !!_seenAlertIds[a._id] || _isDismissed(a._id) || !!a.taken_at;
                         _markSeen(a._id);
                         var age = a.triggeredAt ? (now - new Date(a.triggeredAt).getTime()) : Infinity;
-                        if (age <= GRACE_PERIOD_MS && !alreadyHandled) {
+                        // Alerte valable tout un episode (meteo) : un poste
+                        // ouvert en cours d'episode doit la voir aussi
+                        var persistent = !!(a.actionData && a.actionData.persistent);
+                        if ((age <= GRACE_PERIOD_MS || persistent) && !alreadyHandled) {
                             _enqueueFromApi(a);
                         } else {
                             var slug = a.definition_slug || "";

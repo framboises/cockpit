@@ -15,10 +15,12 @@ import sys
 import math
 import logging
 import re
+import uuid
 from datetime import datetime, timezone, timedelta
 from zoneinfo import ZoneInfo
 
 from pymongo import MongoClient
+from pymongo.errors import DuplicateKeyError
 from bson.objectid import ObjectId
 
 from whatsapp import WhatsAppService
@@ -89,6 +91,13 @@ def haversine(lat1, lon1, lat2, lon2):
          math.cos(math.radians(lat1)) * math.cos(math.radians(lat2)) *
          math.sin(dLon / 2) ** 2)
     return R * 2 * math.atan2(math.sqrt(a), math.sqrt(1 - a))
+
+def _utc(dt):
+    """pymongo relit les dates en UTC naif : les rendre conscientes avant tout
+    calcul avec context["now"] (sinon TypeError)."""
+    if isinstance(dt, datetime) and dt.tzinfo is None:
+        return dt.replace(tzinfo=timezone.utc)
+    return dt if isinstance(dt, datetime) else None
 
 def alert_weight(alert_type):
     t = (alert_type or "").upper()
@@ -370,6 +379,27 @@ def detect_schedule_transition(definition, context):
     return None
 
 
+# Releve Waze plus vieux : collecte arretee, on n'alerte pas sur un etat perime
+WAZE_MAX_AGE_MIN = 15
+TRAFFIC_COOLDOWN_MIN = 30
+
+
+def _centroid(points):
+    return (sum(p[0] for p in points) / len(points), sum(p[1] for p in points) / len(points))
+
+
+def _recent_cluster_centers(db, slug, now):
+    """Centres des alertes trafic levees depuis moins de TRAFFIC_COOLDOWN_MIN."""
+    since = now - timedelta(minutes=TRAFFIC_COOLDOWN_MIN)
+    out = []
+    for a in db["cockpit_active_alerts"].find({"definition_slug": slug, "triggeredAt": {"$gte": since}}):
+        pts = [(p["lat"], p["lon"]) for p in ((a.get("actionData") or {}).get("pins") or [])
+               if p.get("lat") is not None and p.get("lon") is not None]
+        if pts:
+            out.append(_centroid(pts))
+    return out
+
+
 def detect_traffic_cluster(definition, context):
     """Detecte les clusters d'incidents trafic Waze."""
     db = get_db()
@@ -380,6 +410,12 @@ def detect_traffic_cluster(definition, context):
     # Charger les alertes Waze depuis le cache MongoDB
     doc = db["waze_alerts"].find_one({"_id": "latest"})
     if not doc or not doc.get("data"):
+        return None
+
+    now = context["now"]
+    fetched = _utc(doc.get("fetched_at"))
+    if fetched and (now - fetched).total_seconds() > WAZE_MAX_AGE_MIN * 60:
+        log.warning("  traffic_cluster: releve Waze perime (%s), rien a evaluer", fetched.isoformat())
         return None
 
     alerts = doc["data"]
@@ -402,6 +438,12 @@ def detect_traffic_cluster(definition, context):
     if len(located) < 2:
         return None
 
+    # Un meme bouchon se decale de quelques dizaines de metres d'un releve a
+    # l'autre : le repit se juge a la DISTANCE, pas a l'egalite d'une cle
+    # geographique (A28 le 31/12/2026 : deux alertes a 6 min d'ecart). Une
+    # autre zone critique, elle, reste signalee pendant ce temps.
+    recents = _recent_cluster_centers(db, definition["slug"], now)
+
     # Clustering simple : pour chaque alerte, trouver ses voisins
     best_cluster = None
     best_score = 0
@@ -420,6 +462,9 @@ def detect_traffic_cluster(definition, context):
                 cluster.append(other)
                 score += alert_weight(other.get("type"))
         if score > best_score and len(cluster) >= 2:
+            lat, lon = _centroid([(a["location"]["y"], a["location"]["x"]) for a in cluster])
+            if any(haversine(lat, lon, r[0], r[1]) <= 2 * radius_m for r in recents):
+                continue
             best_score = score
             best_cluster = cluster
 
@@ -431,14 +476,7 @@ def detect_traffic_cluster(definition, context):
     fp_lon = sum(a["location"]["x"] for a in best_cluster) / len(best_cluster)
     geo_key = "%d,%d" % (round(fp_lat * 1000), round(fp_lon * 1000))
 
-    # Cooldown 30 min
-    now = context["now"]
     dedup = "cluster-%s" % geo_key
-    existing = db["cockpit_active_alerts"].find_one({"dedup_key": dedup})
-    if existing:
-        triggered = existing.get("triggeredAt")
-        if triggered and (now - triggered).total_seconds() < 1800:
-            return None
 
     # Compter par type
     counts = {}
@@ -490,7 +528,7 @@ def detect_traffic_cluster(definition, context):
         "actionData": {"pins": cluster_pins},
         "dedup_key": dedup,
         "triggeredAt": now,
-        "expiresAt": now + timedelta(minutes=30),
+        "expiresAt": now + timedelta(minutes=TRAFFIC_COOLDOWN_MIN),
     }
 
 
@@ -500,92 +538,114 @@ def detect_traffic_cluster(definition, context):
 # script de reception Hik, avec latence < 1s.
 
 
+_PARIS = ZoneInfo("Europe/Paris")
+_METEO_KEYS = {
+    "vent_rafale": ["Vent rafale (km/h)"],
+    "pluviometrie": ["Pluviometrie (mm)", "Pluviom\u00e9trie (mm)"],
+}
+METEO_HORIZON_H = 3        # une alerte de seuil part au plus tot 3 h avant
+RAIN_THRESHOLD_MM = 0.5    # en dessous, bruine sans effet : pas d'alerte
+
+
+def _hourly_forecast(db, now_local, field):
+    """[(heure de Paris, valeur)] triee, d'hier a demain. Hier et demain
+    servent au passage de minuit : un episode commence a 23 h n'est pas un
+    nouvel episode a 00 h, et une pluie de 00 h s'annonce a 23 h 30."""
+    out = []
+    for delta in (-1, 0, 1):
+        day = now_local.date() + timedelta(days=delta)
+        doc = db["meteo_previsions"].find_one({"Date": day.strftime("%Y-%m-%d")}) or {}
+        for h in doc.get("Heures") or []:
+            try:
+                hour = int(str(h.get("Heure", "")).split(":")[0])
+                t = datetime(day.year, day.month, day.day, hour, tzinfo=_PARIS)
+            except ValueError:
+                continue
+            val = 0.0
+            for k in _METEO_KEYS[field]:
+                try:
+                    val = float(h[k])
+                    break
+                except (KeyError, TypeError, ValueError):
+                    continue
+            out.append((t, val))
+    return sorted(out, key=lambda x: x[0])
+
+
 def detect_meteo_threshold(definition, context):
-    """Detecte les depassements de seuils meteo (vent, pluie)."""
+    """Detecte les depassements de seuils meteo (vent, pluie).
+
+    L'alerte part `horizon_h` heures avant le depassement (3 par defaut) et
+    reste active jusqu'a la fin de l'episode. Avant, elle portait sur toute la
+    journee : une tempete prevue a midi sonnait a 00:00:02, expirait a 3 h et
+    ne resonnait plus (01/01/2027, 100 km/h).
+    """
     db = get_db()
     now = context["now"]
-
     params = definition.get("params") or {}
     field = params.get("field", "")  # "vent_rafale" ou "pluviometrie"
-    warn_threshold = params.get("warn", 0)
-    alert_threshold = params.get("alert", 0)
+    if field not in _METEO_KEYS:
+        return None
+    warn = params.get("warn", 0)
+    alert = params.get("alert", 0)
     unit = params.get("unit", "")
+    horizon = params.get("horizon_h", METEO_HORIZON_H)
 
-    try:
-        from zoneinfo import ZoneInfo
-        paris = ZoneInfo("Europe/Paris")
-        now_local = now.astimezone(paris)
-    except Exception:
-        now_local = now
-
-    today_str = now_local.strftime("%Y-%m-%d")
-    current_hour = now_local.strftime("%H:00")
-
-    previsions = db["meteo_previsions"].find_one({"Date": today_str})
-    if not previsions or "Heures" not in previsions:
+    now_local = now.astimezone(_PARIS)
+    start = now_local.replace(minute=0, second=0, microsecond=0)
+    serie = _hourly_forecast(db, now_local, field)
+    window = [(t, v) for t, v in serie if start <= t <= now_local + timedelta(hours=horizon)]
+    if not window:
+        return None
+    max_val = max(v for _, v in window)
+    if max_val <= 0 or max_val < warn:
         return None
 
-    heures = previsions["Heures"]
-    # Heures restantes de la journee
-    upcoming = [h for h in heures if h.get("Heure", "") >= current_hour]
-    if not upcoming:
-        return None
+    severity = "alerte" if max_val >= alert else "vigilance"
+    seuil = alert if severity == "alerte" else warn
+    first, first_val = next((t, v) for t, v in window if v >= seuil)
 
-    # Mapping champ -> cles MongoDB possibles
-    FIELD_KEYS = {
-        "vent_rafale": ["Vent rafale (km/h)"],
-        "pluviometrie": ["Pluviometrie (mm)", "Pluviom\u00e9trie (mm)"],
-    }
-    keys = FIELD_KEYS.get(field, [])
-    if not keys:
-        return None
+    # Episode = heures consecutives au-dessus du seuil de vigilance
+    heures = [t for t, _ in serie]
+    i = j = heures.index(first)
+    while i > 0 and serie[i - 1][1] >= warn and heures[i] - heures[i - 1] == timedelta(hours=1):
+        i -= 1
+    while j + 1 < len(serie) and serie[j + 1][1] >= warn and heures[j + 1] - heures[j] == timedelta(hours=1):
+        j += 1
+    jour = heures[i].strftime("%Y-%m-%d")
+    fin = max(heures[j].astimezone(timezone.utc) + timedelta(hours=1), now + timedelta(hours=1))
 
-    # Trouver la valeur max dans les heures a venir
-    max_val = 0
-    max_hour = ""
-    for h in upcoming:
-        val = 0
-        for k in keys:
-            v = h.get(k)
-            if v is not None:
-                try:
-                    val = float(v)
-                except (ValueError, TypeError):
-                    continue
-                break
-        if val > max_val:
-            max_val = val
-            max_hour = h.get("Heure", "")
-
-    if max_val < warn_threshold:
-        return None
-
-    severity = "alerte" if max_val >= alert_threshold else "vigilance"
     slug = definition["slug"]
-    dedup = "%s-%s-%s" % (slug, today_str, severity)
+    dedup = "%s-%s-%s" % (slug, jour, severity)
 
     # Une fois par jour et par niveau, aggravation comprise : une vigilance
     # levee le matin n'empeche plus l'alerte de l'apres-midi. La memoire est
-    # dans l'etat du moteur, pas dans l'alerte active : celle-ci disparait au
-    # bout de 3 h (TTL), et la meme vigilance re-sonnait alors dans la journee.
+    # dans l'etat du moteur, pas dans l'alerte active.
     rank = 2 if severity == "alerte" else 1
     state_col = db["cockpit_alert_engine_state"]
-    state_key = "meteo-%s-%s" % (slug, today_str)
+    state_key = "meteo-%s-%s" % (slug, jour)
     state = state_col.find_one({"_id": state_key}) or {}
     if state.get("rank", 0) >= rank:
         return None
     state_col.update_one({"_id": state_key},
                          {"$set": {"rank": rank, "at": now}}, upsert=True)
+    if rank == 2:
+        # L'alerte remplace la vigilance encore active du meme episode
+        db["cockpit_active_alerts"].update_one(
+            {"dedup_key": "%s-%s-vigilance" % (slug, jour)}, {"$set": {"expiresAt": now}})
 
+    heure = first.strftime("%H:%M")
     if field == "vent_rafale":
         title = "ALERTE VENT" if severity == "alerte" else "VIGILANCE VENT"
-        message = "Rafales de %d %s prevues a %s" % (int(max_val), unit, max_hour)
-    elif field == "pluviometrie":
-        title = "ALERTE PLUIE" if severity == "alerte" else "VIGILANCE PLUIE"
-        message = "Precipitations de %.1f %s prevues a %s" % (max_val, unit, max_hour)
+        fmt = lambda v: "%d %s" % (int(v), unit)
+        message = "Rafales de %s prevues a %s" % (fmt(first_val), heure)
     else:
-        title = "ALERTE METEO"
-        message = "%s : %.1f %s a %s" % (field, max_val, unit, max_hour)
+        title = "ALERTE PLUIE" if severity == "alerte" else "VIGILANCE PLUIE"
+        fmt = lambda v: "%.1f %s" % (v, unit)
+        message = "Precipitations de %s prevues a %s" % (fmt(first_val), heure)
+    peak_t, peak = max(serie[i:j + 1], key=lambda x: x[1])
+    if peak > first_val and peak_t > first:
+        message += ", maximum %s a %s" % (fmt(peak), peak_t.strftime("%H:%M"))
 
     return {
         "definition_slug": slug,
@@ -593,10 +653,13 @@ def detect_meteo_threshold(definition, context):
         "year": context.get("year", ""),
         "title": title,
         "message": message,
-        "timeStr": max_hour,
+        "timeStr": heure,
+        # persistent : un poste ouvert pendant l'episode l'affiche aussi
+        # (alert_poller.js), pas seulement dans les 5 min qui suivent la levee
+        "actionData": {"persistent": True},
         "dedup_key": dedup,
         "triggeredAt": now,
-        "expiresAt": now + timedelta(hours=3),
+        "expiresAt": fin,
     }
 
 
@@ -606,90 +669,32 @@ def detect_meteo_rain_onset(definition, context):
     db = get_db()
     now = context["now"]
     params = definition.get("params") or {}
-    lead_minutes = params.get("lead_minutes", 30)
-    rain_min = params.get("rain_threshold", 0.1)  # mm, seuil pour considerer "pluvieux"
+    lead = timedelta(minutes=params.get("lead_minutes", 30))
+    rain_min = params.get("rain_threshold", RAIN_THRESHOLD_MM)
 
-    try:
-        from zoneinfo import ZoneInfo
-        now_local = now.astimezone(ZoneInfo("Europe/Paris"))
-    except Exception:
-        now_local = now
-
-    today_str = now_local.strftime("%Y-%m-%d")
-    now_minutes = now_local.hour * 60 + now_local.minute
-
-    previsions = db["meteo_previsions"].find_one({"Date": today_str})
-    if not previsions or "Heures" not in previsions:
-        return None
-
-    heures = previsions["Heures"]
-    RAIN_KEYS = ["Pluviometrie (mm)", "Pluviom\u00e9trie (mm)"]
-
-    def get_rain(h):
-        for k in RAIN_KEYS:
-            v = h.get(k)
-            if v is not None:
-                try:
-                    return float(v)
-                except (ValueError, TypeError):
-                    pass
-        return 0.0
-
-    # Trier les heures et trouver la premiere transition sec -> pluvieux
-    sorted_h = sorted(heures, key=lambda h: h.get("Heure", ""))
-    rain_start_hour = None
-    rain_val = 0.0
-
-    for i, h in enumerate(sorted_h):
-        heure_str = h.get("Heure", "")
-        try:
-            h_minutes = int(heure_str.split(":")[0]) * 60
-        except (ValueError, IndexError):
-            continue
-
-        # Ignorer les heures deja passees (avec marge pour le lead time)
-        if h_minutes < now_minutes - lead_minutes:
-            continue
-
-        val = get_rain(h)
-        if val >= rain_min:
-            # Verifier que l'heure precedente est seche
-            prev_val = get_rain(sorted_h[i - 1]) if i > 0 else 0.0
-            if prev_val < rain_min:
-                rain_start_hour = heure_str
-                rain_val = val
-                break
-
-    if not rain_start_hour:
-        return None
-
-    # Calculer si on est dans la fenetre d'alerte (lead_minutes avant le debut)
-    try:
-        rain_minutes = int(rain_start_hour.split(":")[0]) * 60
-    except (ValueError, IndexError):
-        return None
-
-    diff = rain_minutes - now_minutes
-    if diff < 0 or diff > lead_minutes:
+    now_local = now.astimezone(_PARIS).replace(second=0, microsecond=0)
+    serie = _hourly_forecast(db, now_local, "pluviometrie")
+    valeurs = dict(serie)
+    debut = next((t for t, v in serie if now_local <= t <= now_local + lead and v >= rain_min
+                  and valeurs.get(t - timedelta(hours=1), 0.0) < rain_min), None)
+    if debut is None:
         return None
 
     slug = definition["slug"]
-    dedup = "%s-%s-%s" % (slug, today_str, rain_start_hour.replace(":", ""))
-
-    existing = db["cockpit_active_alerts"].find_one({"dedup_key": dedup})
-    if existing:
+    dedup = "%s-%s" % (slug, debut.strftime("%Y-%m-%d-%H%M"))
+    if db["cockpit_active_alerts"].find_one({"dedup_key": dedup}):
         return None
 
-    time_str = now_local.strftime("%H:%M")
-    message = "Pluie prevue a %s (%.1f mm) - actuellement sec" % (rain_start_hour, rain_val)
-
+    message = "Pluie prevue a %s (%.1f mm)" % (debut.strftime("%H:%M"), valeurs[debut])
+    if valeurs.get(debut - timedelta(hours=1)) == 0:
+        message += " - actuellement sec"
     return {
         "definition_slug": slug,
         "event": context.get("event", ""),
         "year": context.get("year", ""),
         "title": "PLUIE IMMINENTE",
         "message": message,
-        "timeStr": time_str,
+        "timeStr": now_local.strftime("%H:%M"),
         "dedup_key": dedup,
         "triggeredAt": now,
         "expiresAt": now + timedelta(hours=1),
@@ -973,6 +978,10 @@ def detect_pcorg_urgency(definition, context):
         "$or": [
             {"ts": {"$gte": cutoff}},
             {"synced_at": {"$gte": cutoff}},
+            # Fiche antidatee : `ts` est l'heure d'intervention, pas de saisie
+            {"created_at": {"$gte": cutoff}},
+            # Urgence relevee ou categorie changee (pcorg_history.marquer_urgence)
+            {"urgence_maj_at": {"$gte": cutoff}},
         ],
     }
 
@@ -1445,6 +1454,21 @@ def load_n1_door_series(db, event, year_n1, start, end, sens="entrees"):
     return out, ("historique_controle" if out else None)
 
 
+def _last_door_alert(db, slug, key, since):
+    """Derniere alerte de la porte depuis `since`, active ou historisee. Les
+    alertes actives disparaissent au bout de 30 min (TTL) : sans l'historique,
+    un renotify_min de 2 h retombait a 30 min."""
+    a = db["cockpit_active_alerts"].find_one(
+        {"definition_slug": slug, "actionData.door_key": key, "triggeredAt": {"$gte": since}},
+        sort=[("triggeredAt", -1)])
+    if a:
+        return a
+    h = db["cockpit_alert_history"].find_one(
+        {"type": slug, "actionData.door_key": key, "createdAt": {"$gte": since}},
+        sort=[("createdAt", -1)])
+    return dict(h, triggeredAt=h.get("createdAt")) if h else None
+
+
 def detect_door_saturation_forecast(definition, context):
     """Alerte AVANT qu'une porte ne sature : debit prevu >= threshold_pct de
     sa capacite dans les horizon_min minutes.
@@ -1666,10 +1690,7 @@ def detect_door_saturation_forecast(definition, context):
                 renotify = int(p.get("renotify_min") or dedup_min)
             except (TypeError, ValueError):
                 renotify = dedup_min
-            prev = db["cockpit_active_alerts"].find_one(
-                {"definition_slug": slug, "actionData.door_key": key,
-                 "triggeredAt": {"$gte": now - timedelta(minutes=max(renotify, dedup_min))}},
-                sort=[("triggeredAt", -1)])
+            prev = _last_door_alert(db, slug, key, now - timedelta(minutes=max(renotify, dedup_min)))
             if prev:
                 prev_need = ((prev.get("actionData") or {}).get("agents_needed") or 0)
                 recent = prev.get("triggeredAt")
@@ -1681,8 +1702,7 @@ def detect_door_saturation_forecast(definition, context):
                     continue
         else:
             since = now - timedelta(minutes=dedup_min)
-            if db["cockpit_active_alerts"].find_one({"definition_slug": slug, "actionData.door_key": key,
-                                                      "triggeredAt": {"$gte": since}}):
+            if _last_door_alert(db, slug, key, since):
                 continue
         at_label = now_label + timedelta(minutes=h)
         at_str = at_label.strftime("%H:%M")
@@ -1834,6 +1854,72 @@ def sync_alert_history(db):
 
 
 # ---------------------------------------------------------------------------
+# WhatsApp des SOS tablette
+# ---------------------------------------------------------------------------
+
+SOS_SLUGS = ("field_sos", "field-sos")
+SOS_WA_MAX_AGE_MIN = 10
+
+
+def sos_whatsapp_batch(db, defs, now):
+    """[(alerte, definition)] des SOS a notifier par WhatsApp.
+
+    /field/sos ecrit l'alerte sans rien envoyer : la case WhatsApp de la
+    definition restait sans effet. Le moteur s'en charge au cycle suivant,
+    une seule fois par SOS (reservation atomique), sans retarder la tablette.
+    """
+    by_slug = {d.get("slug"): d for d in defs
+               if d.get("slug") in SOS_SLUGS and (d.get("whatsapp") or {}).get("enabled")}
+    if not by_slug:
+        return []
+    out = []
+    since = now - timedelta(minutes=SOS_WA_MAX_AGE_MIN)
+    for a in list(db["cockpit_active_alerts"].find(
+            {"definition_slug": {"$in": list(by_slug)}, "triggeredAt": {"$gte": since},
+             "wa_engine_at": {"$exists": False}})):
+        r = db["cockpit_active_alerts"].update_one(
+            {"_id": a["_id"], "wa_engine_at": {"$exists": False}}, {"$set": {"wa_engine_at": now}})
+        if not r.modified_count:
+            continue
+        ad = a.get("actionData") or {}
+        msg = "%s : %s" % (a.get("title") or "SOS", a.get("message") or "")
+        if ad.get("lat") is not None and ad.get("lng") is not None:
+            msg += "\nPosition : %.5f, %.5f" % (ad["lat"], ad["lng"])
+        out.append((dict(a, message=msg), by_slug[a["definition_slug"]]))
+    return out
+
+
+# ---------------------------------------------------------------------------
+# Verrou : un seul cycle a la fois
+# ---------------------------------------------------------------------------
+# Les deux taches planifiees partent souvent a la meme milliseconde : deux
+# cycles simultanes lisaient le meme etat et envoyaient deux fois le meme
+# WhatsApp (31/12/2026 20:51:50).
+
+LOCK_ID = "engine-lock"
+LOCK_STALE_S = 120   # cycle tue en route : le verrou se reprend
+
+
+def acquire_cycle_lock(db):
+    """Jeton du verrou, ou None si un autre cycle est en cours."""
+    now = datetime.now(timezone.utc)
+    token = uuid.uuid4().hex
+    try:
+        db["cockpit_alert_engine_state"].update_one(
+            {"_id": LOCK_ID, "$or": [{"running": False},
+                                     {"at": {"$lt": now - timedelta(seconds=LOCK_STALE_S)}}]},
+            {"$set": {"running": True, "at": now, "token": token}}, upsert=True)
+    except DuplicateKeyError:
+        return None
+    return token
+
+
+def release_cycle_lock(db, token):
+    db["cockpit_alert_engine_state"].update_one(
+        {"_id": LOCK_ID, "token": token}, {"$set": {"running": False}})
+
+
+# ---------------------------------------------------------------------------
 # Cycle principal
 # ---------------------------------------------------------------------------
 
@@ -1873,6 +1959,11 @@ def run_cycle(sim_time=None):
             log.error("Erreur handler '%s' (slug=%s): %s",
                       d.get("detection_type"), d.get("slug"), e, exc_info=True)
 
+    try:
+        wa_batch.extend(sos_whatsapp_batch(db, defs, context["now"]))
+    except Exception as e:
+        log.error("WhatsApp SOS : %s", e, exc_info=True)
+
     # Notification WhatsApp en batch (agregation anti-ban)
     if wa_batch:
         try:
@@ -1895,12 +1986,36 @@ def run_cycle(sim_time=None):
         log.info("  -> %d alerte(s) creee(s)", alerts_created)
 
 
+LOG_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "logs")
+LOG_KEEP_DAYS = 14
+
+
+def setup_file_log():
+    """logs/alert_engine-AAAAMMJJ.log, 14 jours. La tache planifiee ne garde
+    pas la sortie standard : erreurs de detecteur et refus WAHA etaient perdus."""
+    try:
+        os.makedirs(LOG_DIR, exist_ok=True)
+        now = datetime.now()
+        h = logging.FileHandler(os.path.join(LOG_DIR, "alert_engine-%s.log" % now.strftime("%Y%m%d")),
+                                encoding="utf-8")
+        h.setFormatter(logging.Formatter("%(asctime)s %(process)d %(name)s %(levelname)s %(message)s"))
+        logging.getLogger().addHandler(h)
+        limit = (now - timedelta(days=LOG_KEEP_DAYS)).strftime("%Y%m%d")
+        for name in os.listdir(LOG_DIR):
+            m = re.match(r"alert_engine-(\d{8})\.log$", name)
+            if m and m.group(1) < limit:
+                os.remove(os.path.join(LOG_DIR, name))
+    except OSError as e:
+        log.warning("Journal fichier indisponible : %s", e)
+
+
 def main():
     import argparse
     parser = argparse.ArgumentParser(description="Moteur de detection d'alertes TITAN Cockpit")
     parser.add_argument("--sim-time", type=str, default=None,
                         help="Simuler une heure (ex: '2026-06-14 13:35'). Utilise le fuseau Europe/Paris.")
     args = parser.parse_args()
+    setup_file_log()
 
     sim_time = None
     if args.sim_time:
@@ -1915,12 +2030,22 @@ def main():
             sys.exit(0)
 
     log.info("=== Demarrage alert_engine ===")
+    token = None
     try:
-        run_cycle(sim_time=sim_time)
+        token = acquire_cycle_lock(get_db())
+        if token is None:
+            log.info("Un autre cycle est en cours : rien a faire")
+        else:
+            run_cycle(sim_time=sim_time)
     except Exception as e:
         log.error("Erreur fatale: %s", e, exc_info=True)
         sys.exit(0)
     finally:
+        if token:
+            try:
+                release_cycle_lock(get_db(), token)
+            except Exception as e:
+                log.warning("Verrou non rendu (%s), repris dans %d s", e, LOCK_STALE_S)
         if _client is not None:
             _client.close()
         sys.exit(0)
