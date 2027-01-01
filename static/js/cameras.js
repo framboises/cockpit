@@ -1027,7 +1027,7 @@
         dot.appendChild(icon("videocam"));
         var mk = L.marker([P.at.lat, P.at.lng], { icon: L.divIcon({ html: dot, className: "", iconSize: [34, 34], iconAnchor: [17, 17] }),
             draggable: true, autoPan: true, zIndexOffset: 2000 }).addTo(M.editLayer);
-        mk.bindTooltip(P.c.name, { permanent: true, direction: "top", offset: [0, -18] });
+        mk.bindTooltip(el("span", "", P.c.name), { permanent: true, direction: "top", offset: [0, -18] });
         mk.on("dragend", function () { setPlace(mk.getLatLng()); });
     }
     function savePlace() {
