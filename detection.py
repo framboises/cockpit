@@ -500,7 +500,7 @@ def _masquees(db, args, zones):
         n["hors_planning"] = col.count_documents(_liste_query(dict(a, planning="off"), zones))
     if not a.get("ai"):
         n["ecartees"] = col.count_documents(_episode_query(dict(a, ai="ecartees"), zones)[0])
-    if a.get("status") in ("open", "new"):
+    if a.get("status") == "open":
         n["cloturees"] = col.count_documents(_liste_query(dict(a, status="closed"), zones))
     return n
 

@@ -44,9 +44,10 @@
     var PERIOD_LABEL = { "24h": "les dernieres 24 h", "7d": "les 7 derniers jours" };
     var NIGHT_END_H = 8, STRIP_DAYS = 14;
 
+    // status "open" = defaut : cloturees masquees (annoncees dans "Masquees")
     // mode : day | night | 24h | 7d ; date "" = jour (ou nuit) en cours, suivi en direct
     var S = {
-        mode: "day", date: "", type: "", zone: "", camera: "", status: "", ai: "", planning: "", groupBy: "", grp: "",
+        mode: "day", date: "", type: "", zone: "", camera: "", status: "open", ai: "", planning: "", groupBy: "", grp: "",
         config: { channels: [], zones: [], groups: [] }, overview: null, items: [], next: null, seq: 0,
         openId: null, edit: false, placing: null, drawing: null, editZone: null, pollN: 0, ovSeq: 0, daysSeq: 0,
         days: [], stripEnd: "", cfgTab: "groups", cfgQ: "", cfgNoPos: false, cfgOpen: null, dragging: false,
@@ -553,9 +554,9 @@
         var t = ov.totals;
         box.appendChild(kpi("emergency", "#dc2626", t.active, "en cours", t.active > 0));
         var kn = kpi("mark_email_unread", "#b45309", t["new"], t.doutes ? "a traiter (dont " + t.doutes + " a verifier)" : "a traiter", t["new"] > 0);
-        kn.classList.add("is-link"); kn.title = S.status === "open" ? "Toutes les intrusions" : "Seulement celles a traiter";
+        kn.classList.add("is-link"); kn.title = S.status === "new" ? "Toutes les intrusions non cloturees" : "Seulement celles a traiter";
         kn.addEventListener("click", function () {
-            S.status = S.status === "open" ? "" : "open"; $("dt-status").value = S.status; updateFilterCount(); refreshAll();
+            S.status = S.status === "new" ? "open" : "new"; $("dt-status").value = S.status; updateFilterCount(); refreshAll();
         });
         box.appendChild(kn);
         box.appendChild(kpi("directions_walk", "#f97316", t.human, "pietons"));
@@ -611,13 +612,14 @@
         var box = $("dt-chips"), n = 0;
         box.textContent = "";
         [["grp", "dt-group"], ["zone", "dt-zone"], ["camera", "dt-camera"], ["ai", "dt-ai"], ["planning", "dt-planning"], ["status", "dt-status"]].forEach(function (x) {
-            if (!S[x[0]]) return;
+            var def = x[0] === "status" ? "open" : "";
+            if (S[x[0]] === def) return;
             n++;
             var sel = $(x[1]), o = sel.options[sel.selectedIndex];
             var b = el("button", "dt-chip"); b.type = "button"; b.title = "Retirer ce filtre";
-            b.appendChild(el("span", "", o && o.value ? o.textContent : sel.getAttribute("aria-label")));
+            b.appendChild(el("span", "", o && (o.value || def) ? o.textContent : sel.getAttribute("aria-label")));
             b.appendChild(icon("close"));
-            b.addEventListener("click", function () { S[x[0]] = ""; sel.value = ""; updateFilterCount(); refreshAll(); renderLegend(); });
+            b.addEventListener("click", function () { S[x[0]] = def; sel.value = def; updateFilterCount(); refreshAll(); renderLegend(); });
             box.appendChild(b);
         });
         $("dt-filters-n").textContent = n ? String(n) : "";
@@ -728,7 +730,7 @@
             }
             var see = el("button", "dt-link-btn", "Voir ses intrusions"); see.type = "button";
             see.addEventListener("click", function () {
-                S.grp = g._id; $("dt-group").value = g._id; S.status = ""; $("dt-status").value = "";
+                S.grp = g._id; $("dt-group").value = g._id; S.status = "open"; $("dt-status").value = "open";
                 updateFilterCount(); refreshAll(); setView("list");
             });
             links.appendChild(see);
@@ -1363,7 +1365,7 @@
         if (!S.items.length) {
             var em = el("div", "dt-empty");
             em.appendChild(icon("verified_user"));
-            em.appendChild(el("div", "", S.status === "open" ? "Aucune intrusion a traiter." : "Aucune intrusion : " + periodText().toLowerCase() + "."));
+            em.appendChild(el("div", "", S.status === "new" ? "Aucune intrusion a traiter." : "Aucune intrusion : " + periodText().toLowerCase() + "."));
             if (!S.config.channels.length) em.appendChild(el("div", "dt-help", "Aucune camera n'a l'usage Detection d'intrusion : activez-le sur un canal dans la page Cameras."));
             l.appendChild(em);
             return;
@@ -1662,6 +1664,8 @@
         body.appendChild(el("div", "dt-skel"));
         getJSON(API.episodes + "/" + id).then(function (ep) {
             if (S.openId !== id) return;
+            // Intrusion deja cloturee ouverte par un lien : la liste doit la montrer
+            if (syncDay && ep.status === "closed" && S.status) { S.status = ""; $("dt-status").value = ""; updateFilterCount(); refreshAll(); }
             if (syncDay && !isToday(ep.started_at)) {
                 setMode("day"); S.date = dayKey(ep.started_at);
                 if (ep.armed === false) { S.planning = "all"; $("dt-planning").value = "all"; updateFilterCount(); }

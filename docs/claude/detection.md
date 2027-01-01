@@ -42,7 +42,8 @@ ayant la page "Detection". Les canaux visibles sont ceux qui ont l'usage
   filtres de la liste (`n`) et hors planning masquees (`hors`).
 - JAMAIS de filtre silencieux : `overview.masquees {hors_planning, ecartees, cloturees}` = exactement
   les lignes qu'ajoute le clic "Masquees : ..." (sur 24 h, 1 861 detections sur 1 864 etaient
-  cachees sans rien dire). Statut par defaut = toutes (avant : "a traiter").
+  cachees sans rien dire). Statut par defaut = `open` (cloturees
+  masquees, a la demande de Ludo) ; "a traiter" = `new`.
 - Compteurs d'`overview` sans filtre IA : une `ecartee` ne compte plus que dans `totals.ecartees`
   (ni pietons / vehicules, ni `flow`, ni `by_channel` / `by_zone`), comme la liste.
 - FICHE : prend la place de la liste (dans `#dt-feed`), jamais la carte ; ordre photo, lieu,
