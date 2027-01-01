@@ -23,6 +23,7 @@
   var elEtat = document.getElementById("ma-etat");
   var elBadge = document.getElementById("ma-badge");
   var elToday = document.getElementById("ma-today");
+  var elGm = document.getElementById("ma-groundmaster");
   var elOuv = document.getElementById("ma-ouv");
   var elFerm = document.getElementById("ma-ferm");
   var elSemaine = document.querySelector("#ma-semaine tbody");
@@ -88,6 +89,11 @@
     });
   }
   function hh(v) { return v ? v.replace(":", "h") : "--"; }
+  function plageJour(h) {
+    if (h.ferme) return "ferme";
+    if (h.is24h) return "24h/24";
+    return hh(h.ouverture) + " - " + hh(h.fermeture) + (h.lendemain ? " (lendemain)" : "");
+  }
   function ago(iso) {
     if (!iso) return "";
     var s = Math.round((Date.now() - new Date(iso).getTime()) / 1000);
@@ -588,11 +594,17 @@
     else if (age === null || age > perimeMin) { elBadge.textContent = "Collecte en retard"; elBadge.classList.add("warn"); }
     else { elBadge.textContent = "Collecte OK"; elBadge.classList.add("ok"); }
 
+    var gm = d.groundmaster || [];
+    elGm.hidden = !gm.length;
+    elGm.textContent = gm.length ? "Horaires geres dans Groundmaster (Services ACO > Musee des 24 Heures) pour " +
+      gm.map(function (a) { return a.annee + (a.confirme ? "" : " (a confirmer)"); }).join(", ") +
+      ". Ceux ci-dessous ne servent que de secours." : "";
+
     var t = d.aujourdhui;
     if (t && t.horaires) {
       var h = t.horaires;
-      elToday.textContent = "Aujourd'hui : " + (h.ferme ? "ferme" : hh(h.ouverture) + " - " + hh(h.fermeture)) +
-        (h.source !== "defaut" ? " (" + (h.source === "exception" ? "exception" : "jour de semaine") + ")" : "");
+      elToday.textContent = "Aujourd'hui : " + plageJour(h) +
+        (h.source !== "defaut" ? " (" + ({ groundmaster: "Groundmaster", exception: "exception" }[h.source] || "jour de semaine") + ")" : "");
     } else {
       elToday.textContent = "";
     }
@@ -728,8 +740,8 @@
     var ap = d.apercu_jour;
     if (ap && !ap.erreur) {
       var h = ap.horaires || {};
-      elTestRes.appendChild(el("div", null, "Avec ces horaires, aujourd'hui : " +
-        (h.ferme ? "ferme" : hh(h.ouverture) + " - " + hh(h.fermeture)) + " - " + ap.statut +
+      elTestRes.appendChild(el("div", null, (h.source === "groundmaster" ? "Horaires Groundmaster, aujourd'hui : " : "Avec ces horaires, aujourd'hui : ") +
+        plageJour(h) + " - " + ap.statut +
         " - visiteurs " + (ap.visiteurs === null ? "--" : ap.visiteurs) + (ap.source ? " (" + ap.source + ")" : "")));
     }
   }

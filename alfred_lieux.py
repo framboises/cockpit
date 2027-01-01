@@ -885,7 +885,7 @@ MOTS_MUSEE = {"musee", "le", "la", "du", "des", "de", "24", "h", "heures", "auto
 
 def demande_musee(nom):
     """Le musee lui-meme (pas << porte musee >>) : ses horaires ne sont pas dans
-    le parametrage mais dans /live-controle onglet Musee (cockpit_settings)."""
+    le parametrage mais dans son calendrier Groundmaster (musee.avec_calendrier)."""
     mots = set(norm(nom).split())
     return "musee" in mots and mots <= MOTS_MUSEE
 
@@ -903,23 +903,32 @@ def horaires_musee(db, jour, now):
         lib = " (%s)" % h["libelle"] if h.get("libelle") else ""
         if h["ferme"]:
             return "fermé" + lib, h
-        return "ouvert de %s à %s%s" % (h["ouverture"], h["fermeture"], lib), h
+        if h.get("is24h"):
+            return "ouvert 24h/24" + lib, h
+        return "ouvert de %s à %s%s%s" % (h["ouverture"], h["fermeture"],
+                                          " le lendemain" if h.get("lendemain") else "", lib), h
 
     j0 = (jour or now).replace(hour=0, minute=0, second=0, microsecond=0)
     t, h = txt(j0)
     l = ["Musée des 24 Heures, le %s : %s." % (jour_fr(j0), t)]
-    if j0.date() == now.date() and not h["ferme"]:
-        hm = now.strftime("%H:%M")
-        etat = ("FERMÉ, ouvre à %s" % h["ouverture"] if hm < h["ouverture"] else
-                "OUVERT jusqu'à %s" % h["fermeture"] if hm < h["fermeture"] else
-                "FERMÉ depuis %s" % h["fermeture"])
-        l.append("En ce moment (%s) : %s." % (hm, etat))
-    suite = [(j0 + timedelta(days=i), txt(j0 + timedelta(days=i))[0]) for i in range(1, 8)]
+    code, heure = musee.etat_ouverture(cfg, now)
+    if j0.date() == now.date() and code != "ferme_jour":
+        etat = {"avant_ouverture": "FERMÉ, ouvre à %s", "ouvert": "OUVERT jusqu'à %s",
+                "ferme": "FERMÉ depuis %s"}[code] % heure if heure else "OUVERT 24h/24"
+        l.append("En ce moment (%s) : %s." % (now.strftime("%H:%M"), etat))
+    semaine = [(j0 + timedelta(days=i), *txt(j0 + timedelta(days=i))) for i in range(8)]
+    suite = [(d, s) for d, s, _ in semaine[1:]]
     if len({s for _, s in suite}) == 1:
         l.append("Les 7 jours suivants : %s tous les jours." % suite[0][1])
     else:
         l.append("Les 7 jours suivants : " + " ; ".join(
             "%s %s %s" % (JOURS[d.weekday()], d.strftime("%d/%m"), s) for d, s in suite) + ".")
+    # Horaire habituel que personne n'a valide pour cette date : le dire
+    flous = [d.strftime("%d/%m") for d, _, x in semaine
+             if x["source"] == "defaut" or x.get("confirme") is False]
+    if flous:
+        l.append("Horaire habituel, non confirmé dans Groundmaster : %s." % (
+            "toutes ces dates" if len(flous) == len(semaine) else ", ".join(flous)))
     return "\n".join(l), {"jour": j0.strftime("%Y-%m-%d"), "horaires": h}
 
 

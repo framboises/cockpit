@@ -217,8 +217,10 @@
     var hj = d.horaires_jour || {};
     var horaires = hj.ferme
       ? "Ferme aujourd'hui" + (hj.libelle ? " (" + hj.libelle + ")" : "")
+      : hj.is24h ? "Ouvert 24h/24" + (hj.libelle ? " (" + hj.libelle + ")" : "")
       : "Ouvert " + (d.ouverture || "").replace(":", "h") + " - " + (d.fermeture || "").replace(":", "h") +
-        (hj.source === "exception" && hj.libelle ? " (" + hj.libelle + ")" : "");
+        (hj.lendemain ? " (lendemain)" : "") +
+        ((hj.source === "exception" || hj.source === "groundmaster") && hj.libelle ? " (" + hj.libelle + ")" : "");
     body.appendChild(el("div", "musee-foot",
       horaires + " - compteurs Handshake " + (d.area_nom || "")));
   }

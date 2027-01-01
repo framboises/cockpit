@@ -249,7 +249,8 @@ def api_get_config():
     try:
         db = _db()
         doc = db["cockpit_settings"].find_one({"_id": M.SETTINGS_ID})
-        cfg = M.normalize_config(doc)
+        # Meme lecture que l'accueil (M.get_config) : un seul horaire par jour
+        cfg = M.avec_calendrier(db, M.normalize_config(doc))
         now_p = M.now_utc().astimezone(M.TZ_PARIS)
         today = now_p.strftime("%Y-%m-%d")
         return jsonify(_jsonable({
@@ -261,6 +262,7 @@ def api_get_config():
             "aujourdhui": ({"date": today, "horaires": M.horaires_du_jour(cfg, today),
                             "statut": M.statut_ouverture(cfg, now_p)[1]}
                            if cfg and cfg["configure"] else None),
+            "groundmaster": (cfg or {}).get("calendrier_annees") or [],
             "etat": M.etat_collecte(db),
             "site": _site_info(db, cfg, today),
             "defauts": {"releve_perime_min": M.DEFAUT_RELEVE_PERIME_MIN,
@@ -305,7 +307,7 @@ def api_test():
     doc, errs = M.validate_config(payload, known=None)
     if errs:
         return jsonify({"ok": False, "error": "config_invalide", "erreurs": errs}), 400
-    cfg = M.normalize_config(doc)
+    cfg = M.avec_calendrier(db, M.normalize_config(doc))
     try:
         import musee_borne as B
         return jsonify(_jsonable(B.tester(cfg, db)))

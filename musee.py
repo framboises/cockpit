@@ -6,7 +6,9 @@ planifiee toutes les 5 min) qui interroge la borne Handshake via musee_borne.py
 (fonctions reseau de live_controle.py), sur sa PROPRE connexion TCP.
 
 AUCUNE valeur operationnelle n'est codee ici : ni identifiants Handshake, ni
-noms de lieux, ni horaires. Tout vient de cockpit_settings {_id: "musee"},
+noms de lieux, ni horaires. Les HORAIRES viennent de Groundmaster
+(groundmaster_musee_horaires, avec_calendrier) ; ceux du reglage ci-dessous ne
+servent que de secours. Le reste vient de cockpit_settings {_id: "musee"},
 edite dans la page /live-controle, onglet Musee (musee_api.py). Sans document
 (ou sans Area choisie), le musee est "a configurer" : le collecteur sort
 proprement et le bloc de l'accueil l'affiche.
@@ -57,14 +59,19 @@ musee_site_jours (entrees, sorties, presents_now, presents_max, par_heure).
 from __future__ import annotations
 
 import datetime as _dt
+import logging
 import re
 from zoneinfo import ZoneInfo
+
+logger = logging.getLogger(__name__)
 
 TZ_PARIS = ZoneInfo("Europe/Paris")
 UTC = _dt.timezone.utc
 
 SETTINGS_ID = "musee"
 SCHEMA = 2
+COL_GROUNDMASTER = "groundmaster_musee_horaires"      # lecture seule
+BASE_MINUIT_MAX = "00:15"     # premier releve du jour valant base de minuit
 COL_RELEVES = "musee_releves"
 COL_PASSAGES = "musee_passages"
 COL_JOURS = "musee_jours"
@@ -284,7 +291,57 @@ def get_config(db):
         doc = db["cockpit_settings"].find_one({"_id": SETTINGS_ID})
     except Exception:
         doc = None
-    return normalize_config(doc)
+    return avec_calendrier(db, normalize_config(doc))
+
+
+def _jour_groundmaster(v, confirme):
+    """Jour du calendrier Groundmaster -> format de horaires_du_jour, None si
+    illisible (le reglage de Cockpit prend alors le relais)."""
+    if not isinstance(v, dict):
+        return None
+    h = {"ferme": False, "ouverture": None, "fermeture": None, "source": "groundmaster",
+         "libelle": str(v.get("event") or v.get("libelle") or ""), "is24h": False,
+         "lendemain": False,
+         # un jour saisi un par un est sur, meme si l'annee reste a confirmer
+         "confirme": confirme or v.get("source") == "jour"}
+    if v.get("ferme"):
+        h["ferme"] = True
+    elif v.get("is24h"):
+        h.update(is24h=True, ouverture="00:00", fermeture="24:00")
+    elif hhmm_ok(v.get("open")) and hhmm_ok(v.get("close")):
+        h.update(ouverture=v["open"], fermeture=v["close"], lendemain=v["close"] <= v["open"])
+    else:
+        return None
+    return h
+
+
+def avec_calendrier(db, cfg, now=None):
+    """Ajoute a la config les horaires saisis dans Groundmaster (annees N-1, N,
+    N+1) : `calendrier` {date: horaires} et `calendrier_annees`. Groundmaster
+    resout les regles ; ici on lit seulement. Une annee sans document est reprise
+    de la precedente (`calendrier_suivant`), non confirmee."""
+    if cfg is None:
+        return None
+    annee = (as_utc(now) if now else now_utc()).astimezone(TZ_PARIS).year
+    cfg["calendrier"], cfg["calendrier_annees"] = {}, []
+    try:
+        ids = [str(a) for a in range(annee - 2, annee + 2)]
+        docs = {d["_id"]: d for d in db[COL_GROUNDMASTER].find({"_id": {"$in": ids}})}
+        for a in ids[1:]:
+            doc = docs.get(a) or {}
+            jours, confirme = doc.get("calendrier"), bool(doc.get("confirme"))
+            if not doc:
+                jours = (docs.get(str(int(a) - 1)) or {}).get("calendrier_suivant")
+            if not isinstance(jours, dict) or not jours:
+                continue
+            for date_str, v in jours.items():
+                h = _jour_groundmaster(v, confirme)
+                if h:
+                    cfg["calendrier"][date_str] = h
+            cfg["calendrier_annees"].append({"annee": a, "confirme": confirme})
+    except Exception as exc:
+        logger.warning("horaires du musee Groundmaster illisibles, reglage de Cockpit utilise : %s", exc)
+    return cfg
 
 
 def ensure_config(db):
@@ -572,10 +629,16 @@ def shift_date(date_str, days=0, years=0):
 
 
 def horaires_du_jour(cfg, date_str):
-    """Horaires effectifs d'une date : exception > jour de semaine > defaut.
+    """Horaires effectifs d'une date : calendrier Groundmaster, sinon reglage de
+    Cockpit (exception > jour de semaine > defaut).
 
-    {ferme, ouverture, fermeture, source: exception|semaine|defaut, libelle}.
-    ouverture/fermeture valent None un jour ferme."""
+    {ferme, ouverture, fermeture, source: groundmaster|exception|semaine|defaut,
+    libelle}, plus is24h, lendemain (ferme apres minuit) et confirme si la source
+    est Groundmaster. ouverture/fermeture valent None un jour ferme, 00:00 et
+    24:00 un jour 24h/24."""
+    gm = (cfg.get("calendrier") or {}).get(date_str)
+    if gm:
+        return dict(gm)
     hor = cfg.get("horaires") or {}
     for e in hor.get("exceptions") or []:
         if e.get("date") == date_str:
@@ -596,24 +659,56 @@ def horaires_du_jour(cfg, date_str):
             "source": "defaut", "libelle": ""}
 
 
+def fin_du_jour(h):
+    """Fermeture bornee au jour civil : 24:00 si elle tombe le lendemain."""
+    return "24:00" if h.get("lendemain") else h["fermeture"]
+
+
+def _nuit_de_la_veille(cfg, date_str):
+    """Fermeture (HH:MM) de la veille si elle deborde sur cette date, sinon None."""
+    v = horaires_du_jour(cfg, shift_date(date_str, days=-1))
+    return v["fermeture"] if v.get("lendemain") and v["fermeture"] != "00:00" else None
+
+
 def heure_base(cfg, date_str):
     """Heure avant laquelle un releve sert de base du jour : l'ouverture du
-    jour, ou celle par defaut un jour ferme (des passages restent possibles)."""
+    jour, ou celle par defaut un jour ferme (des passages restent possibles).
+    00:00 un jour 24h/24 ou apres une nuit : les entrees d'avant l'ouverture
+    sont alors de vraies visites."""
     h = horaires_du_jour(cfg, date_str)
+    if h.get("is24h") or _nuit_de_la_veille(cfg, date_str):
+        return "00:00"
     return h["ouverture"] or (cfg.get("horaires") or {}).get("ouverture") or "00:00"
+
+
+def etat_ouverture(cfg, now_p):
+    """(code, heure) a l'instant donne : 'ouvert' (heure de fermeture, None si
+    24h/24), 'avant_ouverture' (ouverture), 'ferme' (fermeture), 'ferme_jour'
+    (None). Apres minuit, la nuit commencee la veille compte encore."""
+    date_str, hm = now_p.strftime("%Y-%m-%d"), now_p.strftime("%H:%M")
+    h = horaires_du_jour(cfg, date_str)
+    if not h["ferme"] and h["ouverture"] <= hm < fin_du_jour(h):
+        return "ouvert", None if h.get("is24h") else h["fermeture"]
+    nuit = _nuit_de_la_veille(cfg, date_str)
+    if nuit and hm < nuit:
+        return "ouvert", nuit
+    if h["ferme"]:
+        return "ferme_jour", None
+    if hm < h["ouverture"]:
+        return "avant_ouverture", h["ouverture"]
+    return "ferme", h["fermeture"]
 
 
 def statut_ouverture(cfg, now_p):
     """('ouvert'|'avant_ouverture'|'ferme'|'ferme_jour', libelle)."""
-    h = horaires_du_jour(cfg, now_p.strftime("%Y-%m-%d"))
-    if h["ferme"]:
-        return "ferme_jour", "Ferme aujourd'hui" + (" (" + h["libelle"] + ")" if h["libelle"] else "")
-    hm = now_p.strftime("%H:%M")
-    if hm < h["ouverture"]:
-        return "avant_ouverture", "Ouvre a " + h["ouverture"].replace(":", "h")
-    if hm < h["fermeture"]:
-        return "ouvert", "Ouvert jusqu'a " + h["fermeture"].replace(":", "h")
-    return "ferme", "Ferme depuis " + h["fermeture"].replace(":", "h")
+    code, heure = etat_ouverture(cfg, now_p)
+    if code == "ferme_jour":
+        lib = horaires_du_jour(cfg, now_p.strftime("%Y-%m-%d"))["libelle"]
+        return code, "Ferme aujourd'hui" + (" (" + lib + ")" if lib else "")
+    if heure is None:
+        return code, "Ouvert 24h/24"
+    return code, {"ouvert": "Ouvert jusqu'a ", "avant_ouverture": "Ouvre a ",
+                  "ferme": "Ferme depuis "}[code] + heure.replace(":", "h")
 
 
 # ---------------------------------------------------------------------------
@@ -892,7 +987,8 @@ def compute_day(db, date_str, cfg, until=None):
     for r in releves:
         r["ts"] = as_utc(r["ts"])
     area = cfg["area_id"]
-    open_dt = paris_at(date_str, heure_base(cfg, date_str))
+    base_hm = heure_base(cfg, date_str)
+    open_dt = paris_at(date_str, base_hm)
 
     # --- Compteur de l'Area : delta depuis la base du jour -----------------
     serie = _series(releves, area)
@@ -903,6 +999,9 @@ def compute_day(db, date_str, cfg, until=None):
     avant_ouverture = base_idx is not None
     if base_idx is None and serie:
         base_idx = 0
+        # Compte depuis minuit : le premier releve du jour (collecte toutes les
+        # 5 min) sert de base ; plus tardif, le total reste annonce partiel.
+        avant_ouverture = base_hm == "00:00" and paris(serie[0][0]).strftime("%H:%M") <= BASE_MINUIT_MAX
     cpt_total, cpt_deltas, resets, sauts = (0, [], 0, [])
     baseline = None
     if base_idx is not None:
@@ -1387,7 +1486,7 @@ def build_state(db, now=None, cfg=None):
     # compare des journees completes). Chaque date passee garde SES horaires.
     until = now_p.strftime("%H:%M")
     if hj["fermeture"]:
-        until = min(until, hj["fermeture"])
+        until = min(until, fin_du_jour(hj))
     comp = {
         "semaine_derniere": _comparaison(db, cfg, shift_date(today, days=-7), until),
         "n_1": _comparaison(db, cfg, shift_date(today, years=-1), until),
@@ -1396,7 +1495,8 @@ def build_state(db, now=None, cfg=None):
     heures = set(day["par_heure"].keys())
     if not hj["ferme"]:
         h0 = int(hj["ouverture"][:2])
-        h1 = int(hj["fermeture"][:2]) + (0 if hj["fermeture"].endswith(":00") else 1)
+        fin = fin_du_jour(hj)
+        h1 = int(fin[:2]) + (0 if fin.endswith(":00") else 1)
         heures |= set("%02d" % h for h in range(h0, h1))
     par_heure = [{"heure": h, "n": day["par_heure"].get(h, 0)} for h in sorted(heures)]
 
