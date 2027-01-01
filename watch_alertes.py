@@ -14,7 +14,7 @@ Fonctions pures : `db` en argument, aucun import Flask.
 
 import logging
 import re
-from datetime import datetime, timezone
+from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from watch_listes import _coord, _epoch, _gps_fiche, _propre
@@ -76,30 +76,46 @@ def _intensite(mm):
     return "faible" if mm < 4 else "moderee" if mm < 8 else "forte"
 
 
-def _fin_pluie(db, jour, debut):
-    """Premiere heure seche apres `debut` ("19:00"), ou None si la pluie ne
-    s'arrete pas avant la fin du jour prevu. Relue a chaque calcul : la
-    prevision a pu changer depuis l'alerte."""
-    doc = db["meteo_previsions"].find_one({"Date": jour}) or {}
-    for h in sorted(doc.get("Heures") or [], key=lambda x: x.get("Heure") or ""):
-        mm = next((h[c] for c in ("Pluviom\u00e9trie (mm)", "Pluviometrie (mm)")
-                   if h.get(c) is not None), None)
-        if (h.get("Heure") or "") > debut and _nombre(mm) is not None and mm < 0.1:
-            return h["Heure"]
+def _fin_pluie(db, debut):
+    """Premiere heure seche apres `debut` (datetime de Paris), ou None si la
+    prevision ne la montre pas. Relue a chaque calcul : elle a pu changer
+    depuis l'alerte. Le lendemain compte : une averse de 23 h finit apres
+    minuit."""
+    for delta in (0, 1):
+        jour = debut.date() + timedelta(days=delta)
+        doc = db["meteo_previsions"].find_one({"Date": jour.strftime("%Y-%m-%d")}) or {}
+        for h in sorted(doc.get("Heures") or [], key=lambda x: x.get("Heure") or ""):
+            mm = next((h[c] for c in ("Pluviom\u00e9trie (mm)", "Pluviometrie (mm)")
+                       if h.get(c) is not None), None)
+            heure = h.get("Heure") or ""
+            if (delta or heure > debut.strftime("%H:%M")) and _nombre(mm) is not None and mm < 0.1:
+                return heure
     return None
 
 
 def _pluie(db, doc):
     message = doc.get("message") or ""
-    m = re.search(r"prevue a (\d\d:\d\d) \((\d+(?:\.\d+)?) mm\)", message)
+    m = re.search(r"prevue a (\d\d):(\d\d) \((\d+(?:\.\d+)?) mm\)", message)
     if not m:
         return [message]
-    debut, mm = m.group(1), float(m.group(2))
+    heure, mm, fin = "%s:%s" % m.group(1, 2), float(m.group(3)), None
     instant = _epoch(doc.get("triggeredAt"))
-    jour = datetime.fromtimestamp(instant, PARIS).strftime("%Y-%m-%d") if instant else None
-    fin = _fin_pluie(db, jour, debut) if jour else None
-    return ["Debut %s" % debut, "%.1f mm/h, %s" % (mm, _intensite(mm)),
+    if instant:
+        leve = datetime.fromtimestamp(instant, PARIS)
+        debut = leve.replace(hour=int(m.group(1)), minute=int(m.group(2)), second=0, microsecond=0)
+        # Annoncee a 23 h 30 pour 00 h : c'est le lendemain.
+        if debut < leve - timedelta(hours=1):
+            debut += timedelta(days=1)
+        fin = _fin_pluie(db, debut)
+    return ["Debut %s" % heure, "%.1f mm/h, %s" % (mm, _intensite(mm)),
             "Fin vers %s" % fin if fin else ""]
+
+
+def _seuil_meteo(doc):
+    """"Rafales de 72 km/h prevues a 12:00, maximum 90 km/h a 14:00"."""
+    quoi, _sep, reste = (doc.get("message") or "").partition(" prevues a ")
+    heure, _sep, maximum = reste.partition(", maximum ")
+    return [quoi, "prevues a " + heure if heure else "", "Maximum " + maximum if maximum else ""]
 
 
 def _trafic(doc, action):
@@ -178,8 +194,7 @@ def habiller(db, doc, definition=None, prenables=()):
         titre = doc.get("title") or titre
         if (definition.get("params") or {}).get("field") == "pluviometrie" or "PLUIE" in titre:
             genre = "plu"
-        lignes = (doc.get("message") or "").partition(" prevues a ")
-        lignes = [lignes[0], "prevues a " + lignes[2] if lignes[2] else ""]
+        lignes = _seuil_meteo(doc)
     elif detection == "traffic_cluster":
         lignes = _trafic(doc, action)
     elif detection == "door_saturation_forecast":

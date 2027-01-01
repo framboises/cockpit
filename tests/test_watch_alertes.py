@@ -97,3 +97,30 @@ def test_essais_tous_annonces_comme_essais():
     for nom, (genre, titre, lignes) in A.EXEMPLES.items():
         assert len(titre) <= A.TITRE_MAX and len(lignes) <= A.LIGNES_MAX
         assert "ssai" in lignes[0] or "Test" in lignes[0], nom
+
+
+def _heures(*paires):
+    return [{"Heure": "%02d:00" % h, "Pluviom\u00e9trie (mm)": mm} for h, mm in paires]
+
+
+def test_pluie_de_minuit_annoncee_la_veille():
+    db = FakeDb(meteo_previsions=[
+        {"Date": "2026-12-26", "Heures": _heures((0, 0.0), (1, 0.0), (23, 0.0))},
+        {"Date": "2026-12-27", "Heures": _heures((0, 1.0), (1, 2.0), (2, 0.5), (3, 0.0))}])
+    d = doc("pluie", message="Pluie prevue a 00:00 (1.0 mm) - actuellement sec")
+    d["triggeredAt"] = datetime(2026, 12, 26, 22, 30)       # 23:30 a Paris
+    assert habille("meteo_rain_onset", d, db=db)["d"][2] == "Fin vers 03:00"
+
+
+def test_pluie_qui_passe_minuit():
+    db = FakeDb(meteo_previsions=[
+        {"Date": "2026-12-26", "Heures": _heures((19, 1.0), (23, 1.0))},
+        {"Date": "2026-12-27", "Heures": _heures((0, 1.0), (1, 0.0))}])
+    d = doc("pluie", message="Pluie prevue a 19:00 (1.0 mm)")
+    assert habille("meteo_rain_onset", d, db=db)["d"][2] == "Fin vers 01:00"
+
+
+def test_vent_avec_maximum():
+    v = habille("meteo_threshold", doc("v", title="ALERTE VENT",
+                message="Rafales de 72 km/h prevues a 12:00, maximum 90 km/h a 14:00"))
+    assert v["d"] == ["Rafales de 72 km/h", "prevues a 12:00", "Maximum 90 km/h a 14:00"]
