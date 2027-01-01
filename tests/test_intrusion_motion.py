@@ -44,6 +44,19 @@ def test_comparaison():
     assert c(_scene(GAREE, bruit=2), dets=personne) == "bouge"  # quelqu'un a cote : jamais immobile
 
 
+def test_hors_cadre():
+    r = {"x": .134, "y": .294, "w": .012, "h": .022}   # 904 du 01/01/2027 : materiaux au sol, fourgon gare a cote
+    fourgon = {"category": "vehicule", "conf": .56, "box": {"x": .0917, "y": .2814, "w": .0352, "h": .0391}}
+    pai = {"detections": [fourgon], "guess": [{"label": "vehicule", "p": .949}]}
+    assert D.hors_cadre(pai, r) and D._ai_answer(pai, r)["hors"] is True
+    # Cadre orange sur la roue, entierement dans le vehicule : bien le vehicule
+    roue = {"x": .12, "y": .31, "w": .005, "h": .008}
+    assert not D.hors_cadre(pai, roue) and "hors" not in D._ai_answer(pai, roue)
+    # L'avis voit autre chose, ou aucun cadre : rien a signaler
+    assert "hors" not in D._ai_answer(dict(pai, guess=[{"label": "oiseau", "p": .9}]), r)
+    assert not D.hors_cadre({"detections": []}, r) and not D.hors_cadre(None, r) and not D.hors_cadre(pai, None)
+
+
 def test_animal_devant_une_voiture_garee():
     # La voiture ne bouge pas, mais le cadre signale par la camera a change
     a, b = _scene(GAREE), _scene(GAREE, bruit=2)
@@ -98,7 +111,7 @@ def test_observation_ne_touche_qu_au_champ_motion(db, tmp_path, monkeypatch):
     assert _scan(db, tmp_path, monkeypatch, _scene(GAREE, bruit=2)) == [i]
     e = db.hik_intrusions.find_one({"_id": i})
     m = e.pop("motion")
-    assert m["state"] == "immobile" and m["mode"] == "observe" and 2 <= m["delay_s"] < 10
+    assert m["hors_cadre"] is False and m["state"] == "immobile" and m["mode"] == "observe" and 2 <= m["delay_s"] < 10
     assert e == avant and D.portee(e) == "alerte"
     import app as A
     monkeypatch.setattr(D, "_db", db)

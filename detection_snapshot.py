@@ -14,7 +14,8 @@ dans Mongo (`snap`) : deux instances ne capturent pas deux fois. Jamais de
 camera de piste (cameras.make_hik_camera refuse).
 
 Le meme thread reprend une 2e photo des alertes vehicule pour savoir si le
-vehicule bouge (intrusion_motion.py).
+vehicule bouge (intrusion_motion.py), puis demande un 2e avis a Qwen4
+(intrusion_vlm.py). Les deux en observation.
 """
 import io
 import logging
@@ -174,6 +175,11 @@ def start_worker(db_getter):
                 intrusion_motion.scan(db, lambda ep, rect: second_photo(db, ep, rect), IMAGE_ROOT)
             except Exception as e:
                 logger.warning("Controle du mouvement : %s", e)
+            try:
+                import intrusion_vlm
+                intrusion_vlm.scan(db, IMAGE_ROOT)
+            except Exception as e:
+                logger.warning("Avis Qwen : %s", e)
             time.sleep(POLL_S)
 
     threading.Thread(target=_loop, name="intrusion-snapshots", daemon=True).start()

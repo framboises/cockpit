@@ -1041,7 +1041,13 @@
     function aiAnswer(holder) {
         return (holder && holder.answer) || null;
     }
-    var ANSWER_SRC = { detecteur: "cadre IA qui coincide avec le cadre orange", avis: "avis sur le cadre orange, aucun cadre IA ne coincide" };
+    var ANSWER_SRC = { detecteur: "cadre IA qui coincide avec le cadre orange", avis: "avis sur la zone AUTOUR du cadre orange, aucun cadre IA ne coincide" };
+    // "vehicule 97 %", ou "vehicule a cote du cadre" : l'avis porte alors sur un
+    // voisin, son pourcentage ne dit rien du cadre orange (answer.hors)
+    function ansText(t) {
+        if (!t) return "rien";
+        return (AI_NAME[t.label] || t.label).toLowerCase() + (t.hors ? " a cote du cadre" : " " + Math.round(t.p * 100) + " %");
+    }
     function aiDetail(ai, ans) {
         if (!ai && !ans) return "";
         return "Reponse sur la cible du cadre orange" + (ans ? " (" + (ANSWER_SRC[ans.src] || ans.src) + ")" : "") +
@@ -1051,10 +1057,11 @@
     function aiBadge(ai) {
         if (!ai || !ai.status) return null;
         var t = aiAnswer(ai);
-        var lab = t ? (AI_NAME[t.label] || t.label).toLowerCase() + " " + Math.round(t.p * 100) + " %" : "rien";
+        var lab = ansText(t);
         var d = aiDoubt(ai);
         if (d) return badge("dt-b-ai-doubt", "help", "A verifier : " + (AI_NAME[d.label] || d.label).toLowerCase() + " " + Math.round(d.p * 100) + " % ?");
         if (ai.status === "filtered") return badge("dt-b-ai-filtered", "filter_alt", "Filtree IA : " + lab);
+        if (ai.status === "confirmed" && t && t.hors) return badge("dt-b-ai-doubt", "help", "IA : " + lab);
         if (ai.status === "confirmed") return badge("dt-b-ai-confirmed", "verified", "IA : " + lab);
         return badge("dt-b-ai-unverified", "help", "Non verifiee");
     }
@@ -1077,7 +1084,8 @@
             txt = "Filtree : l'IA voit surtout " + seen + ", pas de personne ni de vehicule. Aucune alerte envoyee.";
         } else if (ai.status === "confirmed") {
             v.appendChild(icon("verified"));
-            txt = "Confirmee : l'IA voit " + seen +
+            txt = (top && top.hors ? "Confirmee a cause d'" + (AI_LABEL[top.label] || top.label) + " a cote : rien de reconnu DANS le cadre orange"
+                : "Confirmee : l'IA voit " + seen) +
                 (ep.armed === false ? ". Hors planning : pas d'alerte." : ". Alerte envoyee.");
         } else {
             v.appendChild(icon("help"));
@@ -1109,6 +1117,20 @@
         }
         box.appendChild(vote);
         return box;
+    }
+
+    // 2e avis : Qwen4 sur la VM d'Alfred (intrusion_vlm.py), en observation
+    var VLM_NAME = { objet: "un objet", rien: "rien de particulier" };
+    function vlmPanel(ep) {
+        var v = ep.vlm, st = ep.ai && ep.ai.status, non = v.state === "ok" && (st === "confirmed") !== !!v.reel;
+        var sec = el("div", "dt-motion" + (non ? " is-immobile" : ""));
+        sec.appendChild(el("h4", "dt-sec", "2e avis, Qwen (en observation)"));
+        if (v.state !== "ok") { sec.appendChild(el("div", "", "Pas d'avis : " + (v.reason || "raison inconnue") + ".")); return sec; }
+        sec.appendChild(el("div", "", "Dans le cadre orange : " + (VLM_NAME[v.cible] || AI_LABEL[v.cible] || v.cible) +
+            (v.sur != null ? " (" + v.sur + " %)" : "") + (v.description ? ". " + v.description.replace(/\.$/, "") : "") + "."));
+        sec.appendChild(el("div", "dt-help", non ? "Pas d'accord avec l'IA locale, qui " + (st === "confirmed" ? "a confirme l'alerte." : "l'a filtree.") + " Cet avis ne change rien pour l'instant."
+            : "D'accord avec l'IA locale."));
+        return sec;
     }
 
     // 2e photo d'une alerte vehicule (intrusion_motion.py), en observation :
@@ -1230,7 +1252,7 @@
         });
         var row = el("div", "dt-ai-guess dt-truths");
         ranked.forEach(function (lab) {
-            var on = current === lab, isAns = ans && ans.label === lab;
+            var on = current === lab, isAns = ans && !ans.hors && ans.label === lab;
             var b = el("button", "chip dt-truth" + (on ? " is-on" : "") + (isAns ? " is-ai" : "")); b.type = "button";
             b.setAttribute("aria-pressed", on ? "true" : "false");
             b.textContent = (TRUTH_NAME[lab] || AI_NAME[lab] || lab) + (isAns ? " (IA " + Math.round(ans.p * 100) + " %)" : "");
@@ -1445,7 +1467,7 @@
         // Etiquette courte (camera seule) : la reponse de l'IA est sous la
         // photo et en infobulle, sinon les etiquettes se chevauchent
         if (p.ai) {
-            var lab = top ? (AI_NAME[top.label] || top.label).toLowerCase() + " " + Math.round(top.p * 100) + " %" : "rien";
+            var lab = ansText(top);
             tip += ". Reponse de l'IA : " + lab + ". " + aiDetail(p.ai, top);
         }
         tag.title = tip + ". Le cadre en pointilles = ce que detecte l'IA.";
@@ -1572,10 +1594,10 @@
                 var decided = pa.decision === "confirmed" || (!pa.decision && (pa.real_conf || 0) >= 0.3);
                 var top = aiAnswer(p);
                 // Personne / vehicule DANS le cadre orange (pas ailleurs sur la photo)
-                var onTarget = !!top && (top.label === "personne" || top.label === "vehicule") && (top.src !== "avis" || top.p >= 0.6);
+                var onTarget = !!top && !top.hors && (top.label === "personne" || top.label === "vehicule") && (top.src !== "avis" || top.p >= 0.6);
                 var pd = onTarget ? null : aiDoubt({ status: "filtered", guess: pa.guess });
                 var concl = el("span", "dt-ai-concl " + (onTarget ? "is-real" : pd || decided ? "is-doubt" : "is-false"));
-                concl.textContent = "L'IA repond : " + (top ? (AI_NAME[top.label] || top.label).toLowerCase() + " (" + Math.round(top.p * 100) + " %)" : "rien") +
+                concl.textContent = "L'IA repond : " + ansText(top) +
                     (onTarget ? (decided ? " - intrusion confirmee" : " - sous le seuil d'alerte")
                         : decided ? " - a verifier : l'alerte est passee pour une personne / un vehicule hors du cadre"
                         : pd ? " - a verifier" : " - fausse alerte probable");
@@ -1732,9 +1754,10 @@
             where.appendChild(el("div", "dt-help", ep.armed === false ? "Hors planning : aucune alerte envoyee"
                 : ep.ai && ep.ai.status === "filtered" ? "Filtree par l'IA : aucune alerte envoyee" : "Dans le planning : alerte envoyee"));
             body.appendChild(where);
-            if (ep.motion) body.appendChild(motionPanel(ep));
             body.appendChild(facts);
             body.appendChild(fieldDispatchPanel(ep));
+            if (ep.vlm) body.appendChild(vlmPanel(ep));
+            if (ep.motion) body.appendChild(motionPanel(ep));
             // Avis et entrainement de l'IA : replies, sauf si l'IA hesite ou si
             // l'operateur vient de la galerie d'entrainement
             if (ep.ai || gallery) {

@@ -1805,7 +1805,7 @@
             // detection._ai_answer), comme la page Intrusions
             var top = ai.answer || null;
             if (ai.status) {
-                var lab = top ? (AI_NAME[top.label] || top.label) + " " + Math.round(top.p * 100) + " %" : "rien";
+                var lab = top ? (AI_NAME[top.label] || top.label) + (top.hors ? " a cote du cadre" : " " + Math.round(top.p * 100) + " %") : "rien";
                 verdict.appendChild(chip(ai.status === "filtered" ? "is-alerts" : ai.status === "confirmed" ? "" : "is-obs",
                     ai.status === "filtered" ? "filter_alt" : "verified", (ai.status === "filtered" ? "Filtree : " : "IA : ") + lab));
             }
@@ -1821,7 +1821,7 @@
             props.splice(props.indexOf("vehicule") + 1, 0, "vehicule_arret");
             if (ai.truth && props.indexOf(ai.truth) < 0) props.unshift(ai.truth);
             props.forEach(function (l) {
-                var on = ai.truth === l, isAns = top && top.label === l;
+                var on = ai.truth === l, isAns = top && !top.hors && top.label === l;
                 var bt = el("button", "ia-itruth" + (on ? " is-on" : "")); bt.type = "button";
                 // Seule la reponse de l'IA porte un pourcentage
                 bt.textContent = (AI_NAME[l] || l) + (isAns ? " (IA " + Math.round(top.p * 100) + " %)" : "");
