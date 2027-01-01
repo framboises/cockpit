@@ -267,7 +267,7 @@ button.dt-lg-main { cursor: pointer; }
 .dt-motion { padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; font-size: .84rem; }
 .dt-motion.is-immobile { background: #fffbeb; border-color: #fcd34d; }
 .dt-motion-photos { display: flex; gap: 8px; margin-top: 8px; }
-.dt-motion-photos a { flex: 1 1 0; min-width: 0; color: var(--muted); font-size: .74rem; text-decoration: none; }
+.dt-motion-photos button { flex: 1 1 0; min-width: 0; padding: 0; border: 0; background: none; font-family: inherit; text-align: left; cursor: zoom-in; color: var(--muted); font-size: .74rem; text-decoration: none; }
 .dt-motion-photos img { display: block; width: 100%; aspect-ratio: 4 / 3; object-fit: cover; border-radius: 8px; margin-bottom: 3px; }
 .dt-fold { border: 1px solid var(--line); border-radius: 10px; padding: 0 12px; }
 .dt-fold > summary { padding: 9px 0; font-size: .82rem; font-weight: 700; color: var(--text); cursor: pointer; }
