@@ -23,6 +23,7 @@ class SautMenu extends WatchUi.Menu2 {
         addItem(new WatchUi.MenuItem("Terrains", null, "parkings", {}));
         addItem(new WatchUi.MenuItem("Point de situation", null, "point", {}));
         addItem(new WatchUi.MenuItem("Pics par edition", null, -1, {}));
+        addItem(new WatchUi.MenuItem("Essai vibration", null, -2, {}));
     }
 }
 
@@ -51,6 +52,11 @@ class SautMenuDelegate extends WatchUi.Menu2InputDelegate {
         } else if (id == -1) {
             var vue = new EditionsView();
             WatchUi.pushView(vue, new EditionsDelegate(vue), WatchUi.SLIDE_UP);
+        } else if (id == -2) {
+            // Sans serveur : dit si c'est la montre ou l'alerte qui est muette.
+            var cause = Alerting.empechement();
+            Alerting.vibrer(3);
+            WatchUi.showToast(cause == null ? "vibration envoyee" : cause, null);
         } else {
             mView.setPage(id);
         }

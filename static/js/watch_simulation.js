@@ -574,7 +574,7 @@
     sim.pile = [{ type: 'menu', titre: 'Aller a', i: 0, items: NOMS.map(function (_n, i) { return page(i); })
       .concat([liste('Alertes en detail', 'alertes'), liste('Fiches ouvertes', 'fiches'),
                liste('Terrains', 'parkings'), liste('Point de situation', 'point'),
-               ['Pics par edition', 'non simule ici']]) }];
+               ['Pics par edition', 'non simule ici'], ['Essai vibration', 'non simule ici']]) }];
   }
 
   // Le point vise : choisi au poignet, ou envoye ensuite depuis Cockpit.

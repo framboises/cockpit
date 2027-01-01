@@ -1,6 +1,8 @@
 using Toybox.Application;
 using Toybox.Attention;
 using Toybox.Notifications;
+using Toybox.System;
+using Toybox.Time;
 
 // Signaler une alerte au porteur, UNE fois, et seulement si c'est possible.
 //
@@ -22,6 +24,28 @@ module Alerting {
     // pendant le premier restait muet, le maximum ne bougeant pas.
     const KEY_VUES = "lid";
     const VUES_MAX = 20;
+
+    // Garmin reveille le service de fond MEME application ouverte. Lisant
+    // l'alerte en premier, il la notait signalee et l'app, elle, ne vibrait
+    // plus (constate au poignet le 31/12/2026). Tant que l'ecran principal est
+    // affiche, il lui laisse donc la main.
+    // La marque est datee : apres un plantage, elle s'eteint d'elle-meme au
+    // lieu de rendre les notifications muettes pour toujours.
+    const KEY_ECRAN = "ecr";
+    const ECRAN_TTL_S = 240;        // releve toutes les 180 s, plus une marge
+
+    function marquerEcran(visible) {
+        if (visible) {
+            Application.Storage.setValue(KEY_ECRAN, Time.now().value());
+        } else {
+            Application.Storage.deleteValue(KEY_ECRAN);
+        }
+    }
+
+    function ecranVisible(nowSec) {
+        var t = Application.Storage.getValue(KEY_ECRAN);
+        return t != null && nowSec >= t && nowSec - t < ECRAN_TTL_S;
+    }
 
     function reset() {
         Application.Storage.deleteValue(KEY_WL);
@@ -94,6 +118,10 @@ module Alerting {
 
     // Rend true si un signal est parti. `enFond` : appel du service de fond.
     function check(st, enFond) {
+        // Rien n'est memorise : l'app signalera a son prochain releve.
+        if (enFond && ecranVisible(Time.now().value())) {
+            return false;
+        }
         var wl = State.wbgtLevel(st);
         var al = (st != null) ? st["al"] : null;
         var gs = State.guidageSeq(st);
@@ -175,6 +203,21 @@ module Alerting {
         }
     }
 
+    // Ce qui, dans la montre ou l'app, empeche de vibrer ; null si rien.
+    function empechement() {
+        if (silence()) {
+            return "coupe dans Cockpit";
+        }
+        var r = System.getDeviceSettings();
+        if (!r.vibrateOn) {
+            return "vibrations coupees";
+        }
+        if (r has :doNotDisturb && r.doNotDisturb) {
+            return "ne pas deranger";
+        }
+        return null;
+    }
+
     // Niveau 0 = guidage seul : deux impulsions courtes, sans tonalite. C'est
     // une consigne de deplacement, pas un danger.
     function vibrer(niveau) {
@@ -182,8 +225,14 @@ module Alerting {
             return true;
         }
         if (Attention has :vibrate) {
+            // Une impulsion unique de 400 ms passait inapercue en mouvement.
+            var duree = niveau >= 3 ? 800 : 500;
             Attention.vibrate(niveau > 0
-                ? [new Attention.VibeProfile(100, niveau >= 3 ? 800 : 400)]
+                ? [new Attention.VibeProfile(100, duree),
+                   new Attention.VibeProfile(0, 200),
+                   new Attention.VibeProfile(100, duree),
+                   new Attention.VibeProfile(0, 200),
+                   new Attention.VibeProfile(100, duree)]
                 : [new Attention.VibeProfile(75, 220),
                    new Attention.VibeProfile(0, 120),
                    new Attention.VibeProfile(75, 220)]);

@@ -413,6 +413,11 @@ en arrière-plan, parce qu'il doit rester vivant.
 
 ### Alertes : un signal par alerte, deux chemins
 
+⚠️ **Le service de fond tourne aussi application ouverte.** Il lisait parfois l'alerte avant l'app, la notait
+signalée, et rien ne vibrait (retour du poignet, 31/12/2026). Il laisse donc la main tant que l'écran principal est
+affiché (`Alerting.marquerEcran`, marque datée de 240 s : un plantage ne rend pas les notifications muettes). Menu >
+« Essai vibration » : distingue un réglage de la montre (`vibrateOn`, `doNotDisturb`) d'une alerte perdue.
+
 - Chaque alerte du payload porte `i` (empreinte de son `_id`). `Alerting.mc`
   garde les 20 derniers identifiants signalés. L'ancienne règle « le niveau
   maximal monte » rendait muet un second SOS pendant le premier.

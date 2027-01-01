@@ -181,3 +181,31 @@ function testTextesDeLaNotification(logger) {
     Test.assertEqual(t[3], "Nouveau guidage");
     return true;
 }
+
+// Defaut du 31/12/2026 : le service de fond consommait l'alerte pendant que
+// l'app etait affichee, et personne ne vibrait.
+(:test)
+function testLeFondLaisseLaMainALEcranAffiche(logger) {
+    Alerting.reset();
+    Alerting.check({"wl" => 0, "al" => []}, false);
+    var essai = {"wl" => 0, "al" => [[2, "Test", "x1"]]};
+    Alerting.marquerEcran(true);
+    Test.assertEqual(Alerting.check(essai, true), false);
+    // L'app, elle, signale encore cette alerte.
+    Test.assertEqual(Alerting.check(essai, false), true);
+    Alerting.marquerEcran(false);
+    Alerting.reset();
+    return true;
+}
+
+(:test)
+function testLaMarqueDEcranSEteintSeule(logger) {
+    var now = Toybox.Time.now().value();
+    Alerting.marquerEcran(false);
+    Test.assertEqual(Alerting.ecranVisible(now), false);
+    Alerting.marquerEcran(true);
+    Test.assertEqual(Alerting.ecranVisible(now + 5), true);
+    Test.assertEqual(Alerting.ecranVisible(now + 600), false);
+    Alerting.marquerEcran(false);
+    return true;
+}
