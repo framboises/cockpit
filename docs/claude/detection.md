@@ -376,11 +376,27 @@ du serveur (NVIDIA L4), sans service en ligne ni cout.
   >= 0,80). `hik_intrusions.motion {state immobile | bouge | inconnu, gray, edge, delay_s, photo, thumb,
   reason, mode}` ; personne visible = "bouge", panne = "inconnu". AUCUNE alerte retenue aujourd'hui :
   seulement note et montre dans la fiche (liste `ai=immobile`). Coupure : `detection_ai_filter.motion`
-  = "off". Mesure (450 paires reelles a 1-8 s) : 22 cibles dites immobiles ; 875 vehicules du decor
-  reconnus sur 1071. A surveiller : voiture qui s'arrete devant un portail. Filtrer pour de bon demandera
+  = "off". Mesure (450 paires reelles a 1-8 s, cote minimal compare 60 px) : 36 cibles dites
+  immobiles ; 918 vehicules du decor reconnus sur 1068. A surveiller : voiture qui s'arrete devant un portail. Filtrer pour de bon demandera
   d'attendre ce resultat dans le recepteur (`intrusions.verify_photo`), qui envoie l'alerte aussitot.
   ECARTE : comparer aux anciennes photos du canal (rate les engins gares quand la lumiere change,
   masque des passages au meme endroit).
+- HORS DU CADRE (`detection.hors_cadre`, 01/01/2027) : le verificateur juge un carre de 160 px au moins
+  autour de la cible et confirme des qu'un vehicule y est, meme A COTE du cadre orange (904 : "vehicule
+  97 %" sur des materiaux au sol, fourgon gare a cote). `_ai_answer` pose alors `hors` : la page et le mur
+  disent "a cote du cadre", sans pourcentage. Liste `ai=hors` (`motion.hors_cadre`). NE PAS filtrer sur ce
+  seul critere : sur 22 cas juges par un operateur, 4 etaient des personnes que le detecteur n'avait pas
+  vues, l'alerte n'etait partie que grace au vehicule voisin.
+- 2e AVIS, QWEN4 (`intrusion_vlm.py`, 01/01/2027, EN OBSERVATION) : modele `alfred` de la VM (vision), scene
+  avec le cadre orange dessine + contenu agrandi -> `hik_intrusions.vlm {state ok | erreur, cible, sur,
+  description, reel}`. Planning seulement, une image a la fois (3 s), pause 5 min apres un echec. Jamais de
+  `num_ctx` (rechargerait le modele d'Alfred), `think: false` obligatoire. Liste `ai=desaccord`. Coupure :
+  `detection_ai_filter.vlm` = "off". Mesure sur 113 photos jugees par les operateurs (plusieurs photos d'un
+  meme passage) : parmi celles qui alertent, 19 fausses sur 26 reconnues, 43 vraies sur 46 gardees (les 3
+  autres : cadre orange vide, cible deja sortie). Parmi les filtrees, 9 fausses sur 30 redeviendraient des
+  personnes (silhouettes sombres, nuit) : il peut servir a ECARTER, jamais a declencher seul. Son "sur"
+  (95 % presque toujours) ne vaut rien comme seuil. Un vehicule gare DANS le cadre reste "vehicule" pour
+  lui : c'est `motion` qui le voit.
 - Reponse `vehicule_arret` (01/01/2027) : fausse alerte pour `portee`, mais "vehicule" pour l'avis appris
   et pour le cadre du detecteur ; hors du calcul du seuil (niveau 1). Avant, un fourgon gare etait
   repondu "reflet", ce qui apprenait une erreur.

@@ -316,6 +316,22 @@ def _target_det(pai, rect):
     return best_i
 
 
+def _couverture(rect, box):
+    """Part du cadre orange recouverte par un cadre du detecteur (0 a 1)."""
+    iw = min(rect["x"] + rect["w"], box["x"] + box["w"]) - max(rect["x"], box["x"])
+    ih = min(rect["y"] + rect["h"], box["y"] + box["h"]) - max(rect["y"], box["y"])
+    return iw * ih / (rect["w"] * rect["h"]) if iw > 0 and ih > 0 and rect["w"] * rect["h"] > 0 else 0.0
+
+
+def hors_cadre(pai, rect):
+    """Le detecteur a vu une personne / un vehicule, mais aucun dans le cadre
+    orange : la confirmation vient d'un voisin (vehicule gare a cote). Une roue
+    dans le cadre (cadre entierement DANS le vehicule) n'est pas hors cadre."""
+    ds = [d for d in (pai or {}).get("detections") or [] if d.get("category") in _REAL_CATS and d.get("box")]
+    return bool(ds and rect and rect.get("w") and rect.get("h")) and not any(
+        _match_score(d["box"], rect) > 0 or _couverture(rect, d["box"]) >= 0.2 for d in ds)
+
+
 def _ai_answer(pai, rect):
     """LA reponse de l'IA sur la cible signalee (cadre orange de la camera),
     une seule, toujours rattachee a ce que l'operateur voit :
@@ -323,7 +339,9 @@ def _ai_answer(pai, rect):
       sa classe et sa confiance, k = son index (pastille cerclee d'orange,
       jugee par la reponse "c'est quoi ?" de la photo) ;
     - sinon le 1er de l'avis SigLIP (calcule sur le cadrage du cadre
-      orange), sans k.
+      orange), sans k. L'avis porte sur un carre de 160 px au moins : s'il
+      voit un vehicule alors que tous les cadres sont a cote, `hors` = True et
+      la page ne montre pas son pourcentage.
     Jamais de melange : la classe affichee est celle du cadre k.
     -> {label, p, src, k?} ou None."""
     if not pai:
@@ -334,7 +352,10 @@ def _ai_answer(pai, rect):
         return {"label": d["category"], "p": round(d.get("conf") or 0, 3), "src": "detecteur", "k": k}
     guess = pai.get("guess") or []
     if guess:
-        return {"label": guess[0].get("label"), "p": guess[0].get("p"), "src": "avis"}
+        out = {"label": guess[0].get("label"), "p": guess[0].get("p"), "src": "avis"}
+        if out["label"] in _REAL_CATS and hors_cadre(pai, rect):
+            out["hors"] = True
+        return out
     return None
 
 
@@ -358,6 +379,13 @@ def _pub_label(lb):
     if not lb:
         return None
     return {"boxes": lb.get("boxes") or [], "by": lb.get("by", ""), "at": _iso(lb.get("at"))}
+
+
+def _pub_vlm(v):
+    """2e avis, Qwen4 sur la VM d'Alfred (intrusion_vlm, en observation)."""
+    if not v or v.get("state") == "pending":
+        return None
+    return {k: v.get(k) for k in ("state", "reason", "cible", "sur", "description", "reel")}
 
 
 def _pub_motion(m):
@@ -397,7 +425,7 @@ def _pub_episode(ep, zones, now, full=False):
         "armed": ep.get("armed") is not False,
         # Envoi aux tablettes (intrusion_dispatch) : sent | grouped | pc_org
         "sent": (ep.get("field_dispatch") or {}).get("state"),
-        "motion": _pub_motion(ep.get("motion")),
+        "motion": _pub_motion(ep.get("motion")), "vlm": _pub_vlm(ep.get("vlm")),
     }
     if full:
         item["photos"] = [{"photo": _img(p.get("photo")), "thumb": _img(p.get("thumb")), "at": _iso(p.get("at")),
@@ -465,6 +493,10 @@ def _episode_query(args, zones):
         q["ai_vote.vote"] = {"$in": AI_VOTES}
     elif ai == "immobile":
         q["motion.state"] = "immobile"
+    elif ai == "hors":
+        q["motion.hors_cadre"] = True
+    elif ai == "desaccord":
+        q.setdefault("$and", []).append({"$or": [{"ai.status": "confirmed", "vlm.reel": False}, {"ai.status": "filtered", "vlm.reel": True}]})
     elif ai == "ecartees":
         q.setdefault("$and", []).append({"$or": ECARTEE_OR})
     # "" : la LISTE masque les ecartees (episodes()) ; "all" : toutes
@@ -1473,7 +1505,7 @@ def _natures(db, items):
             label, source, p = pub["label"], "ia", pub.get("conf")
         else:
             label, source, p = _CAMERA_NATURE.get(it["type"], ""), "camera", None
-        it["nature"] = {"label": label, "mot": NATURE_MOT.get(label, label or "Cible"), "source": source,
+        it["nature"] = {"label": label, "mot": NATURE_MOT.get(label, label or "Cible") + (" à côté" if ans.get("hors") and source == "ia" else ""), "source": source,
                         "p": round(p, 2) if isinstance(p, (int, float)) else None,
                         "fausse": bool(label) and label not in ("personne", "vehicule", "velo")}
 

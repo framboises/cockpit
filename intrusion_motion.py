@@ -32,7 +32,7 @@ WAIT_S = 2               # attente avant la 2e photo (le thread passe toutes les
 MAX_AGE_S = 15           # au-dela, la comparaison ne dit plus rien de l'alerte
 GRAY_MIN, EDGE_MIN = 0.90, 0.80   # mesure : voir docs/claude/detection.md
 SHIFT_PX = 6             # tremblement de la camera tolere (photo de 1600 px)
-MIN_PX = 24              # cote minimal compare
+MIN_PX = 60              # cote minimal compare (24 : un cadre de 20 px ne compare que du bruit)
 PERSON_MIN = 0.25        # une personne visible a ce score : jamais "immobile"
 VERIFIER_URL = os.environ.get("INTRUSION_VERIFIER_URL", "http://127.0.0.1:4011/verify")
 
@@ -170,7 +170,9 @@ def scan(db, capture, image_root):
             res = check_episode(db, ep, capture, image_root)
         except Exception as e:
             res = {"state": "inconnu", "reason": "2e photo impossible : %s" % (str(e)[:160] or e.__class__.__name__)}
-        res.update(at=datetime.now(timezone.utc), mode="observe")
+        import detection as D
+        ph = next((x for x in ep.get("photos") or [] if x.get("photo") == (ep.get("ai") or {}).get("photo")), {})
+        res.update(at=datetime.now(timezone.utc), mode="observe", hors_cadre=D.hors_cadre(ph.get("ai"), ph.get("rect")))
         db["hik_intrusions"].update_one({"_id": ep["_id"]}, {"$set": {"motion": res}})
         n += 1
         logger.info("Mouvement %s (%s canal %s) : %s %s", ep["_id"], ep.get("camera_name"), ep.get("channel"),
