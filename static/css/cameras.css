@@ -433,7 +433,7 @@
 .cm-plan-ligne button[aria-pressed="true"] { background: var(--brand); color: #fff; font-weight: 600; }
 .cm-plan-ligne .cm-plan-toggle { display: inline-flex; align-items: center; gap: 5px; padding: 0 10px 0 7px; font-weight: 500; }
 .cm-plan-ligne .cm-plan-toggle[aria-pressed="true"] { background: none; color: var(--brand); }
-.cm-plan-toggle .material-symbols-outlined { font-size: 16px; }
+.cm-plan-ico { width: 15px; height: 15px; flex: none; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .cm-plan-etages { display: flex; flex-wrap: wrap; gap: 2px; padding-left: 4px; border-left: 1px solid rgba(148, 163, 184, .45); }
 .cm-plan-notes { display: flex; flex-direction: column; gap: 3px; padding: 4px 10px; border-radius: 10px; }
 .cm-plan-notes small { font-size: .72rem; color: var(--muted); }
