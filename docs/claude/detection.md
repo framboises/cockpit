@@ -32,6 +32,31 @@ ayant la page "Detection". Les canaux visibles sont ceux qui ont l'usage
    photo (`snapshot_path`) et `actionData.target_type / region_id / channel /
    episode_id / zones`.
 
+## Mode Intrusions : journal, carte, configuration (refonte du 01/01/2027)
+
+- JOURNAL a droite, repliable (`body.dt-feed-off`, memorise dans le navigateur) : un JOUR ou une
+  NUIT a la fois (`S.mode` day | night | 24h | 7d, `S.date` "" = jour en cours suivi en direct),
+  fleches (et touches gauche / droite), bande des 14 jours cliquable, calendrier. Nuit = 18 h - 8 h
+  (`NUIT_DEBUT_H` / `NUIT_FIN_H`, `period=night&date=<soir>`, `detection._periode`) : avant, une
+  intrusion de 23 h disparaissait a minuit. `GET /api/detection/days` = compte par jour avec les
+  filtres de la liste (`n`) et hors planning masquees (`hors`).
+- JAMAIS de filtre silencieux : `overview.masquees {hors_planning, ecartees, cloturees}` = exactement
+  les lignes qu'ajoute le clic "Masquees : ..." (sur 24 h, 1 861 detections sur 1 864 etaient
+  cachees sans rien dire). Statut par defaut = `open` (cloturees
+  masquees, a la demande de Ludo) ; "a traiter" = `new`.
+- Compteurs d'`overview` sans filtre IA : une `ecartee` ne compte plus que dans `totals.ecartees`
+  (ni pietons / vehicules, ni `flow`, ni `by_channel` / `by_zone`), comme la liste.
+- FICHE : prend la place de la liste (dans `#dt-feed`), jamais la carte ; ordre photo, lieu,
+  patrouille, puis bloc repliable "C'est quoi ?" (avis et cadres, ouvert d'office si l'IA hesite ou
+  depuis la galerie). Le volet `.ia-gdetail` de la carte globale reste, lui, par-dessus sa carte.
+- CARTE : contour = couleur du groupe (deux groupes de meme couleur : le second en prend une autre, a
+  l'affichage seulement, `computeColors`), pointilles = hors horaires, FOND rouge = en cours ;
+  legende = groupes (etat, horaires, cameras non placees), clic = filtre et cadrage.
+- CONFIGURER : trois onglets. Trace d'une zone : volet efface, barre `#dt-drawbar` sur la carte ;
+  cameras et zones non interactives tant que `mapBusy()` (sinon elles avalaient les clics). Les
+  cameras du contour sont proposees, puis choix par GROUPE. Une camera ne se glisse que dans l'onglet
+  Cameras, avec confirmation (position partagee par toutes les cartes de Cockpit).
+
 ## Carte et zones
 
 - UNE IP = UN LIEU : la position est celle de l'APPAREIL, partagee par tous
@@ -47,8 +72,8 @@ ayant la page "Detection". Les canaux visibles sont ceux qui ont l'usage
      ou d'un canal (`SEETEC NAME`), sinon le seul point de l'IP. Lue en
      direct (cache 60 s) : corriger la couche suffit.
   Seuls les appareils dont un canal a l'usage "fielddetection" sont places.
-- Zones par IP : bouton "Dessiner une zone" sur chaque appareil du volet de
-  configuration ; autant de polygones que voulu, chacun pre-rattache a tous
+- Zones par IP : bouton "Dessiner une zone" sur chaque appareil (onglet
+  Cameras du volet de configuration) ; autant de polygones que voulu, chacun pre-rattache a tous
   les canaux de l'appareil (decocher ceux qui ne filment pas la zone). Ce
   sont des `detection_zones` ordinaires (filtres, alertes).
 - `detection_zones` : `{name, color, polygon [[lat,lng]...], links:
@@ -105,8 +130,9 @@ ayant la page "Detection". Les canaux visibles sont ceux qui ont l'usage
   (`POST /api/detection/groups/preview` sur le brouillon non enregistre).
 - Un canal est ACTIVE si un de ses groupes l'est. Canal dans aucun groupe :
   toujours actif. Forcage temporaire 15 min a 72 h.
-- HORS ACTIVATION le recepteur JETTE tout avant traitement : ni photo, ni
-  episode, ni `hik_alerts`, ni console, ni alerte. Seul `detection_dropped`
+- HORS ACTIVATION (jusqu'au 10/10/2026 ; depuis, episode et photo gardes avec
+  `armed: false`, voir "Hors planning" plus bas) le recepteur JETAIT tout : ni photo, ni
+  episode, ni `hik_alerts`, ni console, ni alerte. `detection_dropped`
   (par jour, chemin, canal ; TTL 90 j) compte les messages ignores (affiche
   dans la page pour prouver que la camera fonctionne).
 - Cache de 20 s des groupes dans le recepteur : un changement de groupe ou de
@@ -342,6 +368,40 @@ du serveur (NVIDIA L4), sans service en ligne ni cout.
 - Teste le 10/10/2026 sur 13 photos : personnes 0,82-0,88, voiture 0,74 ;
   oiseaux, panneau, reflet, branche -> rien ou oiseau. La corneille posee sur
   un panneau sort en "frisbee" 0,47 (label "objet") : filtree.
+- LE VEHICULE BOUGE-T-IL ? (`intrusion_motion.py`, 01/01/2027, EN OBSERVATION) : l'IA juge une seule
+  photo, donc un vehicule GARE devant un reflet / la buee / la bascule jour-nuit etait "confirme"
+  (Campus ACO, 45 jours : 23 alertes vehicule sur 95). Alerte vehicule confirmee, dans le planning,
+  canal non orientable (`optics` != "mobile") -> le thread de `detection_snapshot.py` reprend une photo
+  du canal 2 a 5 s apres le verdict et compare le vehicule ET le cadre orange (gris >= 0,90 et contours
+  >= 0,80). `hik_intrusions.motion {state immobile | bouge | inconnu, gray, edge, delay_s, photo, thumb,
+  reason, mode}` ; personne visible = "bouge", panne = "inconnu". AUCUNE alerte retenue aujourd'hui :
+  seulement note et montre dans la fiche (liste `ai=immobile`). Coupure : `detection_ai_filter.motion`
+  = "off". Mesure (450 paires reelles a 1-8 s, cote minimal compare 60 px) : 36 cibles dites
+  immobiles ; 918 vehicules du decor reconnus sur 1068. A surveiller : voiture qui s'arrete devant un portail. Filtrer pour de bon demandera
+  d'attendre ce resultat dans le recepteur (`intrusions.verify_photo`), qui envoie l'alerte aussitot.
+  ECARTE : comparer aux anciennes photos du canal (rate les engins gares quand la lumiere change,
+  masque des passages au meme endroit).
+- HORS DU CADRE (`detection.hors_cadre`, 01/01/2027) : le verificateur juge un carre de 160 px au moins
+  autour de la cible et confirme des qu'un vehicule y est, meme A COTE du cadre orange (904 : "vehicule
+  97 %" sur des materiaux au sol, fourgon gare a cote). `_ai_answer` pose alors `hors` : la page et le mur
+  disent "a cote du cadre", sans pourcentage. Liste `ai=hors` (`motion.hors_cadre`). NE PAS filtrer sur ce
+  seul critere : sur 22 cas juges par un operateur, 4 etaient des personnes que le detecteur n'avait pas
+  vues, l'alerte n'etait partie que grace au vehicule voisin.
+- 2e AVIS, QWEN4 (`intrusion_vlm.py`, 01/01/2027, EN OBSERVATION) : modele `alfred` de la VM (vision), scene
+  avec le cadre orange dessine + contenu agrandi -> `hik_intrusions.vlm {state ok | erreur, cible, sur,
+  description, reel}`. Planning seulement, une image a la fois (3 s), pause 5 min apres un echec. Jamais de
+  `num_ctx` (rechargerait le modele d'Alfred), `think: false` obligatoire. Liste `ai=desaccord`. Coupure :
+  `detection_ai_filter.vlm` = "off". Mesure sur 113 photos jugees par les operateurs (plusieurs photos d'un
+  meme passage) : parmi celles qui alertent, 19 fausses sur 26 reconnues, 43 vraies sur 46 gardees (les 3
+  autres : cadre orange vide, cible deja sortie). Parmi les filtrees, 9 fausses sur 30 redeviendraient des
+  personnes (silhouettes sombres, nuit) : il peut servir a ECARTER, jamais a declencher seul. Son "sur"
+  (95 % presque toujours) ne vaut rien comme seuil. Un vehicule gare DANS le cadre reste "vehicule" pour
+  lui : c'est `motion` qui le voit.
+- Reponse `vehicule_arret` (01/01/2027) : fausse alerte pour `portee`, mais "vehicule" pour l'avis appris
+  et pour le cadre du detecteur ; hors du calcul du seuil (niveau 1). Avant, un fourgon gare etait
+  repondu "reflet", ce qui apprenait une erreur.
+- PAS de regle "voiture de patrouille" : rien ne retient une alerte quand une tablette Field est pres de
+  la camera (verifie le 01/01/2027 dans `cockpit_dispatch.py` et `intrusion_dispatch.py`).
 - Complement cote camera : taille minimale de cible par zone,
   `/ISAPI/Smart/channels/<canal>/calibrations/fielddetection` (FilterSize
   MinTargetSize / MaxTargetSize, normalise 0-1000), dessinable dans
@@ -726,7 +786,7 @@ detecteur ou avis SigLIP, quelle que soit la decision ("l'IA voit surtout").
   PIEGE : la fiche (`.dt-detail`) et la configuration sont rangees dans la
   vue Carte ; elles forcent `visibility: visible` sinon elles restent
   invisibles depuis la liste.
-- Periode deplacee de l'en-tete vers les filtres (`placePeriod`), filtres
+- Journal (jour / nuit, bande des jours) identique a l'ordinateur, filtres
   replies derriere "Filtres (n)".
 - Onglet Groupes : activer / desactiver d'un geste (forcage 1 a 24 h),
   "Revenir au programme" ; le programme horaire s'edite depuis un ordinateur.

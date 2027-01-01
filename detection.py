@@ -316,6 +316,22 @@ def _target_det(pai, rect):
     return best_i
 
 
+def _couverture(rect, box):
+    """Part du cadre orange recouverte par un cadre du detecteur (0 a 1)."""
+    iw = min(rect["x"] + rect["w"], box["x"] + box["w"]) - max(rect["x"], box["x"])
+    ih = min(rect["y"] + rect["h"], box["y"] + box["h"]) - max(rect["y"], box["y"])
+    return iw * ih / (rect["w"] * rect["h"]) if iw > 0 and ih > 0 and rect["w"] * rect["h"] > 0 else 0.0
+
+
+def hors_cadre(pai, rect):
+    """Le detecteur a vu une personne / un vehicule, mais aucun dans le cadre
+    orange : la confirmation vient d'un voisin (vehicule gare a cote). Une roue
+    dans le cadre (cadre entierement DANS le vehicule) n'est pas hors cadre."""
+    ds = [d for d in (pai or {}).get("detections") or [] if d.get("category") in _REAL_CATS and d.get("box")]
+    return bool(ds and rect and rect.get("w") and rect.get("h")) and not any(
+        _match_score(d["box"], rect) > 0 or _couverture(rect, d["box"]) >= 0.2 for d in ds)
+
+
 def _ai_answer(pai, rect):
     """LA reponse de l'IA sur la cible signalee (cadre orange de la camera),
     une seule, toujours rattachee a ce que l'operateur voit :
@@ -323,7 +339,9 @@ def _ai_answer(pai, rect):
       sa classe et sa confiance, k = son index (pastille cerclee d'orange,
       jugee par la reponse "c'est quoi ?" de la photo) ;
     - sinon le 1er de l'avis SigLIP (calcule sur le cadrage du cadre
-      orange), sans k.
+      orange), sans k. L'avis porte sur un carre de 160 px au moins : s'il
+      voit un vehicule alors que tous les cadres sont a cote, `hors` = True et
+      la page ne montre pas son pourcentage.
     Jamais de melange : la classe affichee est celle du cadre k.
     -> {label, p, src, k?} ou None."""
     if not pai:
@@ -334,7 +352,10 @@ def _ai_answer(pai, rect):
         return {"label": d["category"], "p": round(d.get("conf") or 0, 3), "src": "detecteur", "k": k}
     guess = pai.get("guess") or []
     if guess:
-        return {"label": guess[0].get("label"), "p": guess[0].get("p"), "src": "avis"}
+        out = {"label": guess[0].get("label"), "p": guess[0].get("p"), "src": "avis"}
+        if out["label"] in _REAL_CATS and hors_cadre(pai, rect):
+            out["hors"] = True
+        return out
     return None
 
 
@@ -358,6 +379,23 @@ def _pub_label(lb):
     if not lb:
         return None
     return {"boxes": lb.get("boxes") or [], "by": lb.get("by", ""), "at": _iso(lb.get("at"))}
+
+
+def _pub_vlm(v):
+    """2e avis, Qwen4 sur la VM d'Alfred (intrusion_vlm, en observation)."""
+    if not v or v.get("state") == "pending":
+        return None
+    return {k: v.get(k) for k in ("state", "reason", "cible", "sur", "description", "reel")}
+
+
+def _pub_motion(m):
+    """2e photo d'une alerte vehicule (intrusion_motion, en observation)."""
+    if not m or m.get("state") == "pending":
+        return None
+    return {"state": m.get("state"), "reason": m.get("reason"), "delay_s": m.get("delay_s"),
+            "gray": m.get("gray"), "edge": m.get("edge"),
+            "photo": _img(m.get("photo")) if m.get("photo") else None,
+            "thumb": _img(m.get("thumb")) if m.get("thumb") else None}
 
 
 def _pub_episode(ep, zones, now, full=False):
@@ -387,6 +425,7 @@ def _pub_episode(ep, zones, now, full=False):
         "armed": ep.get("armed") is not False,
         # Envoi aux tablettes (intrusion_dispatch) : sent | grouped | pc_org
         "sent": (ep.get("field_dispatch") or {}).get("state"),
+        "motion": _pub_motion(ep.get("motion")), "vlm": _pub_vlm(ep.get("vlm")),
     }
     if full:
         item["photos"] = [{"photo": _img(p.get("photo")), "thumb": _img(p.get("thumb")), "at": _iso(p.get("at")),
@@ -404,11 +443,31 @@ def _pub_episode(ep, zones, now, full=False):
     return item
 
 
-def _episode_query(args, zones):
+# Periode "nuit" du journal : de 18 h a 8 h le lendemain (heure de Paris), une
+# seule page pour une nuit que la periode "jour" coupe a minuit
+NUIT_DEBUT_H, NUIT_FIN_H = 18, 8
+
+
+def _periode(args):
+    """Comme anpr._period, plus period=night&date=AAAA-MM-JJ (date du SOIR)."""
     from anpr import _period
+    if args.get("period") == "night":
+        try:
+            d = date.fromisoformat(args.get("date") or "")
+        except ValueError:
+            return _period("today")
+        start = datetime(d.year, d.month, d.day, NUIT_DEBUT_H, tzinfo=arming.PARIS)
+        fin = d + timedelta(days=1)
+        end = datetime(fin.year, fin.month, fin.day, NUIT_FIN_H, tzinfo=arming.PARIS)
+        start, end = start.astimezone(timezone.utc), end.astimezone(timezone.utc)
+        return "night", start, end, timedelta(hours=1), int((end - start).total_seconds() // 3600)
+    return _period(args.get("period", "today"), args.get("date"))
+
+
+def _episode_query(args, zones):
     q = {}
-    code, start, end, step, bars = _period(args.get("period", "today"), args.get("date"))
-    q["started_at"] = {"$gte": start, "$lt": end} if code == "day" else {"$gte": start}
+    code, start, end, step, bars = _periode(args)
+    q["started_at"] = {"$gte": start, "$lt": end} if code in ("day", "night") else {"$gte": start}
     t = args.get("type", "")
     if t in TARGETS:
         q["target_types"] = t
@@ -432,6 +491,12 @@ def _episode_query(args, zones):
         q["ai.status"] = {"$ne": "filtered"}
     elif ai == "voted":
         q["ai_vote.vote"] = {"$in": AI_VOTES}
+    elif ai == "immobile":
+        q["motion.state"] = "immobile"
+    elif ai == "hors":
+        q["motion.hors_cadre"] = True
+    elif ai == "desaccord":
+        q.setdefault("$and", []).append({"$or": [{"ai.status": "confirmed", "vlm.reel": False}, {"ai.status": "filtered", "vlm.reel": True}]})
     elif ai == "ecartees":
         q.setdefault("$and", []).append({"$or": ECARTEE_OR})
     # "" : la LISTE masque les ecartees (episodes()) ; "all" : toutes
@@ -461,6 +526,28 @@ def _episode_query(args, zones):
             ors.append(cond)
         q["$or"] = ors or [{"_id": None}]
     return q, (code, start, end, step, bars)
+
+
+def _liste_query(args, zones):
+    """Requete de la LISTE : sans filtre IA, les ecartees sont masquees (pas de
+    temps perdu sur les oiseaux / grillages)."""
+    q, _p = _episode_query(args, zones)
+    return q if args.get("ai", "") else {"$and": [q, {"$nor": ECARTEE_OR}]}
+
+
+def _masquees(db, args, zones):
+    """Ce que les filtres par defaut cachent sur la periode, annonce par la
+    page : chaque nombre est celui des lignes qu'ajoute le clic "afficher"."""
+    a = {k: args.get(k) for k in args}
+    n = {"hors_planning": 0, "ecartees": 0, "cloturees": 0}
+    col = db["hik_intrusions"]
+    if not a.get("planning"):
+        n["hors_planning"] = col.count_documents(_liste_query(dict(a, planning="off"), zones))
+    if not a.get("ai"):
+        n["ecartees"] = col.count_documents(_episode_query(dict(a, ai="ecartees"), zones)[0])
+    if a.get("status") == "open":
+        n["cloturees"] = col.count_documents(_liste_query(dict(a, status="closed"), zones))
+    return n
 
 
 # ---------------------------------------------------------------------------
@@ -820,6 +907,12 @@ def overview():
     for ep in eps:
         types = ep.get("target_types") or ["other"]
         kind = "human" if "human" in types else "vehicle" if "vehicle" in types else "other"
+        # Meme perimetre que la liste : sans filtre IA, une ecartee n'est
+        # comptee que dans "ecartees" (avant : "2 pietons" pour 0 intrusion)
+        pt = portee(ep)
+        if pt == "ecartee" and not request.args.get("ai", ""):
+            totals["ecartees"] += 1
+            continue
         totals[kind] += 1
         # Hors planning : ce n'est pas une intrusion au sens propre (personne
         # n'est cense etre absent), jamais "en cours" ni "a traiter" dans les
@@ -828,7 +921,6 @@ def overview():
         status = ep.get("status", "new")
         # Ecartee par l'IA (oiseau, grillage...) : aucune alerte n'est partie,
         # ni "en cours" ni "a traiter" ; douteuse : a traiter, jamais en cours
-        pt = portee(ep)
         totals["ecartees"] += pt == "ecartee"
         totals["doutes"] += armed and pt == "doute" and status == "new"
         a_traiter = armed and status == "new" and pt != "ecartee"
@@ -857,18 +949,60 @@ def overview():
         "now": _iso(now),
         "period": {"code": code, "from": _iso(start), "to": _iso(end), "step_min": int(step.total_seconds() // 60), "bars": bars},
         "totals": totals, "flow": flow, "by_zone": by_zone, "by_channel": by_channel,
+        "masquees": _masquees(db, request.args, zones),
     })
+
+
+@detection_bp.route("/api/detection/days")
+def days():
+    """Bande des jours du journal : nombre d'intrusions par jour (ou par nuit,
+    mode=night) avec les filtres de la liste, et de hors planning masquees.
+    ?end=AAAA-MM-JJ (dernier jour), n (14, 31 max)."""
+    db = _ensure_db()
+    zones = _zones(db)
+    try:
+        end = date.fromisoformat(request.args.get("end") or "")
+    except ValueError:
+        end = datetime.now(arming.PARIS).date()
+    try:
+        n = max(1, min(31, int(request.args.get("n", 14))))
+    except ValueError:
+        n = 14
+    nuit = request.args.get("mode") == "night"
+    first = end - timedelta(days=n - 1)
+    out = {(first + timedelta(days=i)).isoformat(): {"n": 0, "hors": 0} for i in range(n)}
+    borne = {"$gte": datetime(first.year, first.month, first.day, tzinfo=arming.PARIS).astimezone(timezone.utc),
+             "$lt": (datetime(end.year, end.month, end.day, tzinfo=arming.PARIS) + timedelta(days=2 if nuit else 1)).astimezone(timezone.utc)}
+    base = {k: request.args.get(k) for k in request.args if k not in ("period", "date")}
+
+    def compte(args, champ):
+        q = _liste_query(args, zones)
+        (q["$and"][0] if "started_at" not in q else q)["started_at"] = borne
+        heures = db["hik_intrusions"].aggregate([
+            {"$match": q},
+            {"$group": {"_id": {"$dateToString": {"date": "$started_at", "format": "%Y-%m-%dT%H", "timezone": "Europe/Paris"}},
+                        "n": {"$sum": 1}}}])
+        for h in heures:
+            jour, heure = h["_id"].split("T")
+            if nuit:
+                if NUIT_FIN_H <= int(heure) < NUIT_DEBUT_H:
+                    continue
+                if int(heure) < NUIT_FIN_H:  # petit matin : nuit commencee la veille
+                    jour = (date.fromisoformat(jour) - timedelta(days=1)).isoformat()
+            if jour in out:
+                out[jour][champ] += h["n"]
+
+    compte(base, "n")
+    if not base.get("planning"):
+        compte(dict(base, planning="off"), "hors")
+    return jsonify({"days": [dict(v, date=k) for k, v in sorted(out.items())]})
 
 
 @detection_bp.route("/api/detection/episodes")
 def episodes():
     db = _ensure_db()
     zones = _zones(db)
-    q, _p = _episode_query(request.args, zones)
-    if not request.args.get("ai", ""):
-        # Par defaut, pas de temps perdu sur les oiseaux / grillages : les
-        # ecartees ne sont listees qu'avec le filtre IA (compteur de la page)
-        q = {"$and": [q, {"$nor": ECARTEE_OR}]}
+    q = _liste_query(request.args, zones)
     before = request.args.get("before", "")
     if before:
         b_dt, _, b_id = before.partition("|")
@@ -935,8 +1069,10 @@ def set_status():
 
 AI_VOTES = ["up", "down"]
 # Ce qu'est vraiment la cible signalee par la camera (pilules de l'IA
-# cliquables) ; les trois premieres sont de vraies intrusions
-AI_TRUTHS = ["personne", "vehicule", "velo", "animal", "oiseau", "panneau", "branche", "reflet", "sol",
+# cliquables) ; les trois premieres sont de vraies intrusions. Un vehicule A
+# L'ARRET est une fausse alerte, mais l'IA a raison d'y voir un vehicule :
+# jamais "reflet" ou "rien", qui lui apprendraient une erreur
+AI_TRUTHS = ["personne", "vehicule", "velo", "vehicule_arret", "animal", "oiseau", "panneau", "branche", "reflet", "sol",
              "grillage", "rien"]
 AI_TRUTH_REAL = {"personne", "vehicule", "velo"}
 
@@ -1127,7 +1263,7 @@ def set_photo_truth(eid, idx):
         if not cur or cur.get("auto"):
             if truth:
                 d = dets[k]
-                cls = "personne" if truth == "velo" else truth
+                cls = {"velo": "personne", "vehicule_arret": "vehicule"}.get(truth, truth)
                 verdict = "juste" if cls == d.get("category") else cls if cls in _REAL_CATS else "faux"
                 upd.setdefault("$set", {})[key] = {
                     "verdict": verdict, "ai_category": d.get("category"), "ai_class": d.get("class"),
@@ -1336,7 +1472,7 @@ def _mur_episode(ep, zones, now):
 
 
 # Nature de la cible pour le mur : mot affiche (pastille)
-NATURE_MOT = {"personne": "Piéton", "vehicule": "Véhicule", "velo": "Vélo", "animal": "Animal",
+NATURE_MOT = {"personne": "Piéton", "vehicule": "Véhicule", "velo": "Vélo", "vehicule_arret": "Véhicule à l'arrêt", "animal": "Animal",
               "oiseau": "Oiseau", "panneau": "Panneau", "branche": "Branche", "reflet": "Reflet",
               "sol": "Sol / ombre", "grillage": "Grillage", "rien": "Rien"}
 _CAMERA_NATURE = {"human": "personne", "vehicle": "vehicule"}
@@ -1369,7 +1505,7 @@ def _natures(db, items):
             label, source, p = pub["label"], "ia", pub.get("conf")
         else:
             label, source, p = _CAMERA_NATURE.get(it["type"], ""), "camera", None
-        it["nature"] = {"label": label, "mot": NATURE_MOT.get(label, label or "Cible"), "source": source,
+        it["nature"] = {"label": label, "mot": NATURE_MOT.get(label, label or "Cible") + (" à côté" if ans.get("hors") and source == "ia" else ""), "source": source,
                         "p": round(p, 2) if isinstance(p, (int, float)) else None,
                         "fausse": bool(label) and label not in ("personne", "vehicule", "velo")}
 

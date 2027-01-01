@@ -60,13 +60,6 @@
       </div>
       <span class="dt-live ia-only-intrusions" id="dt-live"><span class="dt-live-dot"></span><span id="dt-live-text">Connexion...</span></span>
       <div class="header-spacer"></div>
-      <div class="dt-seg ia-only-intrusions" id="dt-period" role="tablist" aria-label="Periode">
-        <button type="button" data-period="1h">1 h</button>
-        <button type="button" data-period="today" class="active">Aujourd'hui</button>
-        <button type="button" data-period="24h">24 h</button>
-        <button type="button" data-period="7d">7 j</button>
-      </div>
-      <input type="date" class="dt-date ia-only-intrusions" id="dt-date" title="Consulter un jour passe" aria-label="Jour">
       <button class="dt-icon-btn dt-only-phone" id="dt-refresh-btn" type="button" title="Actualiser" aria-label="Actualiser">
         <span class="material-symbols-outlined">refresh</span>
       </button>
@@ -79,44 +72,56 @@
     <main class="dt-main">
       <section class="dt-map-area">
         <div id="dt-map"></div>
-        <div class="dt-map-legend" aria-hidden="true">
-          <span><i class="dt-lg-human"></i>Pieton</span>
-          <span><i class="dt-lg-vehicle"></i>Vehicule</span>
-          <span><i class="dt-lg-active"></i>En cours</span>
-        </div>
-
-        <!-- Fiche d'une intrusion (par-dessus la carte) -->
-        <div class="dt-detail" id="dt-detail" hidden role="dialog" aria-labelledby="dt-detail-title">
-          <header class="dt-detail-head">
-            <h3 id="dt-detail-title">Intrusion</h3>
-            <button type="button" class="dt-icon-btn" id="dt-detail-close" aria-label="Fermer"><span class="material-symbols-outlined">close</span></button>
-          </header>
-          <div class="dt-detail-body" id="dt-detail-body"></div>
-          <div class="dt-detail-foot" id="dt-detail-foot"></div>
-        </div>
+        {# Groupes de cameras (couleur, etat, horaires) : rempli par detection.js #}
+        <div class="dt-map-legend" id="dt-map-legend" aria-label="Groupes de cameras"></div>
+        {# Trace d'une zone : barre posee sur la carte, volet de configuration efface #}
+        <div class="dt-drawbar" id="dt-drawbar" role="toolbar" aria-label="Trace de la zone" hidden></div>
+        <button type="button" class="dt-feed-show" id="dt-feed-show" title="Afficher le journal"><span class="material-symbols-outlined">right_panel_open</span>Journal</button>
 
         <!-- Configuration de la carte (mode edition) -->
         <div class="dt-config" id="dt-config" hidden>
           <header class="dt-detail-head">
-            <h3>Configuration de la carte</h3>
+            <h3>Configuration</h3>
             <button type="button" class="dt-icon-btn" id="dt-config-close" aria-label="Fermer"><span class="material-symbols-outlined">close</span></button>
           </header>
+          <div class="dt-seg dt-cfg-tabs" id="dt-cfg-tabs" role="tablist" aria-label="Configuration">
+            <button type="button" data-cfg="groups"><span class="material-symbols-outlined">schedule</span>Groupes et horaires</button>
+            <button type="button" data-cfg="cams"><span class="material-symbols-outlined">videocam</span>Cameras</button>
+            <button type="button" data-cfg="zones"><span class="material-symbols-outlined">polyline</span>Zones</button>
+          </div>
           <div class="dt-detail-body" id="dt-config-body"></div>
         </div>
       </section>
 
-      <aside class="dt-feed" aria-label="Intrusions">
-        {# Telephone : filtres replies derriere ce bouton #}
-        <button type="button" class="dt-filters-toggle dt-only-phone" id="dt-filters-toggle" aria-expanded="false">
-          <span class="material-symbols-outlined">tune</span><span>Filtres</span><b id="dt-filters-n"></b>
-          <span class="material-symbols-outlined dt-chev">expand_more</span>
-        </button>
-        <div class="dt-filters" id="dt-filters">
-          <div class="dt-seg" id="dt-type" role="tablist" aria-label="Cible">
-            <button type="button" data-type="" class="active">Toutes</button>
-            <button type="button" data-type="human"><span class="material-symbols-outlined">directions_walk</span>Pietons</button>
-            <button type="button" data-type="vehicle"><span class="material-symbols-outlined">directions_car</span>Vehicules</button>
+      <aside class="dt-feed" id="dt-feed" aria-label="Journal des intrusions">
+        {# Journal : un jour ou une nuit a la fois, fleches et bande des 14 jours #}
+        <div class="dt-journal">
+          <div class="dt-daynav">
+            <button type="button" class="dt-icon-btn" id="dt-prev" aria-label="Precedent" title="Jour precedent (fleche gauche)"><span class="material-symbols-outlined">chevron_left</span></button>
+            <button type="button" class="dt-day-btn" id="dt-day-btn" title="Choisir une date"><span class="material-symbols-outlined">calendar_month</span><span id="dt-day-label">--</span></button>
+            <input type="date" class="dt-date-hidden" id="dt-date" tabindex="-1" aria-label="Date">
+            <button type="button" class="dt-icon-btn" id="dt-next" aria-label="Suivant" title="Jour suivant (fleche droite)"><span class="material-symbols-outlined">chevron_right</span></button>
+            <button type="button" class="dt-btn dt-today" id="dt-today" hidden>Aujourd'hui</button>
+            <button type="button" class="dt-icon-btn dt-feed-hide" id="dt-feed-hide" title="Replier le journal" aria-label="Replier le journal"><span class="material-symbols-outlined">right_panel_close</span></button>
           </div>
+          <div class="dt-daystrip" id="dt-daystrip" aria-label="Intrusions par jour"></div>
+          <div class="dt-quick">
+            <div class="dt-seg" id="dt-period" role="tablist" aria-label="Periode">
+              <button type="button" data-period="day" class="active">Jour</button>
+              <button type="button" data-period="night" title="De 18 h a 8 h le lendemain">Nuit</button>
+              <button type="button" data-period="24h">24 h</button>
+              <button type="button" data-period="7d">7 j</button>
+            </div>
+            <div class="dt-seg" id="dt-type" role="tablist" aria-label="Cible">
+              <button type="button" data-type="" class="active" title="Toutes les cibles">Tous</button>
+              <button type="button" data-type="human" title="Pietons" aria-label="Pietons"><span class="material-symbols-outlined">directions_walk</span></button>
+              <button type="button" data-type="vehicle" title="Vehicules" aria-label="Vehicules"><span class="material-symbols-outlined">directions_car</span></button>
+            </div>
+            <button type="button" class="dt-btn dt-filters-toggle" id="dt-filters-toggle" aria-expanded="false" aria-controls="dt-filters">
+              <span class="material-symbols-outlined">tune</span><span>Filtres</span><b id="dt-filters-n"></b>
+            </button>
+          </div>
+          <div class="dt-filters" id="dt-filters">
           <div class="dt-filter-row">
             <select class="dt-select" id="dt-group" aria-label="Groupe"><option value="">Tous les groupes</option></select>
             <select class="dt-select" id="dt-zone" aria-label="Zone"><option value="">Toutes les zones</option></select>
@@ -129,6 +134,9 @@
               <option value="ecartees">Ecartees par l'IA (oiseau, grillage...)</option>
               <option value="filtered">Filtrees par l'IA (ecartees + a verifier)</option>
               <option value="alerted">Alertes envoyees</option>
+              <option value="immobile">Vehicules a l'arret (observation)</option>
+              <option value="hors">Vehicule hors du cadre orange (observation)</option>
+              <option value="desaccord">Qwen pas d'accord avec l'IA (observation)</option>
               <option value="voted">Avec mon avis</option>
             </select>
           </div>
@@ -141,9 +149,9 @@
           </div>
           <div class="dt-filter-row">
             <select class="dt-select" id="dt-status" aria-label="Statut">
-              <option value="open">A traiter</option>
-              <option value="new">Nouvelles</option>
-              <option value="">Toutes</option>
+              <option value="open">Statut : non cloturees</option>
+              <option value="new">A traiter</option>
+              <option value="">Toutes, cloturees comprises</option>
               <option value="closed">Cloturees</option>
             </select>
             <select class="dt-select" id="dt-groupby" aria-label="Regroupement">
@@ -154,12 +162,28 @@
               <option value="type">Par type de cible</option>
             </select>
           </div>
+          </div>
+          <div class="dt-chips" id="dt-chips"></div>
         </div>
         <div class="dt-feed-head">
           <span id="dt-count">--</span>
           <button type="button" class="dt-link-btn" id="dt-seen-all" title="Marquer comme vues toutes les nouvelles intrusions affichees">Tout marquer vu</button>
         </div>
+        {# Ce que les filtres par defaut cachent : toujours annonce #}
+        <div class="dt-masked" id="dt-masked" hidden></div>
         <div class="dt-list" id="dt-list" aria-live="polite"></div>
+
+        {# Fiche d'une intrusion : prend la place de la liste, la carte reste entiere #}
+        <div class="dt-detail" id="dt-detail" hidden role="dialog" aria-labelledby="dt-detail-title">
+          <header class="dt-detail-head">
+            <button type="button" class="dt-icon-btn" id="dt-detail-close" aria-label="Retour au journal" title="Retour au journal (Echap)"><span class="material-symbols-outlined">arrow_back</span></button>
+            <h3 id="dt-detail-title">Intrusion</h3>
+            <button type="button" class="dt-icon-btn" id="dt-ep-prev" aria-label="Intrusion plus recente" title="Intrusion plus recente"><span class="material-symbols-outlined">keyboard_arrow_up</span></button>
+            <button type="button" class="dt-icon-btn" id="dt-ep-next" aria-label="Intrusion plus ancienne" title="Intrusion plus ancienne"><span class="material-symbols-outlined">keyboard_arrow_down</span></button>
+          </header>
+          <div class="dt-detail-body" id="dt-detail-body"></div>
+          <div class="dt-detail-foot" id="dt-detail-foot"></div>
+        </div>
       </aside>
 
       {# Telephone : onglet Groupes (activation d'un geste) #}

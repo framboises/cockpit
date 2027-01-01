@@ -1,0 +1,44 @@
+diff --git a/cockpit_dispatch.py b/cockpit_dispatch.py
+index 3e669b0..8d796c5 100644
+--- a/cockpit_dispatch.py
++++ b/cockpit_dispatch.py
+@@ -137,7 +137,7 @@ def _get_defs(db):
+     try:
+         defs = list(db["cockpit_alert_definitions"].find({
+             "enabled": True,
+-            "detection_type": {"$in": ["camera_event", "detection_intrusion"]},
++            "detection_type": {"$in": ["camera_event", "detection_intrusion", "anpr_watchlist"]},
+         }))
+     except Exception as e:
+         log.error("cockpit_dispatch: failed to load defs: %s", e)
+@@ -333,6 +333,10 @@ def dispatch_alert(db, event_type, camera_path, event_dt=None, message=None,
+                 in_groups = bool(gids & set(params.get("groups")))
+             if not (in_channels or in_groups):
+                 continue
++        elif d.get("detection_type") == "anpr_watchlist":
++            # Regle "Plaque surveillee" : toutes les cameras LAPI, sans filtre
++            if event_type != "anpr_watchlist":
++                continue
+         else:
+             if (event_type or "").lower() not in [t.lower() for t in params.get("event_types") or []]:
+                 continue
+@@ -365,6 +369,10 @@ def dispatch_alert(db, event_type, camera_path, event_dt=None, message=None,
+         if is_detection:
+             # 1 alerte par intrusion (episode), quelle que soit sa duree
+             dedup = "det-%s-%s" % (d["slug"], extra.get("episode_id"))
++        elif event_type == "anpr_watchlist":
++            # 1 alerte par plaque et par camera, par tranche de 5 min
++            dedup = "anpr-%s-%s-%s-%d" % (d["slug"], extra.get("plate"), camera_path.strip("/"),
++                                          int(now.timestamp() // 300))
+         else:
+             # 1 alerte par (def, camera, event_type, minute)
+             dedup = "cam-%s-%s-%s-%s" % (
+@@ -456,7 +464,7 @@ def dispatch_anpr_watchlist(db, plate, camera_path, event_dt=None,
+     """
+     if not plate:
+         return 0
+-    plate_up = str(plate).strip().upper().replace(" ", "-")
++    plate_up = "".join(c for c in str(plate).upper() if c.isalnum())  # meme forme que la watchlist
+     try:
+         w = db["cockpit_anpr_watchlist"].find_one(
+             {"plate": plate_up, "enabled": True}

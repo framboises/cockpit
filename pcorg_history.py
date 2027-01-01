@@ -290,6 +290,22 @@ def make_entry(operator, text, origin="cockpit", ts=None, **extra):
     return entry
 
 
+_URGENCE_RANG = {"IMP": 1, "UR": 2, "UA": 3, "EU": 4}
+
+
+def marquer_urgence(sets, doc):
+    """Date dans `sets` une urgence relevee, ou un changement de categorie
+    d'une fiche urgente : alert_engine ne lit que les fiches recentes et ne
+    voyait pas une fiche passee de UR a UA plus de 90 s apres sa creation. Un
+    niveau abaisse ne marque rien (il ne doit pas faire sonner)."""
+    avant = _URGENCE_RANG.get(doc.get("niveau_urgence"), 0)
+    apres = _URGENCE_RANG.get(sets.get("niveau_urgence", doc.get("niveau_urgence")), 0)
+    change_cat = "category" in sets and sets["category"] != doc.get("category")
+    if apres > avant or (apres and change_cat):
+        sets["urgence_maj_at"] = datetime.now(timezone.utc)
+    return sets
+
+
 def append_entry(col, doc_id, entry, set_fields=None, owned=None,
                  inc_bounce=False, extra_filter=None):
     """Ajoute `entry` a la chronologie ET au champ texte `comment`, en une
