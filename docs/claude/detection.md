@@ -32,6 +32,30 @@ ayant la page "Detection". Les canaux visibles sont ceux qui ont l'usage
    photo (`snapshot_path`) et `actionData.target_type / region_id / channel /
    episode_id / zones`.
 
+## Mode Intrusions : journal, carte, configuration (refonte du 01/01/2027)
+
+- JOURNAL a droite, repliable (`body.dt-feed-off`, memorise dans le navigateur) : un JOUR ou une
+  NUIT a la fois (`S.mode` day | night | 24h | 7d, `S.date` "" = jour en cours suivi en direct),
+  fleches (et touches gauche / droite), bande des 14 jours cliquable, calendrier. Nuit = 18 h - 8 h
+  (`NUIT_DEBUT_H` / `NUIT_FIN_H`, `period=night&date=<soir>`, `detection._periode`) : avant, une
+  intrusion de 23 h disparaissait a minuit. `GET /api/detection/days` = compte par jour avec les
+  filtres de la liste (`n`) et hors planning masquees (`hors`).
+- JAMAIS de filtre silencieux : `overview.masquees {hors_planning, ecartees, cloturees}` = exactement
+  les lignes qu'ajoute le clic "Masquees : ..." (sur 24 h, 1 861 detections sur 1 864 etaient
+  cachees sans rien dire). Statut par defaut = toutes (avant : "a traiter").
+- Compteurs d'`overview` sans filtre IA : une `ecartee` ne compte plus que dans `totals.ecartees`
+  (ni pietons / vehicules, ni `flow`, ni `by_channel` / `by_zone`), comme la liste.
+- FICHE : prend la place de la liste (dans `#dt-feed`), jamais la carte ; ordre photo, lieu,
+  patrouille, puis bloc repliable "C'est quoi ?" (avis et cadres, ouvert d'office si l'IA hesite ou
+  depuis la galerie). Le volet `.ia-gdetail` de la carte globale reste, lui, par-dessus sa carte.
+- CARTE : contour = couleur du groupe (deux groupes de meme couleur : le second en prend une autre, a
+  l'affichage seulement, `computeColors`), pointilles = hors horaires, FOND rouge = en cours ;
+  legende = groupes (etat, horaires, cameras non placees), clic = filtre et cadrage.
+- CONFIGURER : trois onglets. Trace d'une zone : volet efface, barre `#dt-drawbar` sur la carte ;
+  cameras et zones non interactives tant que `mapBusy()` (sinon elles avalaient les clics). Les
+  cameras du contour sont proposees, puis choix par GROUPE. Une camera ne se glisse que dans l'onglet
+  Cameras, avec confirmation (position partagee par toutes les cartes de Cockpit).
+
 ## Carte et zones
 
 - UNE IP = UN LIEU : la position est celle de l'APPAREIL, partagee par tous
@@ -47,8 +71,8 @@ ayant la page "Detection". Les canaux visibles sont ceux qui ont l'usage
      ou d'un canal (`SEETEC NAME`), sinon le seul point de l'IP. Lue en
      direct (cache 60 s) : corriger la couche suffit.
   Seuls les appareils dont un canal a l'usage "fielddetection" sont places.
-- Zones par IP : bouton "Dessiner une zone" sur chaque appareil du volet de
-  configuration ; autant de polygones que voulu, chacun pre-rattache a tous
+- Zones par IP : bouton "Dessiner une zone" sur chaque appareil (onglet
+  Cameras du volet de configuration) ; autant de polygones que voulu, chacun pre-rattache a tous
   les canaux de l'appareil (decocher ceux qui ne filment pas la zone). Ce
   sont des `detection_zones` ordinaires (filtres, alertes).
 - `detection_zones` : `{name, color, polygon [[lat,lng]...], links:
@@ -105,8 +129,9 @@ ayant la page "Detection". Les canaux visibles sont ceux qui ont l'usage
   (`POST /api/detection/groups/preview` sur le brouillon non enregistre).
 - Un canal est ACTIVE si un de ses groupes l'est. Canal dans aucun groupe :
   toujours actif. Forcage temporaire 15 min a 72 h.
-- HORS ACTIVATION le recepteur JETTE tout avant traitement : ni photo, ni
-  episode, ni `hik_alerts`, ni console, ni alerte. Seul `detection_dropped`
+- HORS ACTIVATION (jusqu'au 10/10/2026 ; depuis, episode et photo gardes avec
+  `armed: false`, voir "Hors planning" plus bas) le recepteur JETAIT tout : ni photo, ni
+  episode, ni `hik_alerts`, ni console, ni alerte. `detection_dropped`
   (par jour, chemin, canal ; TTL 90 j) compte les messages ignores (affiche
   dans la page pour prouver que la camera fonctionne).
 - Cache de 20 s des groupes dans le recepteur : un changement de groupe ou de
@@ -726,7 +751,7 @@ detecteur ou avis SigLIP, quelle que soit la decision ("l'IA voit surtout").
   PIEGE : la fiche (`.dt-detail`) et la configuration sont rangees dans la
   vue Carte ; elles forcent `visibility: visible` sinon elles restent
   invisibles depuis la liste.
-- Periode deplacee de l'en-tete vers les filtres (`placePeriod`), filtres
+- Journal (jour / nuit, bande des jours) identique a l'ordinateur, filtres
   replies derriere "Filtres (n)".
 - Onglet Groupes : activer / desactiver d'un geste (forcage 1 a 24 h),
   "Revenir au programme" ; le programme horaire s'edite depuis un ordinateur.

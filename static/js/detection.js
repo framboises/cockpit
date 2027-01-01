@@ -3,12 +3,13 @@
 
    - Carte : canaux "detection d'intrusion" places, zones dessinees ; une
      camera ou une zone en cours d'intrusion clignote en rouge.
-   - Flux : intrusions (episodes du recepteur) en direct, filtres cible /
-     zone / camera / statut, regroupement par zone, camera ou type.
+   - Journal (a droite, repliable) : un jour ou une nuit a la fois (fleches,
+     bande des 14 jours), filtres replies, detections masquees annoncees ; la
+     fiche d'une intrusion y prend la place de la liste.
    - Fiche : photos avec la cible encadree (cadre fourni par la camera),
      chronologie, traitement (vue, cloturee, note).
-   - Configurer : placer les canaux sur la carte, dessiner les zones et les
-     lier aux canaux (et eventuellement aux zones internes de la camera).
+   - Configurer : trois onglets (groupes et horaires, cameras, zones). Pendant
+     le trace d'une zone, le volet s'efface et la carte ne capte que le trace.
    ========================================================================= */
 (function () {
     "use strict";
@@ -16,6 +17,7 @@
     var API = {
         config: "/api/detection/config",
         overview: "/api/detection/overview",
+        days: "/api/detection/days",
         episodes: "/api/detection/episodes",
         status: "/api/detection/episodes/status",
         zones: "/api/detection/zones",
@@ -39,12 +41,15 @@
     var STATUS = { "new": "Nouvelle", seen: "Vue", closed: "Cloturee" };
     // Etiquette du cadre de la cible sur la photo
     var BOX_LABEL = { human: "personne", vehicle: "vehicule" };
-    var PERIOD_LABEL = { "1h": "la derniere heure", today: "aujourd'hui", "24h": "les dernieres 24 h", "7d": "les 7 derniers jours" };
+    var PERIOD_LABEL = { "24h": "les dernieres 24 h", "7d": "les 7 derniers jours" };
+    var NIGHT_END_H = 8, STRIP_DAYS = 14;
 
+    // mode : day | night | 24h | 7d ; date "" = jour (ou nuit) en cours, suivi en direct
     var S = {
-        period: "today", date: "", type: "", zone: "", camera: "", status: "open", ai: "", planning: "", groupBy: "", grp: "",
+        mode: "day", date: "", type: "", zone: "", camera: "", status: "", ai: "", planning: "", groupBy: "", grp: "",
         config: { channels: [], zones: [], groups: [] }, overview: null, items: [], next: null, seq: 0,
-        openId: null, edit: false, placing: null, drawing: null, editZone: null, editGroup: null, pollN: 0,
+        openId: null, edit: false, placing: null, drawing: null, editZone: null, pollN: 0, ovSeq: 0, daysSeq: 0,
+        days: [], stripEnd: "", cfgTab: "groups", cfgQ: "", cfgNoPos: false, cfgOpen: null, dragging: false,
     };
     var map, layers = { cams: null, zones: null, draw: null }, camMarkers = {}, zonePolys = {};
 
@@ -125,6 +130,116 @@
             return (z.links || []).some(function (l) { return l.camera_id === dv.id; });
         });
     }
+    /* ---------------- jour / nuit du journal ---------------- */
+    function addDays(key, n) { var d = new Date(key + "T12:00:00Z"); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); }
+    function dayText(key, opts) { return new Date(key + "T12:00:00Z").toLocaleDateString("fr-FR", Object.assign({ timeZone: "UTC" }, opts)); }
+    // Jour en cours ; en mode Nuit, avant midi c'est encore la nuit de la veille
+    function refDate() {
+        var now = new Date(), today = now.toLocaleDateString("fr-CA", { timeZone: TZ });
+        var h = +now.toLocaleTimeString("fr-FR", { timeZone: TZ, hour: "2-digit", hour12: false }).slice(0, 2);
+        return S.mode === "night" && h < 12 ? addDays(today, -1) : today;
+    }
+    function selDate() { return S.date || refDate(); }
+    function isDaily() { return S.mode === "day" || S.mode === "night"; }
+    function isPast() { return isDaily() && !!S.date; }
+    function periodText() {
+        if (!isDaily()) return PERIOD_LABEL[S.mode];
+        var k = selDate();
+        if (S.mode === "night") {
+            var d1 = { day: "numeric", month: "short" };
+            return "Nuit du " + dayText(k, d1) + " au " + dayText(addDays(k, 1), d1);
+        }
+        return (S.date ? "" : "Aujourd'hui, ") + dayText(k, { weekday: "long", day: "numeric", month: "long" });
+    }
+    function setDay(key) {
+        S.date = !key || key >= refDate() ? "" : key;
+        $("dt-list").scrollTop = 0;
+        if (!$("dt-detail").hidden) closeDetail(true);
+        renderNav();
+        refreshAll();
+    }
+    function setMode(m, keepDate) {
+        S.mode = m;
+        if (!isDaily() || !keepDate) S.date = "";
+        if (S.date && S.date >= refDate()) S.date = "";
+        renderNav();
+    }
+    function stepDay(n) {
+        if (!isDaily()) setMode("day");
+        if (n > 0 && !S.date) return;
+        setDay(addDays(selDate(), n));
+    }
+    function renderNav() {
+        $("dt-day-label").textContent = periodText();
+        $("dt-date").max = refDate(); $("dt-date").value = isDaily() ? selDate() : "";
+        $("dt-next").disabled = !isPast();
+        $("dt-today").hidden = !isPast();
+        $("dt-today").textContent = S.mode === "night" ? "Derniere nuit" : "Aujourd'hui";
+        ["prev", "next"].forEach(function (k) {
+            $("dt-" + k).title = (S.mode === "night" ? "Nuit " : "Jour ") + (k === "prev" ? "precedent" : "suivant") + (S.mode === "night" ? "e" : "") +
+                " (fleche " + (k === "prev" ? "gauche" : "droite") + ")";
+        });
+        Array.prototype.forEach.call(document.querySelectorAll("#dt-period button"), function (b) { b.classList.toggle("active", b.dataset.period === S.mode); });
+        renderStrip();
+    }
+    // Bande des 14 jours : hauteur = intrusions de la liste, point gris =
+    // detections hors planning masquees ; clic = ce jour (ou cette nuit)
+    function stripEnd() {
+        var ref = refDate(), sel = selDate(), end = S.stripEnd || ref;
+        if (end > ref) end = ref;
+        if (sel > end || sel <= addDays(end, -STRIP_DAYS)) end = addDays(sel, 6) > ref ? ref : addDays(sel, 6);
+        S.stripEnd = end === ref ? "" : end;
+        return end;
+    }
+    function loadDays() {
+        var seq = ++S.daysSeq, p = filterParams();
+        p.delete("period"); p.delete("date");
+        p.set("end", stripEnd()); p.set("n", STRIP_DAYS);
+        if (S.mode === "night") p.set("mode", "night");
+        return getJSON(API.days + "?" + p.toString()).then(function (d) {
+            if (seq !== S.daysSeq) return;
+            S.days = d.days; renderStrip();
+        }).catch(function () { if (seq === S.daysSeq) { S.days = []; renderStrip(); } });
+    }
+    function renderStrip() {
+        var box = $("dt-daystrip"), max = 1, sel = selDate();
+        box.textContent = "";
+        S.days.forEach(function (d) { max = Math.max(max, d.n); });
+        S.days.forEach(function (d) {
+            var b = el("button", "dt-day" + (isDaily() && d.date === sel ? " is-on" : "") + (d.n ? "" : " is-empty")); b.type = "button";
+            var txt = dayText(d.date, { weekday: "long", day: "numeric", month: "long" }) + " : " + d.n + " intrusion" + (d.n > 1 ? "s" : "") +
+                (d.hors ? ", " + d.hors + " hors planning masquee" + (d.hors > 1 ? "s" : "") : "");
+            b.title = (S.mode === "night" ? "Nuit du " : "") + txt; b.setAttribute("aria-label", b.title);
+            b.appendChild(el("b", "", d.n ? String(d.n) : ""));
+            var bar = el("i"); bar.style.height = (d.n ? Math.max(3, Math.round(16 * d.n / max)) : 2) + "px"; b.appendChild(bar);
+            b.appendChild(el("span", "", dayText(d.date, { weekday: "narrow" }) + " " + (+d.date.slice(8))));
+            b.addEventListener("click", function () { if (!isDaily()) setMode("day"); setDay(d.date); });
+            box.appendChild(b);
+        });
+    }
+
+    /* ---------------- couleurs des groupes ---------------- */
+    // Deux groupes de meme couleur seraient indiscernables sur la carte : le
+    // second prend la couleur libre suivante (a l'affichage seulement)
+    var PALETTE = ["#2563eb", "#16a34a", "#db2777", "#ca8a04", "#7c3aed", "#0891b2", "#ea580c", "#4d7c0f", "#9333ea", "#0f766e"];
+    var gColors = {};
+    function computeColors() {
+        var used = {};
+        gColors = {};
+        S.config.groups.forEach(function (g) {
+            var c = (g.color || PALETTE[0]).toLowerCase();
+            if (used[c]) c = PALETTE.filter(function (x) { return !used[x] && !S.config.groups.some(function (o) { return (o.color || "").toLowerCase() === x; }); })[0] || c;
+            used[c] = 1; gColors[g._id] = c;
+        });
+    }
+    function gColor(g) { return gColors[g._id] || g.color; }
+    function groupsOfDevice(dv) {
+        return S.config.groups.filter(function (g) { return dv.channels.some(function (ch) { return (ch.groups || []).indexOf(g._id) >= 0; }); });
+    }
+    // Trace, placement ou zone en cours d'edition : cameras et zones ne
+    // captent plus les clics, tout va a la carte
+    function mapBusy() { return !!(S.drawing || S.placing || S.editZone); }
+
     function svgEl(tag, attrs) {
         var e = document.createElementNS("http://www.w3.org/2000/svg", tag);
         Object.keys(attrs || {}).forEach(function (k) { e.setAttribute(k, attrs[k]); });
@@ -135,7 +250,7 @@
     function initMap() {
         // Zoom en bas a droite : le volet de configuration (a gauche) et la
         // fiche (a droite, en haut) ne le recouvrent jamais
-        map = L.map("dt-map", { center: CENTER, zoom: 15, maxZoom: 22, zoomControl: false });
+        map = L.map("dt-map", { center: CENTER, zoom: 15, maxZoom: 22, zoomSnap: 0.5, zoomControl: false });
         L.control.zoom({ position: "bottomright" }).addTo(map);
         // La carte est creee avant la mise en page definitive (bandeau des
         // groupes, compteurs) : sans re-mesure, une bande grise restait a
@@ -154,6 +269,8 @@
         layers.cams = L.layerGroup().addTo(map);
         layers.draw = L.layerGroup().addTo(map);
         map.on("click", onMapClick);
+        map.on("mousemove", function (e) { if (S.drawing && S.drawing.points.length) { S.drawing.cursor = e.latlng; renderGuide(); } });
+        map.on("dblclick", function () { if (S.drawing && S.drawing.points.length >= 3) finishDrawing(); });
     }
 
     function drawZones() {
@@ -162,17 +279,20 @@
         var stats = (S.overview && S.overview.by_zone) || {};
         S.config.zones.forEach(function (z) {
             if (!z.polygon || z.polygon.length < 3) return;
+            // Zone en cours de modification : son contour editable est dans layers.draw
+            var ed = S.editZone || (S.drawing && S.drawing.zone);
+            if (ed && ed._id === z._id) return;
             var st = stats[z._id] || { n: 0, active: false };
             var poly = L.polygon(z.polygon, {
                 color: st.active ? "#dc2626" : z.color, weight: st.active ? 4 : 2,
                 fillColor: z.color, fillOpacity: st.active ? 0.35 : (S.zone === z._id ? 0.3 : 0.15),
-                dashArray: S.editZone && S.editZone._id === z._id ? "6 4" : null,
+                interactive: !mapBusy(),
             });
             // Infobulle en noeud texte : Leaflet interprete une chaine comme du HTML
             poly.bindTooltip(el("span", "", z.name + " - " + st.n + " intrusion" + (st.n > 1 ? "s" : "") + (st.active ? " (en cours)" : "")), { className: "dt-tip", sticky: true });
             poly.on("click", function (e) {
                 L.DomEvent.stopPropagation(e);
-                if (S.edit) { openZoneForm(z); return; }
+                if (S.edit) { if (S.cfgTab === "zones") openZoneForm(z); return; }
                 S.zone = S.zone === z._id ? "" : z._id;
                 $("dt-zone").value = S.zone;
                 updateFilterCount();
@@ -184,9 +304,13 @@
         });
     }
 
-    function camIcon(ch, st) {
-        var wrap = el("div", "dt-cam-wrap");
-        var m = el("div", "dt-cam-marker" + (st && st.active ? " is-active" : st && st.new ? " has-new" : "") + (ch.armed === false ? " is-off" : ""));
+    // Contour = couleur du groupe, pointilles = hors horaires ; FOND rouge =
+    // en cours (un groupe peut etre rouge, le contour ne suffirait pas)
+    function camIcon(dv, armed, st) {
+        var gs = groupsOfDevice(dv), inGrp = !S.grp || gs.some(function (g) { return g._id === S.grp; });
+        var wrap = el("div", "dt-cam-wrap" + (inGrp ? "" : " is-dim"));
+        var m = el("div", "dt-cam-marker" + (st && st.active ? " is-active" : "") + (armed ? "" : " is-off") + (S.camera === dv.key || S.openCam === dv.id ? " is-sel" : ""));
+        if (!(st && st.active)) m.style.borderColor = gs.length ? gColor(gs.filter(function (g) { return g._id === S.grp; })[0] || gs[0]) : "#94a3b8";
         m.appendChild(icon("videocam"));
         wrap.appendChild(m);
         if (st && st.new) wrap.appendChild(el("span", "dt-cam-badge", String(st.new)));
@@ -194,25 +318,33 @@
     }
 
     function drawCams() {
+        if (S.dragging) return;  // ne pas retirer une camera qu'on est en train de glisser
         layers.cams.clearLayers();
         camMarkers = {};
         var stats = (S.overview && S.overview.by_channel) || {};
         devices().forEach(function (dv) {
             if (!dv.map) return;
             // Statistiques et etat cumules sur les canaux de l'appareil
-            var st = null, armedAll = true, armedAny = false, dropped = 0;
+            var st = null, armedAll = true, armedAny = false;
             dv.channels.forEach(function (ch) {
                 var s = stats[ch.key];
                 if (s) {
                     st = st || { n: 0, new: 0, active: false };
                     st.n += s.n; st.new += s.new; st.active = st.active || s.active;
                 }
-                if (ch.armed === false) { armedAll = false; dropped += ch.dropped_today || 0; } else armedAny = true;
+                if (ch.armed === false) armedAll = false; else armedAny = true;
             });
-            var mk = L.marker([dv.map.lat, dv.map.lng], { icon: camIcon({ armed: armedAny }, st), draggable: S.edit, zIndexOffset: 500 });
-            var label = dv.name + (dv.channels.length > 1 ? " (" + dv.channels.length + " canaux)" : " - " + dv.channels[0].channel_name);
-            mk.bindTooltip(el("span", "", label + (st ? " : " + st.n + " intrusion(s)" : "") +
-                (!armedAny ? " - hors planning (" + dropped + " detection(s) gardee(s) sans alerte aujourd'hui)" : !armedAll ? " - certains canaux desactives" : "")), { className: "dt-tip", direction: "top", offset: [0, -16] });
+            var canDrag = S.edit && S.cfgTab === "cams" && !mapBusy();
+            var gs = groupsOfDevice(dv);
+            var mk = L.marker([dv.map.lat, dv.map.lng], { icon: camIcon(dv, armedAny, st), draggable: canDrag, interactive: !mapBusy(), zIndexOffset: 500 });
+            var tip = el("span");
+            tip.appendChild(el("b", "", dv.name + (dv.channels.length > 1 ? " (" + dv.channels.length + " canaux)" : "")));
+            (gs.length ? gs : [null]).forEach(function (g) {
+                tip.appendChild(el("div", "", g ? "Groupe " + g.name + " : " + g.state_label : "Sans groupe : active 24 h/24"));
+            });
+            if (st) tip.appendChild(el("div", "", st.n + " intrusion" + (st.n > 1 ? "s" : "") + " sur la periode"));
+            if (armedAny && !armedAll) tip.appendChild(el("div", "", "Certains canaux sont hors horaires"));
+            mk.bindTooltip(tip, { className: "dt-tip", direction: "top", offset: [0, -16] });
             mk.on("click", function () {
                 if (S.edit) return;
                 S.camera = S.camera === dv.key ? "" : dv.key;
@@ -221,13 +353,51 @@
                 refreshAll();
                 if (isPhone()) setView("list");
             });
+            mk.on("dragstart", function () { S.dragging = true; });
             mk.on("dragend", function () {
-                var p = mk.getLatLng();
-                savePosition(dv, p.lat, p.lng);
+                var p = mk.getLatLng(), m = Math.round(map.distance(p, [dv.map.lat, dv.map.lng]));
+                // La position est partagee avec toutes les cartes de Cockpit : un
+                // glisser involontaire ne doit rien enregistrer
+                showConfirmToast("Deplacer " + dv.name + " de " + m + " m ?", { okLabel: "Deplacer", type: "warning" }).then(function (ok) {
+                    S.dragging = false;
+                    if (ok) savePosition(dv, p.lat, p.lng); else drawCams();
+                });
             });
             mk.addTo(layers.cams);
             dv.channels.forEach(function (ch) { camMarkers[ch.key] = mk; });
         });
+    }
+
+    // Legende de la carte = les groupes : couleur, etat, horaires ; clic =
+    // n'afficher que ses cameras et ses intrusions
+    function renderLegend() {
+        var box = $("dt-map-legend"), devs = devices();
+        box.textContent = "";
+        function row(color, name, sub, on, cb) {
+            var r = el("div", "dt-lg-row" + (on ? " is-on" : ""));
+            var b = el(cb ? "button" : "span", "dt-lg-main"); if (cb) { b.type = "button"; b.setAttribute("aria-pressed", on ? "true" : "false"); b.addEventListener("click", cb); }
+            var i = el("i"); i.style.borderColor = color; b.appendChild(i);
+            var t = el("span", "dt-lg-txt"); t.appendChild(el("b", "", name)); if (sub) t.appendChild(el("small", "", sub));
+            b.appendChild(t); r.appendChild(b); box.appendChild(r);
+            return r;
+        }
+        S.config.groups.forEach(function (g) {
+            var mine = devs.filter(function (d) { return groupsOfDevice(d).indexOf(g) >= 0; });
+            var miss = mine.filter(function (d) { return !d.map; }).length;
+            var r = row(gColor(g), g.name, g.state_label + " - " + mine.length + " camera" + (mine.length > 1 ? "s" : "") + (miss ? ", dont " + miss + " non placee" + (miss > 1 ? "s" : "") : ""),
+                S.grp === g._id, function () {
+                    S.grp = S.grp === g._id ? "" : g._id; $("dt-group").value = S.grp;
+                    updateFilterCount(); refreshAll(); renderLegend();
+                    var pts = mine.filter(function (d) { return d.map; }).map(function (d) { return [d.map.lat, d.map.lng]; });
+                    if (S.grp && pts.length) map.fitBounds(L.latLngBounds(pts).pad(0.3), { maxZoom: 18 }); else if (!S.grp) fitAll();
+                });
+            if (!g.armed) r.classList.add("is-off");
+            var h = el("button", "dt-icon-btn"); h.type = "button"; h.title = "Horaires de " + g.name; h.setAttribute("aria-label", h.title);
+            h.appendChild(icon("schedule")); h.addEventListener("click", function () { openGroupForm(g); });
+            r.appendChild(h);
+        });
+        if (devs.some(function (d) { return d.map && !groupsOfDevice(d).length; })) row("#94a3b8", "Sans groupe", "24 h/24");
+        box.appendChild(el("div", "dt-lg-note", "Trait plein : active. Pointilles : hors horaires. Fond rouge : intrusion en cours."));
     }
 
     // Carte cachee (page ouverte en mode Trafic / Galerie / Carte globale) :
@@ -240,14 +410,15 @@
         var pts = [];
         S.config.channels.forEach(function (c) { if (c.map) pts.push([c.map.lat, c.map.lng]); });
         S.config.zones.forEach(function (z) { (z.polygon || []).forEach(function (p) { pts.push(p); }); });
-        if (pts.length) map.fitBounds(L.latLngBounds(pts).pad(0.25), { maxZoom: 19 });
+        if (pts.length) map.fitBounds(L.latLngBounds(pts).pad(0.06), { maxZoom: 19 });
     }
 
     /* ---------------- donnees ---------------- */
     function filterParams() {
         var p = new URLSearchParams();
-        p.set("period", S.period);
-        if (S.period === "day") p.set("date", S.date);
+        // Jour en cours : "today" (fin ouverte) ; jour passe ou nuit : avec date
+        p.set("period", S.mode === "day" && !S.date ? "today" : S.mode);
+        if (S.mode === "night" || isPast()) p.set("date", selDate());
         if (S.type) p.set("type", S.type);
         if (S.zone) p.set("zone", S.zone);
         if (S.grp) p.set("group", S.grp);
@@ -262,11 +433,15 @@
         return getJSON(API.config).then(function (c) {
             S.config = c;
             S.config.groups = c.groups || [];
+            computeColors();
             fillSelects();
             renderArmPanel();
+            renderLegend();
+            updateFilterCount();
             drawZones();
             drawCams();
-            if (S.edit && !S.editGroup && !S.editZone && !S.drawing) renderConfig();
+            // Pas pendant une saisie (recherche) : le champ perdrait le curseur
+            if (S.edit && !S.editZone && !S.drawing && !$("dt-config-body").contains(document.activeElement)) renderConfig();
         });
     }
 
@@ -289,14 +464,17 @@
     }
 
     function loadOverview() {
+        var seq = ++S.ovSeq;
         return getJSON(API.overview + "?" + filterParams().toString()).then(function (ov) {
+            if (seq !== S.ovSeq) return;  // reponse d'un jour deja quitte
             S.overview = ov;
+            renderMasked(ov.masquees || {});
             renderKpis(ov);
             updateBadges(ov);
             renderLive(ov, false);
             drawZones();
             drawCams();
-        }).catch(function () { renderLive(null, true); });
+        }).catch(function () { if (seq === S.ovSeq) renderLive(null, true); });
     }
 
     function loadList(reset) {
@@ -310,7 +488,7 @@
         }
         return getJSON(API.episodes + "?" + p.toString()).then(function (d) {
             if (seq !== S.seq) return;
-            if (reset && S.period !== "day") notifyNew(d.items);
+            if (reset && !isPast()) notifyNew(d.items);
             S.items = reset ? d.items : S.items.concat(d.items);
             S.next = d.next;
             renderList();
@@ -325,6 +503,27 @@
     function refreshAll() {
         loadOverview();
         loadList(true);
+        loadDays();
+    }
+
+    // Ce que les filtres cachent sur la periode : annonce, affichable d'un clic
+    function renderMasked(m) {
+        var box = $("dt-masked");
+        box.textContent = "";
+        [["hors_planning", "hors planning", "hors planning", function () { S.planning = "all"; $("dt-planning").value = "all"; }],
+         ["ecartees", "ecartee par l'IA", "ecartees par l'IA", function () { S.ai = "all"; $("dt-ai").value = "all"; }],
+         ["cloturees", "cloturee", "cloturees", function () { S.status = ""; $("dt-status").value = ""; }]].forEach(function (x) {
+            if (!m[x[0]]) return;
+            var b = el("button", "", m[x[0]].toLocaleString("fr-FR") + " " + x[m[x[0]] > 1 ? 2 : 1]); b.type = "button"; b.title = "Afficher";
+            b.addEventListener("click", function () { x[3](); updateFilterCount(); refreshAll(); });
+            box.appendChild(b);
+        });
+        box.hidden = !box.children.length;
+        if (!box.hidden) {
+            var l = el("span", "dt-masked-l"); l.appendChild(icon("visibility_off")); l.appendChild(document.createTextNode("Masquees :"));
+            box.insertBefore(l, box.firstChild);
+            box.appendChild(el("span", "dt-masked-h", "cliquer pour afficher"));
+        }
     }
 
     /* ---------------- synthese ---------------- */
@@ -332,7 +531,7 @@
         var box = $("dt-live"), txt = $("dt-live-text");
         box.className = "dt-live";
         if (error) { box.classList.add("is-error"); txt.textContent = "Hors ligne"; return; }
-        if (S.period === "day") { box.classList.add("is-past"); txt.textContent = "Journee du " + S.date.split("-").reverse().join("/"); return; }
+        if (isPast()) { box.classList.add("is-past"); txt.textContent = periodText(); return; }
         if (ov.totals.active) { box.classList.add("is-alert"); txt.textContent = ov.totals.active + " intrusion" + (ov.totals.active > 1 ? "s" : "") + " en cours"; }
         else { box.classList.add("is-ok"); txt.textContent = "En direct - aucune intrusion en cours"; }
     }
@@ -353,24 +552,18 @@
         box.textContent = "";
         var t = ov.totals;
         box.appendChild(kpi("emergency", "#dc2626", t.active, "en cours", t.active > 0));
-        box.appendChild(kpi("mark_email_unread", "#b45309", t["new"], t.doutes ? "a traiter (dont " + t.doutes + " a verifier)" : "a traiter", t["new"] > 0));
+        var kn = kpi("mark_email_unread", "#b45309", t["new"], t.doutes ? "a traiter (dont " + t.doutes + " a verifier)" : "a traiter", t["new"] > 0);
+        kn.classList.add("is-link"); kn.title = S.status === "open" ? "Toutes les intrusions" : "Seulement celles a traiter";
+        kn.addEventListener("click", function () {
+            S.status = S.status === "open" ? "" : "open"; $("dt-status").value = S.status; updateFilterCount(); refreshAll();
+        });
+        box.appendChild(kn);
         box.appendChild(kpi("directions_walk", "#f97316", t.human, "pietons"));
         box.appendChild(kpi("directions_car", "#3b82f6", t.vehicle, "vehicules"));
         // Sans filtre IA, la liste masque les ecartees : le total aussi
         box.appendChild(kpi("shield", "#64748b", S.ai ? t.episodes : t.episodes - t.ecartees, "intrusions"));
-        // Oiseaux, grillage, reflets... : aucune alerte, hors liste par defaut,
-        // hors "en cours" / "a traiter" et pastilles. Clic = les afficher
-        if (t.ecartees && S.ai !== "ecartees") {
-            var ke = kpi("filter_alt_off", "#94a3b8", t.ecartees, "ecartees par l'IA (masquees)");
-            ke.classList.add("is-link");
-            ke.title = "Afficher les intrusions ecartees par l'IA";
-            ke.addEventListener("click", function () {
-                S.ai = "ecartees"; $("dt-ai").value = "ecartees"; updateFilterCount(); refreshAll();
-            });
-            box.appendChild(ke);
-        }
         var sp = el("div", "dt-kpi dt-kpi-spark");
-        sp.appendChild(el("div", "dt-kpi-l", "Activite " + (S.period === "day" ? "de la journee" : PERIOD_LABEL[S.period]) + (ov.period.step_min < 60 ? " (par " + ov.period.step_min + " min)" : " (par " + ov.period.step_min / 60 + " h)")));
+        sp.appendChild(el("div", "dt-kpi-l", "Activite : " + periodText().toLowerCase() + (ov.period.step_min < 60 ? " (par " + ov.period.step_min + " min)" : " (par " + ov.period.step_min / 60 + " h)")));
         var n = ov.period.bars, max = 1;
         for (var i = 0; i < n; i++) max = Math.max(max, ov.flow.human[i] + ov.flow.vehicle[i] + ov.flow.other[i]);
         var svg = svgEl("svg", { "class": "dt-spark", viewBox: "0 0 " + n + " 34", preserveAspectRatio: "none" });
@@ -392,13 +585,11 @@
     var PHONE_MQ = window.matchMedia("(max-width: 820px)");
     function isPhone() { return PHONE_MQ.matches; }
 
-    // Telephone : la periode quitte l'en-tete (trop etroit) pour les filtres
-    var periodHome = null;
-    function placePeriod() {
-        var p = $("dt-period");
-        if (!periodHome) periodHome = { parent: p.parentNode, next: p.nextSibling };
-        if (isPhone()) $("dt-filters").insertBefore(p, $("dt-filters").firstChild);
-        else if (p.parentNode !== periodHome.parent) periodHome.parent.insertBefore(p, periodHome.next);
+    // Journal replie (ordinateur) : la carte prend toute la largeur
+    function feedOff() { return document.body.classList.contains("dt-feed-off"); }
+    function setFeed(on, keep) {
+        document.body.classList.toggle("dt-feed-off", !on);
+        if (keep) try { localStorage.setItem("dt-feed", on ? "1" : "0"); } catch (e) { /* stockage bloque */ }
     }
 
     function setView(v) {
@@ -415,8 +606,20 @@
         document.body.classList.toggle("dt-sheet-open", open);
     }
 
+    // Nombre de filtres actifs et pastilles pour les retirer un a un
     function updateFilterCount() {
-        var n = [S.type, S.grp, S.zone, S.camera, S.ai, S.planning].filter(Boolean).length + (S.status !== "open" ? 1 : 0) + (S.period !== "today" ? 1 : 0);
+        var box = $("dt-chips"), n = 0;
+        box.textContent = "";
+        [["grp", "dt-group"], ["zone", "dt-zone"], ["camera", "dt-camera"], ["ai", "dt-ai"], ["planning", "dt-planning"], ["status", "dt-status"]].forEach(function (x) {
+            if (!S[x[0]]) return;
+            n++;
+            var sel = $(x[1]), o = sel.options[sel.selectedIndex];
+            var b = el("button", "dt-chip"); b.type = "button"; b.title = "Retirer ce filtre";
+            b.appendChild(el("span", "", o && o.value ? o.textContent : sel.getAttribute("aria-label")));
+            b.appendChild(icon("close"));
+            b.addEventListener("click", function () { S[x[0]] = ""; sel.value = ""; updateFilterCount(); refreshAll(); renderLegend(); });
+            box.appendChild(b);
+        });
         $("dt-filters-n").textContent = n ? String(n) : "";
     }
 
@@ -491,7 +694,7 @@
         S.config.groups.forEach(function (g) {
             var c = el("div", "dt-arm-card " + (g.armed ? "is-on" : "is-off"));
             var h = el("div", "dt-arm-head");
-            var sw = el("span", "sw"); sw.style.background = g.color; h.appendChild(sw);
+            var sw = el("span", "sw"); sw.style.background = gColor(g); h.appendChild(sw);
             h.appendChild(el("b", "", g.name));
             h.appendChild(stateChip(g));
             c.appendChild(h);
@@ -503,7 +706,7 @@
             var off = el("button", "dt-btn is-disarm"); off.type = "button";
             off.appendChild(icon("notifications_off")); off.appendChild(document.createTextNode("Desactiver " + armDur + " h"));
             off.addEventListener("click", function () {
-                showConfirmToast("Desactiver " + g.name + " pendant " + armDur + " h ? Les detections seront ignorees (ni photo, ni alerte).", { okLabel: "Desactiver", type: "warning" })
+                showConfirmToast("Desactiver " + g.name + " pendant " + armDur + " h ? Plus aucune alerte ; les detections restent dans le journal, hors planning.", { okLabel: "Desactiver", type: "warning" })
                     .then(function (ok) { if (ok) force(g, "off", armDur); });
             });
             acts.appendChild(on); acts.appendChild(off);
@@ -591,6 +794,7 @@
             var row = document.querySelector('#dt-detail-body .dt-detfb-row[data-k="' + it.k + '"]');
             if (!row || bx.closest("#dt-lightbox")) return;
             e.stopPropagation();
+            var det = row.closest("details"); if (det) det.open = true;
             row.scrollIntoView({ block: "nearest" });
             row.classList.remove("is-flash"); void row.offsetWidth; row.classList.add("is-flash");
         });
@@ -1143,7 +1347,7 @@
         if (S.groupBy === "group") {
             var ch = chanByKey(chanKey(ep));
             var gs = S.config.groups.filter(function (g) { return ch && (ch.groups || []).indexOf(g._id) >= 0; });
-            return gs.length ? gs.map(function (g) { return { key: g._id, label: g.name, color: g.color }; }) : [{ key: "_", label: "Hors groupe", color: "#94a3b8" }];
+            return gs.length ? gs.map(function (g) { return { key: g._id, label: g.name, color: gColor(g) }; }) : [{ key: "_", label: "Hors groupe", color: "#94a3b8" }];
         }
         if (S.groupBy === "zone") return ep.zones.length ? ep.zones.map(function (z) { return { key: z.id, label: z.name, color: z.color }; }) : [{ key: "_", label: "Hors zone", color: "#94a3b8" }];
         if (S.groupBy === "camera") return [{ key: chanKey(ep), label: ep.camera_name + (ep.channel_name ? " - " + ep.channel_name : ""), color: "#475569" }];
@@ -1159,13 +1363,21 @@
         if (!S.items.length) {
             var em = el("div", "dt-empty");
             em.appendChild(icon("verified_user"));
-            em.appendChild(el("div", "", S.status === "open" ? "Aucune intrusion a traiter." : "Aucune intrusion pour ces criteres."));
+            em.appendChild(el("div", "", S.status === "open" ? "Aucune intrusion a traiter." : "Aucune intrusion : " + periodText().toLowerCase() + "."));
             if (!S.config.channels.length) em.appendChild(el("div", "dt-help", "Aucune camera n'a l'usage Detection d'intrusion : activez-le sur un canal dans la page Cameras."));
             l.appendChild(em);
             return;
         }
         if (!S.groupBy) {
-            S.items.forEach(function (ep) { l.appendChild(card(ep)); });
+            var day = "";
+            S.items.forEach(function (ep) {
+                // Plusieurs jours a la suite (nuit, 24 h, 7 j) : un titre par jour
+                if (S.mode !== "day" && dayKey(ep.started_at) !== day) {
+                    day = dayKey(ep.started_at);
+                    l.appendChild(el("div", "dt-group-title", dayText(day, { weekday: "long", day: "numeric", month: "long" })));
+                }
+                l.appendChild(card(ep));
+            });
         } else {
             var groups = {}, order = [];
             S.items.forEach(function (ep) {
@@ -1294,6 +1506,8 @@
         var stage = el("div", "dt-stage");
         var side = el("div", "dt-zoom-wrap");
         var answers = el("div", "dt-answers");
+        // Questions d'entrainement de l'IA : rangees a part (bloc repliable de la fiche)
+        g.train = el("div", "dt-zoom-info");
         var strip = photos.length > 1 ? el("div", "dt-strip") : null;
         function nav(cls, ic, delta, label) {
             var b = el("button", "dt-nav " + cls); b.type = "button"; b.title = label; b.setAttribute("aria-label", label);
@@ -1319,6 +1533,7 @@
             zv.addEventListener("click", function () { openLightbox(photos, g.idx, "zoom"); });
             side.appendChild(zv);
             answers.textContent = "";
+            g.train.textContent = "";
             var info = el("div", "dt-zoom-info");
             // Qui dit quoi : la camera (cadre orange) contre l'IA, sur une ligne
             info.appendChild(el("span", "dt-ans-head", fmtTime(p.at) + (p.target_id ? " - cible " + p.target_id : "") +
@@ -1350,8 +1565,8 @@
             }
             if (g.ep) {
                 if (!pa && !p.verifying && !p.ai_failed) verifyPhoto(g, p, g.idx);
-                info.appendChild(photoTruthPicker(g, p, g.idx));
-                if (detOthers(p).length) info.appendChild(detFeedback(g, p, g.idx));
+                g.train.appendChild(photoTruthPicker(g, p, g.idx));
+                if (detOthers(p).length) g.train.appendChild(detFeedback(g, p, g.idx));
                 var ab = el("button", "dt-btn dt-annot-open"); ab.type = "button";
                 ab.appendChild(icon("ads_click"));
                 ab.appendChild(document.createTextNode(p.label ? "Corriger les cadres" : "Indiquer personne / vehicule"));
@@ -1359,7 +1574,7 @@
                     var i = g.idx;
                     openAnnotator(g.ep, i, function () { g.render(); refreshAi(g.ep); });
                 });
-                info.appendChild(ab);
+                g.train.appendChild(ab);
             }
             answers.appendChild(info);
             g.marks();
@@ -1415,10 +1630,30 @@
         bar.appendChild(nx);
         return bar;
     }
-    function openDetail(id) {
+    // Intrusion voisine dans la liste (fleches de la fiche)
+    function neighbour(n) {
+        var i = S.items.map(function (x) { return x.id; }).indexOf(S.openId);
+        return i < 0 ? null : S.items[i + n] || null;
+    }
+    function syncStep() {
+        $("dt-ep-prev").disabled = !neighbour(-1); $("dt-ep-next").disabled = !neighbour(1);
+    }
+    function foldOpen(key) { try { return localStorage.getItem(key) === "1"; } catch (e) { return false; } }
+    function fold(title, key, open) {
+        var d = el("details", "dt-fold"), sm = el("summary", "", title);
+        d.appendChild(sm); d.open = !!open;
+        // Seul un clic de l'operateur est retenu (pas une ouverture automatique)
+        if (key) sm.addEventListener("click", function () { try { localStorage.setItem(key, d.open ? "0" : "1"); } catch (e) { /* stockage bloque */ } });
+        return d;
+    }
+    var feedAuto = false;
+    // syncDay : lien direct (alerte, WhatsApp), le journal se place sur ce jour
+    function openDetail(id, syncDay) {
         if (back && back.id !== id) back = null;
+        if (feedOff()) { feedAuto = true; setFeed(true); }
         S.openId = id;
         renderList();
+        syncStep();
         var box = $("dt-detail"), body = $("dt-detail-body"), foot = $("dt-detail-foot");
         box.hidden = false;
         syncSheet();
@@ -1427,6 +1662,11 @@
         body.appendChild(el("div", "dt-skel"));
         getJSON(API.episodes + "/" + id).then(function (ep) {
             if (S.openId !== id) return;
+            if (syncDay && !isToday(ep.started_at)) {
+                setMode("day"); S.date = dayKey(ep.started_at);
+                if (ep.armed === false) { S.planning = "all"; $("dt-planning").value = "all"; updateFilterCount(); }
+                renderNav(); refreshAll();
+            }
             body.textContent = "";
             var bb = backBar();
             if (bb) body.appendChild(bb);
@@ -1450,14 +1690,6 @@
              [String(ep.targets || 1), "cible" + (ep.targets > 1 ? "s" : "") + " detectee" + (ep.targets > 1 ? "s" : "")]].forEach(function (f) {
                 var d = el("div", "dt-fact"); d.appendChild(el("b", "", f[0])); d.appendChild(el("span", "", f[1])); facts.appendChild(d);
             });
-            body.appendChild(facts);
-            if (ep.ai) {
-                var aiSec = el("div");
-                aiSec.appendChild(el("h4", "dt-sec", "Verification IA"));
-                aiSec.appendChild(aiPanel(ep));
-                body.appendChild(aiSec);
-            }
-
             var where = el("div");
             where.appendChild(el("h4", "dt-sec", "Ou"));
             where.appendChild(el("div", "", ep.camera_name + (ep.channel_name ? " - " + ep.channel_name : "") + " (canal " + ep.channel + ")"));
@@ -1467,12 +1699,22 @@
             where.appendChild(zr);
             if (ep.target_pos) where.appendChild(el("div", "dt-help", "Cible estimee (point rouge sur la carte) : a " + ep.target_pos.dist_m +
                 " m de la camera, a " + ep.target_pos.err_m + " m pres"));
+            where.appendChild(el("div", "dt-help", ep.armed === false ? "Hors planning : aucune alerte envoyee"
+                : ep.ai && ep.ai.status === "filtered" ? "Filtree par l'IA : aucune alerte envoyee" : "Dans le planning : alerte envoyee"));
             body.appendChild(where);
+            body.appendChild(facts);
             body.appendChild(fieldDispatchPanel(ep));
+            // Avis et entrainement de l'IA : replies, sauf si l'IA hesite ou si
+            // l'operateur vient de la galerie d'entrainement
+            if (ep.ai || gallery) {
+                var tr = fold("C'est quoi ? Repondre et entrainer l'IA", "dt-fold-ia", back || aiDoubt(ep.ai) || foldOpen("dt-fold-ia"));
+                if (gallery) tr.appendChild(gallery.train);
+                if (ep.ai) tr.appendChild(aiPanel(ep));
+                body.appendChild(tr);
+            }
 
             if (ep.messages && ep.messages.length) {
-                var tl = el("div");
-                tl.appendChild(el("h4", "dt-sec", "Detections"));
+                var tl = fold("Messages de la camera (" + ep.messages.length + ")", "dt-fold-msg", foldOpen("dt-fold-msg"));
                 var list = el("div", "dt-timeline");
                 ep.messages.forEach(function (m) {
                     var r = el("div");
@@ -1509,6 +1751,7 @@
             foot.appendChild(acts);
             // Centrer la carte sur la camera, ou sur la cible si le canal est cale
             var ch = chanByKey(chanKey(ep));
+            S.openCam = ep.camera_id; drawCams();  // camera de la fiche reperee sur la carte
             if (!layers.target) layers.target = L.layerGroup().addTo(map);
             layers.target.clearLayers();
             var tp = ep.target_pos;
@@ -1527,7 +1770,8 @@
     function closeDetail(stay) {
         var bk = back;
         back = null;
-        $("dt-detail").hidden = true; S.openId = null; gallery = null; syncSheet(); renderList();
+        $("dt-detail").hidden = true; S.openId = null; S.openCam = null; gallery = null; syncSheet(); renderList(); drawCams();
+        if (feedAuto) { feedAuto = false; setFeed(false); }
         if (layers.target) layers.target.clearLayers();
         if (bk && !stay && bk.onBack) bk.onBack();
     }
@@ -1579,14 +1823,14 @@
     function setEdit(on) {
         S.edit = on;
         $("dt-edit-btn").classList.toggle("active", on);
-        $("dt-config").hidden = !on;
         if (on && isPhone()) setView("map");
+        if (on) { closeDetail(true); renderConfig(); } else { S.placing = null; hint(""); endDrawing(); setEditZone(null); }
+        $("dt-config").hidden = !on;
         syncSheet();
         if (map) setTimeout(function () { map.invalidateSize(); }, 80);
-        if (on) { closeDetail(true); renderConfig(); } else { stopPlacing(); cancelDrawing(); S.editZone = null; }
-        drawCams();
-        drawZones();
+        redrawMap();
     }
+    function redrawMap() { drawCams(); drawZones(); }
 
     function hint(text) {
         var h = document.querySelector(".dt-map-hint");
@@ -1595,139 +1839,162 @@
         h.hidden = !text;
     }
 
+    // Trois onglets : groupes et horaires, cameras, zones. Le formulaire d'une
+    // zone prend toute la place du volet.
     function renderConfig() {
-        var body = $("dt-config-body");
+        var body = $("dt-config-body"), top = body.scrollTop;
         body.textContent = "";
-        var s1 = el("div");
-        s1.appendChild(el("h4", "dt-sec", "Cameras en detection"));
-        if (!S.config.channels.length) s1.appendChild(el("p", "dt-help", "Aucun canal n'a l'usage Detection d'intrusion. Activez-le dans la page Cameras."));
-        devices().forEach(function (ch) {
-            var it = el("div", "dt-cfg-item" + (S.placing === ch.id ? " is-placing" : ""));
-            it.appendChild(icon(ch.map ? "location_on" : "location_off"));
-            var g = el("div", "grow");
-            g.appendChild(el("b", "", ch.name));
-            g.appendChild(el("span", "sub", (ch.channels.length > 1 ? ch.channels.length + " canaux : " : "") +
-                ch.channels.map(function (x) { return x.channel_name; }).join(", ") + " - " + (ch.path || "sans chemin")));
-            g.appendChild(el("span", "sub", ch.map_source === "geo" ? "Position : couche GPS des cameras (" + (ch.geo_name || "par IP") + ")"
-                : ch.map_source === "manual" ? "Position : placee a la main" : "Aucune position (absente de la couche GPS)"));
-            it.appendChild(g);
-            var b = el("button", "dt-btn"); b.type = "button";
-            b.textContent = S.placing === ch.id ? "Cliquez la carte" : ch.map ? "Deplacer" : "Placer";
-            b.addEventListener("click", function () { startPlacing(ch); });
-            it.appendChild(b);
-            // Zones de detection de cette IP : un ou plusieurs polygones
-            var mine = zonesOfDevice(ch);
-            if (mine.length) g.appendChild(el("span", "sub", mine.length + " zone(s) : " + mine.map(function (z) { return z.name; }).join(", ")));
-            var dz = el("button", "dt-icon-btn"); dz.type = "button"; dz.title = "Dessiner une zone de detection pour cette camera";
-            dz.appendChild(icon("draw"));
-            dz.addEventListener("click", function () {
-                startDrawing({ _id: "", name: ch.name + " - zone " + (mine.length + 1), color: "#d97706", notes: "",
-                    links: ch.channels.map(function (x) { return { camera_id: x.camera_id, channel: x.channel, regions: [] }; }) });
-            });
-            it.appendChild(dz);
-            // Intrusion de TEST sur le mur TV (/intrusions-mur) : ni alerte,
-            // ni liste, ni compteurs ; derniere photo reelle de la camera
-            var tm = el("button", "dt-icon-btn"); tm.type = "button";
-            tm.title = "Tester sur le mur TV : fausse intrusion affichee 90 s sur /intrusions-mur (aucune alerte)";
-            tm.appendChild(icon("connected_tv"));
-            tm.addEventListener("click", function () {
-                send("POST", "/api/detection/test-mur", { camera_id: ch.id }).then(function (r) {
-                    toast("success", "Intrusion de test sur le mur TV pendant " + r.duree_s + " s" +
-                        (r.photo ? " (derniere photo de la camera)" : " (pas encore de photo pour cette camera)"));
-                }).catch(function (e) { toast("error", e.message); });
-            });
-            it.appendChild(tm);
-            // Calage image -> sol : position estimee des cibles (detection_calib)
-            if (ch.map) {
-                var nc = ch.channels.filter(function (x) { return x.calibrated; }).length;
-                var cb = el("button", "dt-icon-btn" + (nc ? " is-on" : "")); cb.type = "button";
-                cb.title = "Position des cibles : caler la photo sur la carte" + (nc ? " (" + nc + "/" + ch.channels.length + " canal(aux) cale(s))" : " (non cale)");
-                cb.appendChild(icon("pin_drop"));
-                cb.addEventListener("click", function () {
-                    var first = Math.max(0, ch.channels.findIndex(function (x) { return !x.calibrated; }));
-                    openCalib(ch, nc === ch.channels.length ? 0 : first);
-                });
-                it.appendChild(cb);
-                if (nc) g.appendChild(el("span", "sub", "Cibles placees par calage : " + nc + "/" + ch.channels.length + " canal(aux)"));
-            }
-            // Sur place, devant la camera : position GPS du telephone
-            if (navigator.geolocation && window.isSecureContext) {
-                var gps = el("button", "dt-icon-btn"); gps.type = "button"; gps.title = "Placer a ma position (GPS)";
-                gps.appendChild(icon("my_location"));
-                gps.addEventListener("click", function () {
-                    toast("info", "Localisation en cours...");
-                    navigator.geolocation.getCurrentPosition(function (pos) {
-                        var acc = Math.round(pos.coords.accuracy);
-                        if (acc > 50) toast("warning", "Precision faible (" + acc + " m) : ajustez ensuite en faisant glisser la camera");
-                        savePosition(ch, pos.coords.latitude, pos.coords.longitude);
-                        map.setView([pos.coords.latitude, pos.coords.longitude], 19);
-                    }, function (err) {
-                        toast("error", "Position indisponible : " + (err.code === 1 ? "autorisation refusee" : err.message));
-                    }, { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 });
-                });
-                it.appendChild(gps);
-            }
-            if (ch.map_source === "manual") {
-                var rm = el("button", "dt-icon-btn"); rm.type = "button"; rm.title = "Oublier la position manuelle (retour a la couche GPS si la camera y figure)"; rm.appendChild(icon("undo"));
-                rm.addEventListener("click", function () { savePosition(ch, null, null); });
-                it.appendChild(rm);
-            }
-            s1.appendChild(it);
-        });
-        body.appendChild(s1);
-        if (S.config.channels.some(function (c) { return c.map; })) s1.appendChild(el("p", "dt-help", "Astuce : en mode configuration, les cameras placees se deplacent aussi par glisser-deposer."));
+        Array.prototype.forEach.call(document.querySelectorAll("#dt-cfg-tabs button"), function (b) { b.classList.toggle("active", b.dataset.cfg === S.cfgTab); });
+        if (S.editZone) { body.appendChild(zoneForm(S.editZone)); body.scrollTop = 0; return; }
+        if (S.cfgTab === "groups") configGroups(body);
+        else if (S.cfgTab === "cams") configCams(body);
+        else configZones(body);
+        body.scrollTop = top;
+    }
+    function setCfgTab(t) {
+        S.cfgTab = t; S.placing = null; hint("");
+        setEditZone(null);
+        renderConfig();
+        $("dt-config-body").scrollTop = 0;
+        redrawMap();
+    }
+    function cfgButton(ic, text, cb, cls) {
+        var b = el("button", "dt-btn" + (cls ? " " + cls : "")); b.type = "button";
+        b.appendChild(icon(ic)); b.appendChild(document.createTextNode(text));
+        b.addEventListener("click", cb);
+        return b;
+    }
+    function swatch(color) { var s = el("span", "dt-swatch"); s.style.background = color; return s; }
 
-        // Ordre du volet : 1 groupes et horaires, 2 cameras sur la carte, 3 zones
-        s1.querySelector(".dt-sec").textContent = "2. Placer les cameras sur la carte";
-        var sg = el("div");
-        sg.appendChild(el("h4", "dt-sec", "1. Groupes et horaires de detection"));
-        sg.appendChild(el("p", "dt-help", "Un groupe rassemble des cameras et dit QUAND la detection est active (ex. la nuit). Hors de ces horaires, tout est ignore : ni photo, ni intrusion, ni alerte. Une camera dans aucun groupe est active en permanence."));
+    function configGroups(body) {
+        body.appendChild(el("p", "dt-help", "Un groupe dit QUAND ses cameras declenchent une alerte (ex. la nuit). En dehors, les detections sont gardees dans le journal (hors planning), sans alerte. Une camera sans groupe est active en permanence."));
         S.config.groups.forEach(function (g) {
             var it = el("div", "dt-cfg-item");
-            var sw = el("span"); sw.style.cssText = "width:14px;height:14px;border-radius:3px;flex:none;background:" + g.color;
-            it.appendChild(sw);
+            it.appendChild(swatch(gColor(g)));
             var gr = el("div", "grow");
             gr.appendChild(el("b", "", g.name));
-            gr.appendChild(el("span", "sub", g.members.length + " camera(s) - " + g.state_label));
+            gr.appendChild(el("span", "sub", g.members.length + " canal(aux) - " + g.state_label));
             it.appendChild(gr);
             it.appendChild(stateChip(g));
-            var b = el("button", "dt-btn"); b.type = "button"; b.textContent = "Modifier";
+            var b = el("button", "dt-btn", "Modifier"); b.type = "button";
             b.addEventListener("click", function () { openGroupForm(g); });
             it.appendChild(b);
-            sg.appendChild(it);
+            body.appendChild(it);
         });
-        {
-            var addg = el("button", "dt-btn"); addg.type = "button"; addg.style.marginTop = "6px";
-            addg.appendChild(icon("group_add")); addg.appendChild(document.createTextNode("Nouveau groupe"));
-            addg.addEventListener("click", function () { openGroupForm(newGroupDraft()); });
-            sg.appendChild(addg);
-        }
-        body.insertBefore(sg, body.firstChild);
+        body.appendChild(cfgButton("group_add", "Nouveau groupe", function () { openGroupForm(newGroupDraft()); }, "dt-self"));
+    }
 
-        var s2 = el("div");
-        s2.appendChild(el("h4", "dt-sec", "3. Zones (facultatif)"));
-        s2.appendChild(el("p", "dt-help", "Dessinez un perimetre sur la carte et liez-le aux cameras qui le surveillent, pour filtrer les intrusions et les alertes par zone."));
+    function searchBox(placeholder, value, cb) {
+        var i = document.createElement("input");
+        i.type = "search"; i.className = "dt-search"; i.placeholder = placeholder; i.value = value || ""; i.setAttribute("aria-label", placeholder);
+        i.addEventListener("input", function () { cb(i.value); });
+        return i;
+    }
+    function norm(t) { return (t || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, ""); }
+
+    function configCams(body) {
+        var devs = devices(), miss = devs.filter(function (d) { return !d.map; }).length;
+        if (!devs.length) { body.appendChild(el("p", "dt-help", "Aucun canal n'a l'usage Detection d'intrusion. Activez-le dans la page Cameras.")); return; }
+        var list = el("div", "dt-cfg-list");
+        function fill() {
+            list.textContent = "";
+            var q = norm(S.cfgQ);
+            var shown = devs.filter(function (d) {
+                return (!S.cfgNoPos || !d.map) && (!q || norm(d.name + " " + d.channels.map(function (c) { return c.channel_name; }).join(" ") + " " +
+                    groupsOfDevice(d).map(function (g) { return g.name; }).join(" ")).indexOf(q) >= 0);
+            });
+            shown.forEach(function (d) { list.appendChild(camRow(d, fill)); });
+            if (!shown.length) list.appendChild(el("p", "dt-help", "Aucune camera ne correspond."));
+        }
+        body.appendChild(searchBox("Chercher parmi " + devs.length + " cameras (nom ou groupe)", S.cfgQ, function (v) { S.cfgQ = v; fill(); }));
+        if (miss || S.cfgNoPos) {
+            var l = el("label", "dt-link-row"), cb = document.createElement("input"); cb.type = "checkbox"; cb.checked = S.cfgNoPos;
+            cb.addEventListener("change", function () { S.cfgNoPos = cb.checked; fill(); });
+            l.appendChild(cb); l.appendChild(el("span", "", "Seulement les " + miss + " cameras absentes de la carte"));
+            body.appendChild(l);
+        }
+        body.appendChild(el("p", "dt-help", "Cliquez une camera pour ses actions. Dans cet onglet, une camera se deplace aussi en la glissant sur la carte (confirmation demandee)."));
+        body.appendChild(list);
+        fill();
+    }
+    function camRow(ch, refill) {
+        var open = S.cfgOpen === ch.id, gs = groupsOfDevice(ch), mine = zonesOfDevice(ch);
+        var it = el("div", "dt-cam-row" + (open ? " is-open" : "") + (S.placing === ch.id ? " is-placing" : ""));
+        var h = el("button", "dt-cam-head"); h.type = "button"; h.setAttribute("aria-expanded", open ? "true" : "false");
+        h.appendChild(swatch(gs.length ? gColor(gs[0]) : "#94a3b8"));
+        h.appendChild(el("b", "", ch.name));
+        h.appendChild(el("span", "sub", gs.map(function (g) { return g.name; }).join(", ") || "sans groupe"));
+        if (!ch.map) { var no = icon("location_off"); no.title = "Absente de la carte"; h.appendChild(no); }
+        h.appendChild(icon(open ? "expand_less" : "expand_more"));
+        h.addEventListener("click", function () {
+            S.cfgOpen = open ? null : ch.id;
+            if (!open && ch.map) map.panTo([ch.map.lat, ch.map.lng]);
+            refill();
+        });
+        it.appendChild(h);
+        if (!open) return it;
+        var nc = ch.channels.filter(function (x) { return x.calibrated; }).length;
+        var d = el("div", "dt-cam-more");
+        d.appendChild(el("span", "sub", (ch.channels.length > 1 ? ch.channels.length + " canaux : " : "Canal : ") + ch.channels.map(function (x) { return x.channel_name; }).join(", ")));
+        d.appendChild(el("span", "sub", ch.map_source === "geo" ? "Position : couche GPS des cameras (" + (ch.geo_name || "par IP") + ")"
+            : ch.map_source === "manual" ? "Position : placee a la main" : "Aucune position (absente de la couche GPS)"));
+        if (mine.length) d.appendChild(el("span", "sub", "Zone(s) : " + mine.map(function (z) { return z.name; }).join(", ")));
+        if (nc) d.appendChild(el("span", "sub", "Cibles placees par calage : " + nc + "/" + ch.channels.length + " canal(aux)"));
+        var acts = el("div", "dt-actions");
+        acts.appendChild(cfgButton("location_on", S.placing === ch.id ? "Cliquez la carte" : ch.map ? "Deplacer" : "Placer", function () { startPlacing(ch); }, ch.map ? "" : "dt-btn-primary"));
+        // Zones de detection de cette IP : un ou plusieurs polygones
+        acts.appendChild(cfgButton("draw", "Dessiner une zone", function () {
+            startDrawing({ _id: "", name: ch.name + " - zone " + (mine.length + 1), color: "#d97706", notes: "",
+                links: ch.channels.map(function (x) { return { camera_id: x.camera_id, channel: x.channel, regions: [] }; }) });
+        }));
+        // Calage image -> sol : position estimee des cibles (detection_calib)
+        if (ch.map) acts.appendChild(cfgButton("pin_drop", nc ? "Calage photo (" + nc + "/" + ch.channels.length + ")" : "Caler la photo", function () {
+            openCalib(ch, nc === ch.channels.length ? 0 : Math.max(0, ch.channels.findIndex(function (x) { return !x.calibrated; })));
+        }));
+        // Intrusion de TEST sur le mur TV (/intrusions-mur) : ni alerte,
+        // ni liste, ni compteurs ; derniere photo reelle de la camera
+        acts.appendChild(cfgButton("connected_tv", "Tester sur le mur TV", function () {
+            send("POST", "/api/detection/test-mur", { camera_id: ch.id }).then(function (r) {
+                toast("success", "Intrusion de test sur le mur TV pendant " + r.duree_s + " s" +
+                    (r.photo ? " (derniere photo de la camera)" : " (pas encore de photo pour cette camera)"));
+            }).catch(function (e) { toast("error", e.message); });
+        }));
+        // Sur place, devant la camera : position GPS du telephone
+        if (navigator.geolocation && window.isSecureContext) acts.appendChild(cfgButton("my_location", "A ma position", function () {
+            toast("info", "Localisation en cours...");
+            navigator.geolocation.getCurrentPosition(function (pos) {
+                var acc = Math.round(pos.coords.accuracy);
+                if (acc > 50) toast("warning", "Precision faible (" + acc + " m) : ajustez ensuite en faisant glisser la camera");
+                savePosition(ch, pos.coords.latitude, pos.coords.longitude);
+                map.setView([pos.coords.latitude, pos.coords.longitude], 19);
+            }, function (err) {
+                toast("error", "Position indisponible : " + (err.code === 1 ? "autorisation refusee" : err.message));
+            }, { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 });
+        }));
+        if (ch.map_source === "manual") acts.appendChild(cfgButton("undo", "Oublier la position manuelle", function () { savePosition(ch, null, null); }));
+        d.appendChild(acts);
+        it.appendChild(d);
+        return it;
+    }
+
+    function configZones(body) {
+        body.appendChild(el("p", "dt-help", "Facultatif : un perimetre dessine sur la carte et lie a des cameras, pour filtrer les intrusions et les alertes. Les horaires, eux, se reglent par groupe."));
+        body.appendChild(cfgButton("draw", "Dessiner une zone", function () { startDrawing(null); }, "dt-btn-primary dt-self"));
         S.config.zones.forEach(function (z) {
             var it = el("div", "dt-cfg-item");
-            var sw = el("span"); sw.style.cssText = "width:14px;height:14px;border-radius:3px;background:" + z.color;
-            it.appendChild(sw);
+            it.appendChild(swatch(z.color));
             var g = el("div", "grow");
             g.appendChild(el("b", "", z.name));
             g.appendChild(el("span", "sub", z.links.length + " canal(aux) lie(s)"));
             it.appendChild(g);
-            var b = el("button", "dt-btn"); b.type = "button"; b.textContent = "Modifier";
-            b.addEventListener("click", function () { openZoneForm(z); });
+            var b = el("button", "dt-btn", "Modifier"); b.type = "button";
+            b.addEventListener("click", function () {
+                openZoneForm(z);
+                if (z.polygon && z.polygon.length) map.fitBounds(L.latLngBounds(z.polygon).pad(0.4), { maxZoom: 19, paddingTopLeft: isPhone() ? [0, 0] : [470, 0] });
+            });
             it.appendChild(b);
-            s2.appendChild(it);
+            body.appendChild(it);
         });
-        if (S.editZone) s2.appendChild(zoneForm(S.editZone));
-        else {
-            var add = el("button", "dt-btn"); add.type = "button"; add.style.marginTop = "6px";
-            add.appendChild(icon("draw")); add.appendChild(document.createTextNode("Dessiner une zone"));
-            add.addEventListener("click", function () { startDrawing(null); });
-            s2.appendChild(add);
-        }
-        body.appendChild(s2);
     }
 
     /* ---------------- Calage image -> sol (detection_calib.py) ----------------
@@ -1930,12 +2197,13 @@
     }
 
     function startPlacing(dv) {
-        cancelDrawing();
+        endDrawing();
         S.placing = dv.id;
         hint("Cliquez sur la carte a l'emplacement de " + dv.name + (dv.channels.length > 1 ? " (ses " + dv.channels.length + " canaux)" : ""));
         renderConfig();
+        redrawMap();
     }
-    function stopPlacing() { S.placing = null; hint(""); }
+    function stopPlacing() { S.placing = null; hint(""); redrawMap(); }
 
     function savePosition(dv, lat, lng) {
         send("PUT", API.cameras + dv.id + "/position", lat == null ? {} : { lat: lat, lng: lng }).then(function () {
@@ -1944,38 +2212,107 @@
         }).catch(function (e) { toast("error", e.message); });
     }
 
+    /* Trace d'une zone : volet efface, barre sur la carte, clics reserves au
+       trace (cameras et zones existantes ne reagissent plus). Terminer =
+       bouton, double-clic, Entree ou clic sur le premier point. */
     function startDrawing(zone) {
-        stopPlacing();
-        S.drawing = { zone: zone, points: [] };
-        hint("Cliquez les sommets de la zone" + (zone && zone.name ? " (" + zone.name + ")" : "") + ", puis Terminer (au moins 3 points)");
+        S.placing = null; hint("");
+        setEditZone(null);
+        S.cfgTab = "zones";
+        S.drawing = { zone: zone ? JSON.parse(JSON.stringify(zone)) : null, points: [], cursor: null };
+        $("dt-config").hidden = true;
+        document.body.classList.add("dt-drawing");
+        map.doubleClickZoom.disable();
+        syncSheet();
+        redrawMap();
         renderDrawing();
-        var body = $("dt-config-body");
-        var bar = el("div", "dt-actions");
-        var fin = el("button", "dt-btn dt-btn-primary", "Terminer"); fin.type = "button";
-        fin.addEventListener("click", finishDrawing);
-        var undo = el("button", "dt-btn", "Annuler le dernier point"); undo.type = "button";
-        undo.addEventListener("click", function () { S.drawing.points.pop(); renderDrawing(); });
-        var cancel = el("button", "dt-btn", "Abandonner"); cancel.type = "button";
-        cancel.addEventListener("click", function () { cancelDrawing(); renderConfig(); });
-        bar.appendChild(fin); bar.appendChild(undo); bar.appendChild(cancel);
-        body.insertBefore(bar, body.firstChild);
     }
     function renderDrawing() {
         layers.draw.clearLayers();
+        var bar = $("dt-drawbar");
+        bar.hidden = !S.drawing;
+        bar.textContent = "";
         if (!S.drawing) return;
-        var pts = S.drawing.points;
-        pts.forEach(function (p) { L.circleMarker(p, { radius: 5, color: "#f59e0b", fillOpacity: 1 }).addTo(layers.draw); });
-        if (pts.length > 1) L.polyline(pts.concat(pts.length > 2 ? [pts[0]] : []), { color: "#f59e0b", dashArray: "6 4" }).addTo(layers.draw);
+        var pts = S.drawing.points, n = pts.length;
+        bar.appendChild(el("span", "dt-drawbar-t", n === 0 ? "Cliquez sur la carte le premier point du contour" + (S.drawing.zone && S.drawing.zone.name ? " (" + S.drawing.zone.name + ")" : "")
+            : n < 3 ? n + " point" + (n > 1 ? "s" : "") + ", encore " + (3 - n) + " au moins" : n + " points : Terminer, ou double-clic"));
+        var undo = cfgButton("undo", "Dernier point", undoPoint); undo.disabled = !n; bar.appendChild(undo);
+        bar.appendChild(cfgButton("close", "Abandonner", abandonDrawing));
+        var fin = cfgButton("check", "Terminer", finishDrawing, "dt-btn-primary"); fin.disabled = n < 3; bar.appendChild(fin);
+        if (n > 1) L.polyline(pts, { color: "#f59e0b", weight: 3, interactive: false }).addTo(layers.draw);
+        pts.forEach(function (p, i) {
+            var first = i === 0 && n >= 3;
+            var m = L.circleMarker(p, { radius: first ? 9 : 5, color: "#fff", weight: 2, fillColor: "#f59e0b", fillOpacity: 1, interactive: first });
+            if (first) m.on("click", function (e) { L.DomEvent.stopPropagation(e); finishDrawing(); });
+            m.addTo(layers.draw);
+        });
+        S.drawing.guide = L.polyline([], { color: "#f59e0b", weight: 2, dashArray: "6 5", interactive: false }).addTo(layers.draw);
+        renderGuide();
     }
-    function cancelDrawing() { S.drawing = null; layers.draw && layers.draw.clearLayers(); hint(""); }
-    function finishDrawing() {
-        if (!S.drawing || S.drawing.points.length < 3) { toast("warning", "Au moins 3 points"); return; }
-        var z = S.drawing.zone || { _id: "", name: "", color: "#d97706", links: [], notes: "" };
-        z = JSON.parse(JSON.stringify(z));
-        z.polygon = S.drawing.points.map(function (p) { return [p.lat, p.lng]; });
-        cancelDrawing();
-        S.editZone = z;
+    // Trait vers la souris, et fermeture du contour
+    function renderGuide() {
+        var d = S.drawing;
+        if (!d || !d.guide || !d.points.length) return;
+        var line = [d.points[d.points.length - 1]];
+        if (d.cursor) line.push(d.cursor);
+        if (d.points.length > 1) line.push(d.points[0]);
+        d.guide.setLatLngs(line);
+    }
+    function undoPoint() { if (S.drawing && S.drawing.points.length) { S.drawing.points.pop(); renderDrawing(); } }
+    function endDrawing() {
+        if (!S.drawing) return;
+        S.drawing = null;
+        document.body.classList.remove("dt-drawing");
+        map.doubleClickZoom.enable();
+        $("dt-config").hidden = !S.edit;
+        syncSheet();
+        renderDrawing();
+    }
+    function abandonDrawing() {
+        var z = S.drawing && S.drawing.zone;
+        endDrawing();
+        // Contour refait puis abandonne : on retrouve la zone telle qu'elle etait
+        setEditZone(z && z.polygon ? z : null);
         renderConfig();
+        redrawMap();
+    }
+    function inPolygon(pt, poly) {
+        var c = false;
+        for (var i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+            if ((poly[i][0] > pt.lat) !== (poly[j][0] > pt.lat) &&
+                pt.lng < (poly[j][1] - poly[i][1]) * (pt.lat - poly[i][0]) / (poly[j][0] - poly[i][0]) + poly[i][1]) c = !c;
+        }
+        return c;
+    }
+    function finishDrawing() {
+        if (!S.drawing) return;
+        if (S.drawing.points.length < 3) { toast("warning", "Au moins 3 points"); return; }
+        var z = S.drawing.zone || { _id: "", name: "", color: "#d97706", links: [], notes: "" };
+        z.polygon = S.drawing.points.map(function (p) { return [p.lat, p.lng]; });
+        endDrawing();
+        // Nouvelle zone : les cameras situees dans le contour sont proposees
+        if (!z._id && !(z.links || []).length) {
+            z.links = S.config.channels.filter(function (c) { return c.map && inPolygon(c.map, z.polygon); })
+                .map(function (c) { return { camera_id: c.camera_id, channel: c.channel, regions: [] }; });
+        }
+        setEditZone(z);
+        renderConfig();
+        redrawMap();
+        var n = document.querySelector("#dt-config-body .dt-zone-form input"); if (n && !isPhone()) n.focus();
+    }
+    // Zone en cours de modification : contour dans layers.draw, sommets deplacables
+    function setEditZone(z) {
+        S.editZone = z;
+        layers.draw.clearLayers();
+        if (!z || !z.polygon || z.polygon.length < 3) return;
+        var poly = L.polygon(z.polygon, { color: z.color, weight: 3, dashArray: "6 4", fillColor: z.color, fillOpacity: 0.2, interactive: false }).addTo(layers.draw);
+        S.editShape = poly;
+        z.polygon.forEach(function (p, i) {
+            var m = L.marker(p, { draggable: true, zIndexOffset: 900, icon: L.divIcon({ className: "dt-vertex", iconSize: [14, 14], iconAnchor: [7, 7] }) });
+            m.bindTooltip("Glisser pour ajuster", { className: "dt-tip", direction: "top", offset: [0, -6] });
+            m.on("drag", function () { var q = m.getLatLng(); z.polygon[i] = [q.lat, q.lng]; poly.setLatLngs(z.polygon); });
+            m.addTo(layers.draw);
+        });
     }
 
     /* ---------------- groupe et planning (fenetre dediee) ---------------- */
@@ -2004,7 +2341,8 @@
 
     function newGroupDraft() {
         var d = orStr(dayString(0, 6), dayString(22, 24));
-        return { _id: "", name: "", color: "#2563eb", members: [],
+        var used = S.config.groups.map(function (g) { return gColor(g); });
+        return { _id: "", name: "", color: PALETTE.filter(function (c) { return used.indexOf(c) < 0; })[0] || PALETTE[0], members: [],
             arming: { mode: "schedule", weeks: [{ id: "w1", name: "Semaine normale", grid: [d, d, d, d, d, d, d] }],
                 default_week: "w1", exceptions: [], holidays: "normal", override: null } };
     }
@@ -2062,7 +2400,13 @@
         side.appendChild(el("div", "dt-sec", "Cameras du groupe"));
         var keys = (g.members || []).map(function (m) { return m.key || (m.camera_id + ":" + m.channel); });
         if (!S.config.channels.length) side.appendChild(el("p", "dt-help", "Aucune camera en detection : activez l'usage Detection d'intrusion sur un canal (page Cameras)."));
-        S.config.channels.forEach(function (ch) {
+        // Cameras du groupe d'abord, puis les autres ; recherche au-dela de 12
+        var camBox = el("div", "dt-plan-cams");
+        if (S.config.channels.length > 12) side.appendChild(searchBox("Chercher une camera", "", function (v) {
+            Array.prototype.forEach.call(camBox.children, function (r) { r.hidden = norm(r.textContent).indexOf(norm(v)) < 0; });
+        }));
+        side.appendChild(camBox);
+        S.config.channels.slice().sort(function (a, b) { return (keys.indexOf(b.key) >= 0) - (keys.indexOf(a.key) >= 0); }).forEach(function (ch) {
             var r = el("label", "dt-link-row");
             var cb = document.createElement("input"); cb.type = "checkbox"; cb.checked = keys.indexOf(ch.key) >= 0;
             cb.addEventListener("change", function () {
@@ -2071,12 +2415,12 @@
                 planDirty();
             });
             r.appendChild(cb); r.appendChild(el("span", "", ch.camera_name + " - " + ch.channel_name));
-            side.appendChild(r);
+            camBox.appendChild(r);
         });
 
         side.appendChild(el("div", "dt-sec", "Mode"));
         var modes = el("div", "dt-mode dt-mode-col");
-        [["schedule", "Selon le planning", "semaines types et exceptions ci-contre"], ["always", "Tout le temps", "detection permanente"], ["off", "En pause", "tout est ignore"]].forEach(function (m) {
+        [["schedule", "Selon le planning", "semaines types et exceptions ci-contre"], ["always", "Tout le temps", "alerte permanente"], ["off", "En pause", "aucune alerte, detections gardees hors planning"]].forEach(function (m) {
             var l = el("label"); var r = document.createElement("input");
             r.type = "radio"; r.name = "dt-plan-mode"; r.value = m[0]; r.checked = a.mode === m[0];
             r.addEventListener("change", function () { a.mode = m[0]; planDirty(); if (plan.tab === "calendar") setPlanTab("calendar"); });
@@ -2582,54 +2926,93 @@
     }
 
     function openZoneForm(z) {
+        S.cfgTab = "zones";
         if (!S.edit) setEdit(true);
-        S.editGroup = null;
-        S.editZone = JSON.parse(JSON.stringify(z));
+        setEditZone(JSON.parse(JSON.stringify(z)));
         renderConfig();
-        drawZones();
+        redrawMap();
     }
 
+    // Saisie ecrite au fil de l'eau dans z (S.editZone) : refaire le contour ne
+    // perd ni le nom ni les cameras choisies
     function zoneForm(z) {
+        z.links = z.links || [];
         var f = el("div", "dt-zone-form");
+        var id = el("div", "dt-zone-id");
         var ln = el("label", "", "Nom de la zone");
         var n = document.createElement("input"); n.type = "text"; n.value = z.name; n.maxLength = 60; n.placeholder = "Ex. Portail Houx";
-        ln.appendChild(n); f.appendChild(ln);
+        n.addEventListener("input", function () { z.name = n.value; });
+        ln.appendChild(n); id.appendChild(ln);
         var lc = el("label", "", "Couleur");
         var c = document.createElement("input"); c.type = "color"; c.value = z.color || "#d97706";
-        lc.appendChild(c); f.appendChild(lc);
+        c.addEventListener("input", function () { z.color = c.value; if (S.editShape) S.editShape.setStyle({ color: c.value, fillColor: c.value }); });
+        lc.appendChild(c); id.appendChild(lc);
+        f.appendChild(id);
+
+        function linkOf(ch) { return z.links.filter(function (l) { return l.camera_id === ch.camera_id && l.channel === ch.channel; })[0]; }
+        function setLink(ch, on) {
+            var l = linkOf(ch);
+            if (on && !l) z.links.push({ camera_id: ch.camera_id, channel: ch.channel, regions: [] });
+            if (!on && l) z.links.splice(z.links.indexOf(l), 1);
+        }
         f.appendChild(el("div", "dt-sec", "Cameras qui surveillent cette zone"));
-        var rows = [];
-        S.config.channels.forEach(function (ch) {
-            var link = (z.links || []).filter(function (l) { return l.camera_id === ch.camera_id && l.channel === ch.channel; })[0];
-            var r = el("label", "dt-link-row");
-            var cb = document.createElement("input"); cb.type = "checkbox"; cb.checked = !!link;
-            r.appendChild(cb);
-            r.appendChild(el("span", "", ch.camera_name + " - " + ch.channel_name));
-            var rg = document.createElement("input"); rg.type = "text"; rg.placeholder = "zones cam."; rg.title = "Numeros des zones de la camera (ex. 1,2), vide = toutes";
-            rg.value = link && link.regions.length ? link.regions.join(",") : "";
-            r.appendChild(rg);
-            rows.push({ ch: ch, cb: cb, rg: rg });
-            f.appendChild(r);
-        });
-        f.appendChild(el("p", "dt-help", "Une intrusion detectee par un canal coche est rattachee a cette zone. Camera multi-capteurs : decochez les canaux qui ne filment pas cette zone. Pour un canal qui a plusieurs zones de detection sur la camera, indiquez leurs numeros."));
-        var acts = el("div", "dt-actions");
+        var chips = el("div", "dt-zone-groups"), list = el("div", "dt-zone-cams"), more = fold("", null, false), q = "";
+        function members(g) { return S.config.channels.filter(function (ch) { return (ch.groups || []).indexOf(g._id) >= 0; }); }
+        function sync() {
+            chips.textContent = "";
+            S.config.groups.forEach(function (g) {
+                var ms = members(g), k = ms.filter(linkOf).length;
+                if (!ms.length) return;
+                var b = el("button", "dt-gchip" + (k === ms.length ? " is-on" : k ? " is-part" : "")); b.type = "button";
+                b.style.setProperty("--gc", gColor(g)); b.setAttribute("aria-pressed", k === ms.length ? "true" : k ? "mixed" : "false");
+                b.appendChild(swatch(gColor(g))); b.appendChild(document.createTextNode(g.name + " (" + k + "/" + ms.length + ")"));
+                b.addEventListener("click", function () { var on = k < ms.length; ms.forEach(function (ch) { setLink(ch, on); }); sync(); });
+                chips.appendChild(b);
+            });
+            more.firstChild.textContent = z.links.length + (z.links.length > 1 ? " canaux" : " canal") + " choisi" + (z.links.length > 1 ? "s" : "") + " - choisir un par un";
+            list.textContent = "";
+            S.config.channels.slice().sort(function (a, b) { return !!linkOf(b) - !!linkOf(a); }).forEach(function (ch) {
+                var name = ch.camera_name + " - " + ch.channel_name, l = linkOf(ch);
+                if (q && norm(name).indexOf(q) < 0) return;
+                var r = el("label", "dt-link-row");
+                var cb = document.createElement("input"); cb.type = "checkbox"; cb.checked = !!l;
+                cb.addEventListener("change", function () { setLink(ch, cb.checked); sync(); });
+                r.appendChild(cb); r.appendChild(el("span", "", name));
+                if (l) {
+                    var rg = document.createElement("input"); rg.type = "text"; rg.placeholder = "zones cam."; rg.title = "Numeros des zones de la camera (ex. 1,2), vide = toutes";
+                    rg.value = (l.regions || []).join(",");
+                    rg.addEventListener("input", function () { l.regions = rg.value.split(/[ ,;]+/).filter(Boolean); });
+                    r.appendChild(rg);
+                }
+                list.appendChild(r);
+            });
+        }
+        f.appendChild(el("p", "dt-help", "Cliquez un groupe pour prendre toutes ses cameras." + (z._id ? "" : " Les cameras situees dans le contour sont deja choisies.")));
+        f.appendChild(chips);
+        more.appendChild(searchBox("Chercher une camera", "", function (v) { q = norm(v); sync(); }));
+        more.appendChild(list);
+        more.appendChild(el("p", "dt-help", "Camera multi-capteurs : decochez les canaux qui ne filment pas cette zone. Si un canal a plusieurs zones de detection sur la camera, indiquez leurs numeros."));
+        f.appendChild(more);
+        sync();
+
+        var acts = el("div", "dt-actions dt-zone-acts");
         var save = el("button", "dt-btn dt-btn-primary", z._id ? "Enregistrer" : "Creer la zone"); save.type = "button";
         save.addEventListener("click", function () {
-            var body = {
-                name: n.value.trim(), color: c.value, polygon: z.polygon,
-                links: rows.filter(function (x) { return x.cb.checked; }).map(function (x) {
-                    return { camera_id: x.ch.camera_id, channel: x.ch.channel, regions: x.rg.value.split(/[ ,;]+/).filter(Boolean) };
-                }),
-            };
+            if (!z.name.trim()) { toast("warning", "Donnez un nom a la zone"); n.focus(); return; }
+            var body = { name: z.name.trim(), color: z.color, polygon: z.polygon, links: z.links, notes: z.notes || "" };
+            save.disabled = true;
             (z._id ? send("PUT", API.zones + "/" + z._id, body) : send("POST", API.zones, body)).then(function () {
                 toast("success", "Zone enregistree");
-                S.editZone = null;
-                return loadConfig().then(refreshAll);
-            }).catch(function (e) { toast("error", e.message); });
+                setEditZone(null);
+                return loadConfig().then(function () { renderConfig(); refreshAll(); });
+            }).catch(function (e) { save.disabled = false; toast("error", e.message); });
         });
         acts.appendChild(save);
-        var redraw = el("button", "dt-btn", "Redessiner"); redraw.type = "button";
-        redraw.addEventListener("click", function () { var keep = S.editZone; S.editZone = null; startDrawing(keep); });
+        var cancel = el("button", "dt-btn", "Annuler"); cancel.type = "button";
+        cancel.addEventListener("click", function () { setEditZone(null); renderConfig(); redrawMap(); });
+        acts.appendChild(cancel);
+        var redraw = el("button", "dt-btn", "Refaire le contour"); redraw.type = "button";
+        redraw.addEventListener("click", function () { startDrawing(S.editZone); });
         acts.appendChild(redraw);
         if (z._id) {
             var del = el("button", "dt-btn dt-btn-danger", "Supprimer"); del.type = "button";
@@ -2637,16 +3020,13 @@
                 showConfirmToast("Supprimer la zone " + z.name + " ? Les intrusions sont conservees.", { okLabel: "Supprimer", type: "warning" }).then(function (ok) {
                     if (!ok) return;
                     send("DELETE", API.zones + "/" + z._id).then(function () {
-                        S.editZone = null; toast("success", "Zone supprimee");
-                        return loadConfig().then(refreshAll);
+                        setEditZone(null); toast("success", "Zone supprimee");
+                        return loadConfig().then(function () { renderConfig(); refreshAll(); });
                     }).catch(function (e) { toast("error", e.message); });
                 });
             });
             acts.appendChild(del);
         }
-        var cancel = el("button", "dt-btn", "Annuler"); cancel.type = "button";
-        cancel.addEventListener("click", function () { S.editZone = null; renderConfig(); drawZones(); });
-        acts.appendChild(cancel);
         f.appendChild(acts);
         return f;
     }
@@ -2660,6 +3040,9 @@
             return;
         }
         if (S.drawing) {
+            // Second clic d'un double-clic : meme endroit, pas un nouveau sommet
+            var last = S.drawing.points[S.drawing.points.length - 1];
+            if (last && map.latLngToContainerPoint(last).distanceTo(e.containerPoint) < 6) return;
             S.drawing.points.push(e.latlng);
             renderDrawing();
         }
@@ -2669,19 +3052,28 @@
     function bind() {
         Array.prototype.forEach.call(document.querySelectorAll("#dt-period button"), function (b) {
             b.addEventListener("click", function () {
-                S.period = b.dataset.period; S.date = "";
-                $("dt-date").value = ""; $("dt-date").classList.remove("active");
-                Array.prototype.forEach.call(document.querySelectorAll("#dt-period button"), function (x) { x.classList.toggle("active", x === b); });
-                updateFilterCount();
-                refreshAll();
+                setMode(b.dataset.period, isDaily());  // Jour <-> Nuit : meme date
+                setDay(S.date);
             });
         });
-        $("dt-date").max = new Date().toLocaleDateString("fr-CA", { timeZone: TZ });
+        $("dt-prev").addEventListener("click", function () { stepDay(-1); });
+        $("dt-next").addEventListener("click", function () { stepDay(1); });
+        $("dt-today").addEventListener("click", function () { setDay(""); });
+        $("dt-day-btn").addEventListener("click", function () {
+            var i = $("dt-date");
+            try { i.showPicker(); } catch (e) { i.focus(); i.click(); }
+        });
         $("dt-date").addEventListener("change", function () {
             if (!this.value) return;
-            S.period = "day"; S.date = this.value; this.classList.add("active");
-            Array.prototype.forEach.call(document.querySelectorAll("#dt-period button"), function (x) { x.classList.remove("active"); });
-            refreshAll();
+            if (!isDaily()) setMode("day");
+            setDay(this.value);
+        });
+        $("dt-feed-hide").addEventListener("click", function () { setFeed(false, true); });
+        $("dt-feed-show").addEventListener("click", function () { setFeed(true, true); });
+        $("dt-ep-prev").addEventListener("click", function () { var x = neighbour(-1); if (x) openDetail(x.id); });
+        $("dt-ep-next").addEventListener("click", function () { var x = neighbour(1); if (x) openDetail(x.id); });
+        Array.prototype.forEach.call(document.querySelectorAll("#dt-cfg-tabs button"), function (b) {
+            b.addEventListener("click", function () { setCfgTab(b.dataset.cfg); });
         });
         Array.prototype.forEach.call(document.querySelectorAll("#dt-type button"), function (b) {
             b.addEventListener("click", function () {
@@ -2697,7 +3089,7 @@
         $("dt-ai").addEventListener("change", function () { S.ai = this.value; updateFilterCount(); refreshAll(); });
         $("dt-planning").addEventListener("change", function () { S.planning = this.value; updateFilterCount(); refreshAll(); });
         $("dt-groupby").addEventListener("change", function () { S.groupBy = this.value; renderList(); });
-        $("dt-group").addEventListener("change", function () { S.grp = this.value; updateFilterCount(); refreshAll(); });
+        $("dt-group").addEventListener("change", function () { S.grp = this.value; updateFilterCount(); refreshAll(); renderLegend(); });
         // Telephone : onglets, filtres replies, actualisation, glisser dans la visionneuse
         Array.prototype.forEach.call(document.querySelectorAll("#dt-tabs button"), function (b) {
             b.addEventListener("click", function () { setView(b.dataset.view); });
@@ -2727,15 +3119,20 @@
             if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
                 var d = e.key === "ArrowLeft" ? -1 : 1;
                 if (!$("dt-lightbox").hidden && lb && lb.photos.length > 1) { e.preventDefault(); lbGo(d); }
-                else if (!$("dt-detail").hidden && gallery && gallery.photos.length > 1) { e.preventDefault(); gallery.go(gallery.idx + d); }
+                else if (!$("dt-detail").hidden) { if (gallery && gallery.photos.length > 1) { e.preventDefault(); gallery.go(gallery.idx + d); } }
+                // Sans fiche ouverte : jour precedent / suivant (la carte garde ses fleches)
+                else if ($("dt-lightbox").hidden && !S.edit && !document.querySelector("dialog[open]") &&
+                         document.body.classList.contains("ia-mode-intrusions") && !$("dt-map").contains(e.target)) { e.preventDefault(); stepDay(d); }
                 return;
             }
             if ((e.key === "z" || e.key === "Z") && !$("dt-lightbox").hidden && lb) {
                 lb.mode = lb.mode === "zoom" ? "scene" : "zoom"; renderLightbox(); return;
             }
+            if (S.drawing && e.key === "Backspace") { e.preventDefault(); undoPoint(); return; }
+            if (S.drawing && e.key === "Enter" && tag !== "BUTTON") { finishDrawing(); return; }
             if (e.key !== "Escape") return;
             if (!$("dt-lightbox").hidden) closeLightbox();
-            else if (S.drawing) { cancelDrawing(); renderConfig(); }
+            else if (S.drawing) abandonDrawing();
             else if (S.placing) { stopPlacing(); renderConfig(); }
             else if (!$("dt-detail").hidden) closeDetail();
         });
@@ -2745,7 +3142,8 @@
         if (document.hidden) return;
         // Etat d'activation des groupes (programme horaire) toutes les 30 s
         if (++S.pollN % 3 === 0) loadConfig();
-        if (S.period === "day") return;
+        if (isPast()) return;
+        if (S.pollN % 6 === 0) { renderNav(); loadDays(); }  // minuit : le jour suivi avance seul
         loadOverview();
         // Rafraichit la premiere page (episodes en cours : duree, photos)
         if (!S.next || S.items.length <= 60) loadList(true);
@@ -2755,9 +3153,10 @@
         initMap();
         bind();
         bindPlan();
-        placePeriod();
+        var fo = null; try { fo = localStorage.getItem("dt-feed"); } catch (e) { /* stockage bloque */ }
+        if (fo === "0") setFeed(false);
+        renderNav();
         PHONE_MQ.addEventListener("change", function () {
-            placePeriod();
             if (map) setTimeout(function () { map.invalidateSize(); }, 80);
         });
         loadConfig().then(function () {
@@ -2765,7 +3164,7 @@
             // Lien d'une alerte (centrale, WhatsApp) : /detection?episode=<id>
             var ep = new URLSearchParams(location.search).get("episode");
             if (ep && /^[0-9a-f]{24}$/.test(ep)) {
-                openDetail(ep);
+                openDetail(ep, true);
                 history.replaceState(null, "", location.pathname);
             }
         });
@@ -2789,6 +3188,8 @@
             var sel = $("dt-camera"), id = String(key || "").split(":")[0];
             // Appareil a un seul canal : son option est "<id>:<canal>"
             var opt = sel && Array.prototype.filter.call(sel.options, function (o) { return o.value.indexOf(id + ":") === 0; })[0];
+            // Les compteurs de la carte globale sont ceux du jour
+            setMode("day");
             S.camera = opt ? opt.value : (key || "");
             if (sel) sel.value = S.camera;
             if (planning != null) {
